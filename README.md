@@ -1,45 +1,8 @@
 # 🚦 Syncro: Traffic Flow Control Game
 
-## Story
-
-In the auspicious town of Lockendalia, the mayor realized that his city was in need of major traffic reforms.
-
-Bary, the childhood friend of the mayor, is the lucky businessman who won the public tender for organizing the brand new corssroad system.
-
-I knew I should’ve just opened a bakery,” he muttered someday in his office.
-
-Suddenly across the table, the mayor of Lockendalia—once his childhood friend, now a man carrying the full weight of an increasingly chaotic city—sighed.
-
-“You said you understood ‘modern traffic theory.’”
-
-“I do,” Bary replied defensively. “In theory.”
-
-That was the problem.
-
-Bary and Lockendalia are in a dire situation, so the aspiring chief traffic controller is now frantically looking for a right person to help him with his task:
-**synchronizing and optimizing traffic across a growing city**.
-
-Fortunately, he remembered his friend—someone who had probably already managed to get an IT degree.
-
-After days of pleading and promises you finally agree and follow Bary into some strange underground facility.
-
-"I believe in you." said Barry as he invites in the secret city control room.
-"Otherwise I will be laid off." he thought.
-
-## Concept
-
 In *Syncro*, you manage a dynamically growing city where vehicles move between homes, workplaces, and other destinations. Instead of directly controlling roads, you influence traffic flow through **traffic light systems, automation upgrades, and infrastructure optimization**.
 
 The challenge is to reduce congestion, prevent gridlocks, and maintain smooth traffic during peak hours.
-
-
-## Instalation
-
-TO DO
-
-```bash
-make
-```
 
 ## Gameplay
 
@@ -214,10 +177,8 @@ Core systems are still being implemented.
 
 ---
 
-### Authors
+### Licensing
 
-***Adam Haddob***
+This software is licensed under CC BY-NC 4.0, see [LICENSE](LICENSE) for more information.
 
-***Adam Maleszka***
-
-***Maciej Pietrzyk***
+Copyright (C) 2026 by Adam Haddob, Adam Maleszka, Maciej Pietrzyk
