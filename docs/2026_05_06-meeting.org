@@ -1,0 +1,166 @@
+#+TITLE: Spotkanie 2026-05-06
+#+AUTHOR: Adam Maleszka
+#+HTML_HEAD: <link rel="stylesheet" type="text/css" href="https://gongzhitaao.org/orgcss/org.css"/>
+#+OPTIONS: toc:nil
+
+* Wprowadzenie
+
+Wzorujemy się na grze Mini Motorways i jej szacie graficznej, jednakże planujemy
+zrobić grę polegającą przede wszystkim na zarządzaniu sygnalizacją świetlną, a
+nie na budowie dróg.
+
+Miasto będzie w pełni generowane proceduralnie, użytkownik może poprawiać swój
+wynik poprzez:
+
+- aktualizowanie sygnalizacji świetlnej skrzyżowań:
+  1. skrzyżowanie bez sygnalizacji -> konflikty trzeba rozwiązywać ręcznie
+  2. prosta czasowa sygnalizacja fixed-time
+  3. inductive loop detector -> wykrywa, czy coś czeka na światłach, ale nie
+     wykrywa ile
+  4. traffic camera -> wykrywa, ile dokładnie samochodów stoi w korku
+
+- aktualizowanie systemów automatyzacji danego skrzyżowania
+  1. phase skip -> dana sekwencja jest skipowana, jeśli nikt nie stoi przy światle
+  2. priority mode -> ambulans dostaje natychmiastowo zielone światło, a inne
+     połączenia są blokowane; bez tego ambulans stoi w korku, światło trzeba
+     manualnie przełączyć i dostaje się duże penalty za powodowanie opóźnienia
+     ambulansu
+  3. greenwaye -> możliwość połączenia skrzyżowań i dobieranie przesunięć fazy
+     tak, by ścieżki z priorytetem (greenways) nie czekały na czerwonym świetle
+
+- kupowanie bonusów globalnych:
+  1. patient drivers -> jeśli kierowca chce wyjechać z skrzyżowania wyjazdem,
+     który jest cały zablokowany, to zamiast stanąć na środku skrzyżowania i
+     blokować cały ruch, to zjeżdża z skrzyżowania dowolnym niezablokowanym
+     wyjazdem; dzięki temu trochę później następuje gridlock i ratuje to gracza
+     w kryzysowych przypadkach
+
+- kupowanie upgrade’ów infrastruktury drogowej:
+  - podwyższenie limitu prędkości na odcinku
+
+* Cykl dnia i nocy
+
+Gra będzie niejako turowa: miasto będzie miało największy ruch w trakcie dnia,
+wyróżniane będą godziny szczytu:
+
+- 7:00 - 9:00 :: godzina poranna, gdy ludzie w pośpiechu dojeżdżają do pracy
+- 14:00 - 16:00 :: godzina obiadowa, gdy ludzie jeżdżą na jedzenie/odebrać
+  dzieci ze szkół itd
+- 17:00 - 20:00 :: kiedy ludzie wracają z pracy
+
+Później noc będzie spokojna.
+
+* Skąd się mają brać samochody
+
+Miasto będzie systemem zamkniętym, każdy samochód będzie miał przypisany sobie
+dom, z którego każdego dnia będzie wyjeżdżał i do którego każdego dnia będzie
+pod wieczór wracał.
+
+Samochody będą dodawane do systemu co każdą noc i będzie się to odbywało tak, że
+losowane będą z określoną dystrybucją domy, do którego każdy z domów wraca. I po
+prostu na następny dzień z każdego takiego domu, gdzie zostały dodane samochody
+będzie wyjeżdżało parę samochodów więcej.
+
+Jest to istotne, do jakiego domu przypisane są samochody i z którego domu
+samochody wyjeżdżają, gdyż powinna być w pewnym stopniu powtarzalność, jakie
+regiony są najbardziej zagęszczone, by gracz mógł dostosowywać pod to
+sygnalizację.
+
+Żeby proces dodawania do układu samochodów nie wyglądał sztucznie, możemy zrobić
+tak, że będą w mieście “salony dealerskie” i pod koniec dnia będzie taka
+animacja, że wyjeżdżają z salonu nowe samochody do nowych domów. Będzie to wtedy
+wskaźnikiem dla użytkownika, gdzie zostały dodane samochody.
+
+* Rozbudowa miasta
+
+Wraz z zwiększaniem liczby samochodów w układzie, powinna też się stopniowo
+rozrastać mapa miasta, gdyż o ile dodanie liczby samochodów w miarę równomiernie
+zwiększa zagęszczenie, to rozrost miasta zmienia z czasem charakterystykę
+wymagań infrastruktury.
+
+Większe miasta będzie miało bardziej wymagające do zaprojektowania centrum, gdyż
+więcej będzie losowych ścieżek prowadzących przez środek.
+
+By centrum miasta bardziej się rozwijało i sprawiało wrażenie bardziej żywego,
+można nawet wprowadzić coś takiego, że pewien obszar miasta będzie się zamykał
+na kilka dni, będzie to zasygnalizowane wizualnie, że obszar jest w przebudowie,
+a po zakończeniu przebudowy w danym obszarze będzie inna infrastruktura.
+
+Czyli na przykład, jeśli w środku miasta było wcześniej jakieś małe osiedle, to
+po przebudowie zostaje zastąpione biurowcami.
+
+* Przypisywanie destynacji samochodom
+
+Każdy samochód w momencie wjazdu na ulicę będzie miał losowaną destynację.
+Destynacją może być dom z garażem lub parking jakiegoś budynku (potencjalnie
+parking podziemny).
+
+Na mapie będą różnego rodzaju budynki i będą one miały różne prawdopodobieństwa
+wybrania w zależności od pory dnia. Na przykład, w godzinie porannej, budynki
+biurowe będą miały znacznie większe prawdopodobieństwo wybrania, niż budynki
+mieszkalne. Dodatkowo, będzie globalna mapa prawdopodobieństwa zależna od czasu,
+która będzie sprawiała, że określone regiony są bardziej prawdopodobne do
+wybranie jako destynacja (np. centrum).
+
+Po przypisaniu destynacji, droga przejazdu samochodu będzie wybierana za pomocą
+algorytmu A*.
+
+* Eventy
+
+W trakcie rozgrywki mogą odbywać się zdarzenia, na przykład:
+
+- przejazd pojazdów na sygnale -> za każdy przestój takiego pojazdu będzie
+  liczone wysokie penalty
+- wypadek -> chwilowo dana droga jest zablokowana z powodu na wypadek
+
+Przed każdymi z tych rzeczy gracz będzie mógł się zabezpieczyć, kupując
+upgrade’y, np.:
+
+- priority mode -> destabilizuje skrzyżowanie, ale przepuszcza z priorytetem
+  pojazd na sygnale
+- accident cleaning -> wypadek jest usuwany szybciej, ale za odpowiednią
+  każdorazową opłatą.
+
+* Greenwaye
+
+Dobrym rozwiązaniem zwiększającym przepustowość na najważniejszych drogach są
+tzw. green ways. Działają one tak, że jak grupa samochodów jedzie jako platoon i
+ruszyła z zielonym światłem, to na każdym kolejnym skrzyżowaniu wchodzącym w
+skład greenwaya, przesunięcia w fazie sekwencji świateł dostosowywane jest tak,
+że samochody mają cały czas zielone światło i nie muszą się zatrzymywać.
+
+Podział dróg na greenwaya powoduje, że samochody jeżdżą całymi takimi
+platoonami, co zwiększa wydajność infrastruktury.
+
+* Statystyki
+
+W prawym lub lewym górnym rogu możemy wyświetlić ładny wykresik, który
+przedstawia w czasie wysokość optymalizowanych wskaźników, np.:
+
+- control delay :: średni czas, jaki pojazdy tracą z powodu na stanie w korkach
+- queue length :: średnia długość kolejek samochodów przy światłach
+- throughput :: ile całkowicie przejeżdża samochodów przez dane skrzyżowanie
+- volume to capacity ratio :: ile samochodów przejeżdża przez skrzyżowanie w
+  porównaniu z teoretycznym maksimum
+
+* Skrzyżowania
+
+Każdą drogę traktujemy jakby miała najwyżej 2 pasy: jeden w jedną stronę i jeden
+w drugą stronę.
+
+Mamy 3 rodzaje przecięć dróg:
+
+- skrzyżowanie X (4 odnogi)
+- skrzyżowanie T (3 odnogi)
+- rondo
+
+Skrzyżowanie X ma 4 stany, w jakich może się znaleźć sygnalizacja. Znacznie
+ciężej jest zamodelować skrzyżowanie w kształcie T, gdyż podział na stany nie
+jest jednoznaczny. Wstępnie wymyśliliśmy coś takiego, że ogółem można naturalnie
+podzielić T na 3 stany, ale w case’ach, gdy będzie to potrzebne, to sztuczne
+można potraktować je jako skrzyżowanie X i wtedy ma 4 stany.
+
+Musimy mocno pomyśleć nad designem skrzyżowań tak, żeby dało się w miarę
+intuicyjnie zaimplementować greenwaye.
+
+

@@ -1,0 +1,461 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+<!-- 2026-05-06 Wed 19:03 -->
+<meta http-equiv="Content-Type" content="text/html;charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Spotkanie 2026-05-06</title>
+<meta name="author" content="Adam Maleszka" />
+<meta name="generator" content="Org Mode" />
+<style type="text/css">
+  #content { max-width: 60em; margin: auto; }
+  .title  { text-align: center;
+             margin-bottom: .2em; }
+  .subtitle { text-align: center;
+              font-size: medium;
+              font-weight: bold;
+              margin-top:0; }
+  .todo   { font-family: monospace; color: red; }
+  .done   { font-family: monospace; color: green; }
+  .priority { font-family: monospace; color: orange; }
+  .tag    { background-color: #eee; font-family: monospace;
+            padding: 2px; font-size: 80%; font-weight: normal; }
+  .timestamp { color: #bebebe; }
+  .timestamp-kwd { color: #5f9ea0; }
+  .org-right  { margin-left: auto; margin-right: 0px;  text-align: right; }
+  .org-left   { margin-left: 0px;  margin-right: auto; text-align: left; }
+  .org-center { margin-left: auto; margin-right: auto; text-align: center; }
+  .underline { text-decoration: underline; }
+  #postamble p, #preamble p { font-size: 90%; margin: .2em; }
+  p.verse { margin-left: 3%; }
+  pre {
+    border: 1px solid #e6e6e6;
+    border-radius: 3px;
+    background-color: #f2f2f2;
+    padding: 8pt;
+    font-family: monospace;
+    overflow: auto;
+    margin: 1.2em;
+  }
+  pre.src {
+    position: relative;
+    overflow: auto;
+  }
+  pre.src:before {
+    display: none;
+    position: absolute;
+    top: -8px;
+    right: 12px;
+    padding: 3px;
+    color: #555;
+    background-color: #f2f2f299;
+  }
+  pre.src:hover:before { display: inline; margin-top: 14px;}
+  /* Languages per Org manual */
+  pre.src-asymptote:before { content: 'Asymptote'; }
+  pre.src-awk:before { content: 'Awk'; }
+  pre.src-authinfo::before { content: 'Authinfo'; }
+  pre.src-c:before { content: 'C'; }
+  pre.src-C:before { content: 'C'; }
+  /* pre.src-C++ doesn't work in CSS */
+  pre.src-clojure:before { content: 'Clojure'; }
+  pre.src-css:before { content: 'CSS'; }
+  pre.src-D:before { content: 'D'; }
+  pre.src-ditaa:before { content: 'ditaa'; }
+  pre.src-dot:before { content: 'Graphviz'; }
+  pre.src-calc:before { content: 'Emacs Calc'; }
+  pre.src-emacs-lisp:before { content: 'Emacs Lisp'; }
+  pre.src-fortran:before { content: 'Fortran'; }
+  pre.src-gnuplot:before { content: 'gnuplot'; }
+  pre.src-haskell:before { content: 'Haskell'; }
+  pre.src-hledger:before { content: 'hledger'; }
+  pre.src-java:before { content: 'Java'; }
+  pre.src-js:before { content: 'JavaScript'; }
+  pre.src-latex:before { content: 'LaTeX'; }
+  pre.src-ledger:before { content: 'Ledger'; }
+  pre.src-lisp:before { content: 'Lisp'; }
+  pre.src-lilypond:before { content: 'Lilypond'; }
+  pre.src-lua:before { content: 'Lua'; }
+  pre.src-matlab:before { content: 'MATLAB'; }
+  pre.src-mscgen:before { content: 'Mscgen'; }
+  pre.src-ocaml:before { content: 'Objective Caml'; }
+  pre.src-octave:before { content: 'Octave'; }
+  pre.src-org:before { content: 'Org mode'; }
+  pre.src-oz:before { content: 'OZ'; }
+  pre.src-plantuml:before { content: 'Plantuml'; }
+  pre.src-processing:before { content: 'Processing.js'; }
+  pre.src-python:before { content: 'Python'; }
+  pre.src-R:before { content: 'R'; }
+  pre.src-ruby:before { content: 'Ruby'; }
+  pre.src-sass:before { content: 'Sass'; }
+  pre.src-scheme:before { content: 'Scheme'; }
+  pre.src-screen:before { content: 'Gnu Screen'; }
+  pre.src-sed:before { content: 'Sed'; }
+  pre.src-sh:before { content: 'shell'; }
+  pre.src-sql:before { content: 'SQL'; }
+  pre.src-sqlite:before { content: 'SQLite'; }
+  /* additional languages in org.el's org-babel-load-languages alist */
+  pre.src-forth:before { content: 'Forth'; }
+  pre.src-io:before { content: 'IO'; }
+  pre.src-J:before { content: 'J'; }
+  pre.src-makefile:before { content: 'Makefile'; }
+  pre.src-maxima:before { content: 'Maxima'; }
+  pre.src-perl:before { content: 'Perl'; }
+  pre.src-picolisp:before { content: 'Pico Lisp'; }
+  pre.src-scala:before { content: 'Scala'; }
+  pre.src-shell:before { content: 'Shell Script'; }
+  pre.src-ebnf2ps:before { content: 'ebfn2ps'; }
+  /* additional language identifiers per "defun org-babel-execute"
+       in ob-*.el */
+  pre.src-cpp:before  { content: 'C++'; }
+  pre.src-abc:before  { content: 'ABC'; }
+  pre.src-coq:before  { content: 'Coq'; }
+  pre.src-groovy:before  { content: 'Groovy'; }
+  /* additional language identifiers from org-babel-shell-names in
+     ob-shell.el: ob-shell is the only babel language using a lambda to put
+     the execution function name together. */
+  pre.src-bash:before  { content: 'bash'; }
+  pre.src-csh:before  { content: 'csh'; }
+  pre.src-ash:before  { content: 'ash'; }
+  pre.src-dash:before  { content: 'dash'; }
+  pre.src-ksh:before  { content: 'ksh'; }
+  pre.src-mksh:before  { content: 'mksh'; }
+  pre.src-posh:before  { content: 'posh'; }
+  /* Additional Emacs modes also supported by the LaTeX listings package */
+  pre.src-ada:before { content: 'Ada'; }
+  pre.src-asm:before { content: 'Assembler'; }
+  pre.src-caml:before { content: 'Caml'; }
+  pre.src-delphi:before { content: 'Delphi'; }
+  pre.src-html:before { content: 'HTML'; }
+  pre.src-idl:before { content: 'IDL'; }
+  pre.src-mercury:before { content: 'Mercury'; }
+  pre.src-metapost:before { content: 'MetaPost'; }
+  pre.src-modula-2:before { content: 'Modula-2'; }
+  pre.src-pascal:before { content: 'Pascal'; }
+  pre.src-ps:before { content: 'PostScript'; }
+  pre.src-prolog:before { content: 'Prolog'; }
+  pre.src-simula:before { content: 'Simula'; }
+  pre.src-tcl:before { content: 'tcl'; }
+  pre.src-tex:before { content: 'TeX'; }
+  pre.src-plain-tex:before { content: 'Plain TeX'; }
+  pre.src-verilog:before { content: 'Verilog'; }
+  pre.src-vhdl:before { content: 'VHDL'; }
+  pre.src-xml:before { content: 'XML'; }
+  pre.src-nxml:before { content: 'XML'; }
+  /* add a generic configuration mode; LaTeX export needs an additional
+     (add-to-list 'org-latex-listings-langs '(conf " ")) in .emacs */
+  pre.src-conf:before { content: 'Configuration File'; }
+
+  table { border-collapse:collapse; }
+  caption.t-above { caption-side: top; }
+  caption.t-bottom { caption-side: bottom; }
+  td, th { vertical-align:top;  }
+  th.org-right  { text-align: center;  }
+  th.org-left   { text-align: center;   }
+  th.org-center { text-align: center; }
+  td.org-right  { text-align: right;  }
+  td.org-left   { text-align: left;   }
+  td.org-center { text-align: center; }
+  dt { font-weight: bold; }
+  .footpara { display: inline; }
+  .footdef  { margin-bottom: 1em; }
+  .figure { padding: 1em; }
+  .figure p { text-align: center; }
+  .equation-container {
+    display: table;
+    text-align: center;
+    width: 100%;
+  }
+  .equation {
+    vertical-align: middle;
+  }
+  .equation-label {
+    display: table-cell;
+    text-align: right;
+    vertical-align: middle;
+  }
+  .inlinetask {
+    padding: 10px;
+    border: 2px solid gray;
+    margin: 10px;
+    background: #ffffcc;
+  }
+  #org-div-home-and-up
+   { text-align: right; font-size: 70%; white-space: nowrap; }
+  textarea { overflow-x: auto; }
+  .linenr {
+    font-size: smaller;
+    @supports (content: attr(data-linenr)) {
+      visibility: hidden;
+      &::before { content: attr(data-linenr); visibility: visible; }
+    }
+  }
+  .code-highlighted { background-color: #ffff00; }
+  .org-info-js_info-navigation { border-style: none; }
+  #org-info-js_console-label
+    { font-size: 10px; font-weight: bold; white-space: nowrap; }
+  .org-info-js_search-highlight
+    { background-color: #ffff00; color: #000000; font-weight: bold; }
+  .org-svg { }
+</style>
+<link rel="stylesheet" type="text/css" href="https://gongzhitaao.org/orgcss/org.css"/>
+</head>
+<body>
+<div id="content" class="content">
+<h1 class="title">Spotkanie 2026-05-06</h1>
+<div id="outline-container-org6211ce4" class="outline-2">
+<h2 id="org6211ce4"><span class="section-number-2">1.</span> Wprowadzenie</h2>
+<div class="outline-text-2" id="text-1">
+<p>
+Wzorujemy się na grze Mini Motorways i jej szacie graficznej, jednakże planujemy
+zrobić grę polegającą przede wszystkim na zarządzaniu sygnalizacją świetlną, a
+nie na budowie dróg.
+</p>
+
+<p>
+Miasto będzie w pełni generowane proceduralnie, użytkownik może poprawiać swój
+wynik poprzez:
+</p>
+
+<ul class="org-ul">
+<li>aktualizowanie sygnalizacji świetlnej skrzyżowań:
+<ol class="org-ol">
+<li>skrzyżowanie bez sygnalizacji -&gt; konflikty trzeba rozwiązywać ręcznie</li>
+<li>prosta czasowa sygnalizacja fixed-time</li>
+<li>inductive loop detector -&gt; wykrywa, czy coś czeka na światłach, ale nie
+wykrywa ile</li>
+<li>traffic camera -&gt; wykrywa, ile dokładnie samochodów stoi w korku</li>
+</ol></li>
+
+<li>aktualizowanie systemów automatyzacji danego skrzyżowania
+<ol class="org-ol">
+<li>phase skip -&gt; dana sekwencja jest skipowana, jeśli nikt nie stoi przy światle</li>
+<li>priority mode -&gt; ambulans dostaje natychmiastowo zielone światło, a inne
+połączenia są blokowane; bez tego ambulans stoi w korku, światło trzeba
+manualnie przełączyć i dostaje się duże penalty za powodowanie opóźnienia
+ambulansu</li>
+<li>greenwaye -&gt; możliwość połączenia skrzyżowań i dobieranie przesunięć fazy
+tak, by ścieżki z priorytetem (greenways) nie czekały na czerwonym świetle</li>
+</ol></li>
+
+<li>kupowanie bonusów globalnych:
+<ol class="org-ol">
+<li>patient drivers -&gt; jeśli kierowca chce wyjechać z skrzyżowania wyjazdem,
+który jest cały zablokowany, to zamiast stanąć na środku skrzyżowania i
+blokować cały ruch, to zjeżdża z skrzyżowania dowolnym niezablokowanym
+wyjazdem; dzięki temu trochę później następuje gridlock i ratuje to gracza
+w kryzysowych przypadkach</li>
+</ol></li>
+
+<li>kupowanie upgrade’ów infrastruktury drogowej:
+<ul class="org-ul">
+<li>podwyższenie limitu prędkości na odcinku</li>
+</ul></li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org96a26c4" class="outline-2">
+<h2 id="org96a26c4"><span class="section-number-2">2.</span> Cykl dnia i nocy</h2>
+<div class="outline-text-2" id="text-2">
+<p>
+Gra będzie niejako turowa: miasto będzie miało największy ruch w trakcie dnia,
+wyróżniane będą godziny szczytu:
+</p>
+
+<dl class="org-dl">
+<dt>7:00 - 9:00</dt><dd>godzina poranna, gdy ludzie w pośpiechu dojeżdżają do pracy</dd>
+<dt>14:00 - 16:00</dt><dd>godzina obiadowa, gdy ludzie jeżdżą na jedzenie/odebrać
+dzieci ze szkół itd</dd>
+<dt>17:00 - 20:00</dt><dd>kiedy ludzie wracają z pracy</dd>
+</dl>
+
+<p>
+Później noc będzie spokojna.
+</p>
+</div>
+</div>
+<div id="outline-container-org1b3f040" class="outline-2">
+<h2 id="org1b3f040"><span class="section-number-2">3.</span> Skąd się mają brać samochody</h2>
+<div class="outline-text-2" id="text-3">
+<p>
+Miasto będzie systemem zamkniętym, każdy samochód będzie miał przypisany sobie
+dom, z którego każdego dnia będzie wyjeżdżał i do którego każdego dnia będzie
+pod wieczór wracał.
+</p>
+
+<p>
+Samochody będą dodawane do systemu co każdą noc i będzie się to odbywało tak, że
+losowane będą z określoną dystrybucją domy, do którego każdy z domów wraca. I po
+prostu na następny dzień z każdego takiego domu, gdzie zostały dodane samochody
+będzie wyjeżdżało parę samochodów więcej.
+</p>
+
+<p>
+Jest to istotne, do jakiego domu przypisane są samochody i z którego domu
+samochody wyjeżdżają, gdyż powinna być w pewnym stopniu powtarzalność, jakie
+regiony są najbardziej zagęszczone, by gracz mógł dostosowywać pod to
+sygnalizację.
+</p>
+
+<p>
+Żeby proces dodawania do układu samochodów nie wyglądał sztucznie, możemy zrobić
+tak, że będą w mieście “salony dealerskie” i pod koniec dnia będzie taka
+animacja, że wyjeżdżają z salonu nowe samochody do nowych domów. Będzie to wtedy
+wskaźnikiem dla użytkownika, gdzie zostały dodane samochody.
+</p>
+</div>
+</div>
+<div id="outline-container-org7a748ac" class="outline-2">
+<h2 id="org7a748ac"><span class="section-number-2">4.</span> Rozbudowa miasta</h2>
+<div class="outline-text-2" id="text-4">
+<p>
+Wraz z zwiększaniem liczby samochodów w układzie, powinna też się stopniowo
+rozrastać mapa miasta, gdyż o ile dodanie liczby samochodów w miarę równomiernie
+zwiększa zagęszczenie, to rozrost miasta zmienia z czasem charakterystykę
+wymagań infrastruktury.
+</p>
+
+<p>
+Większe miasta będzie miało bardziej wymagające do zaprojektowania centrum, gdyż
+więcej będzie losowych ścieżek prowadzących przez środek.
+</p>
+
+<p>
+By centrum miasta bardziej się rozwijało i sprawiało wrażenie bardziej żywego,
+można nawet wprowadzić coś takiego, że pewien obszar miasta będzie się zamykał
+na kilka dni, będzie to zasygnalizowane wizualnie, że obszar jest w przebudowie,
+a po zakończeniu przebudowy w danym obszarze będzie inna infrastruktura.
+</p>
+
+<p>
+Czyli na przykład, jeśli w środku miasta było wcześniej jakieś małe osiedle, to
+po przebudowie zostaje zastąpione biurowcami.
+</p>
+</div>
+</div>
+<div id="outline-container-org5a3ca97" class="outline-2">
+<h2 id="org5a3ca97"><span class="section-number-2">5.</span> Przypisywanie destynacji samochodom</h2>
+<div class="outline-text-2" id="text-5">
+<p>
+Każdy samochód w momencie wjazdu na ulicę będzie miał losowaną destynację.
+Destynacją może być dom z garażem lub parking jakiegoś budynku (potencjalnie
+parking podziemny).
+</p>
+
+<p>
+Na mapie będą różnego rodzaju budynki i będą one miały różne prawdopodobieństwa
+wybrania w zależności od pory dnia. Na przykład, w godzinie porannej, budynki
+biurowe będą miały znacznie większe prawdopodobieństwo wybrania, niż budynki
+mieszkalne. Dodatkowo, będzie globalna mapa prawdopodobieństwa zależna od czasu,
+która będzie sprawiała, że określone regiony są bardziej prawdopodobne do
+wybranie jako destynacja (np. centrum).
+</p>
+
+<p>
+Po przypisaniu destynacji, droga przejazdu samochodu będzie wybierana za pomocą
+algorytmu A*.
+</p>
+</div>
+</div>
+<div id="outline-container-orge1389f7" class="outline-2">
+<h2 id="orge1389f7"><span class="section-number-2">6.</span> Eventy</h2>
+<div class="outline-text-2" id="text-6">
+<p>
+W trakcie rozgrywki mogą odbywać się zdarzenia, na przykład:
+</p>
+
+<ul class="org-ul">
+<li>przejazd pojazdów na sygnale -&gt; za każdy przestój takiego pojazdu będzie
+liczone wysokie penalty</li>
+<li>wypadek -&gt; chwilowo dana droga jest zablokowana z powodu na wypadek</li>
+</ul>
+
+<p>
+Przed każdymi z tych rzeczy gracz będzie mógł się zabezpieczyć, kupując
+upgrade’y, np.:
+</p>
+
+<ul class="org-ul">
+<li>priority mode -&gt; destabilizuje skrzyżowanie, ale przepuszcza z priorytetem
+pojazd na sygnale</li>
+<li>accident cleaning -&gt; wypadek jest usuwany szybciej, ale za odpowiednią
+każdorazową opłatą.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org0aee561" class="outline-2">
+<h2 id="org0aee561"><span class="section-number-2">7.</span> Greenwaye</h2>
+<div class="outline-text-2" id="text-7">
+<p>
+Dobrym rozwiązaniem zwiększającym przepustowość na najważniejszych drogach są
+tzw. green ways. Działają one tak, że jak grupa samochodów jedzie jako platoon i
+ruszyła z zielonym światłem, to na każdym kolejnym skrzyżowaniu wchodzącym w
+skład greenwaya, przesunięcia w fazie sekwencji świateł dostosowywane jest tak,
+że samochody mają cały czas zielone światło i nie muszą się zatrzymywać.
+</p>
+
+<p>
+Podział dróg na greenwaya powoduje, że samochody jeżdżą całymi takimi
+platoonami, co zwiększa wydajność infrastruktury.
+</p>
+</div>
+</div>
+<div id="outline-container-orgad0da02" class="outline-2">
+<h2 id="orgad0da02"><span class="section-number-2">8.</span> Statystyki</h2>
+<div class="outline-text-2" id="text-8">
+<p>
+W prawym lub lewym górnym rogu możemy wyświetlić ładny wykresik, który
+przedstawia w czasie wysokość optymalizowanych wskaźników, np.:
+</p>
+
+<dl class="org-dl">
+<dt>control delay</dt><dd>średni czas, jaki pojazdy tracą z powodu na stanie w korkach</dd>
+<dt>queue length</dt><dd>średnia długość kolejek samochodów przy światłach</dd>
+<dt>throughput</dt><dd>ile całkowicie przejeżdża samochodów przez dane skrzyżowanie</dd>
+<dt>volume to capacity ratio</dt><dd>ile samochodów przejeżdża przez skrzyżowanie w
+porównaniu z teoretycznym maksimum</dd>
+</dl>
+</div>
+</div>
+<div id="outline-container-orga7834a2" class="outline-2">
+<h2 id="orga7834a2"><span class="section-number-2">9.</span> Skrzyżowania</h2>
+<div class="outline-text-2" id="text-9">
+<p>
+Każdą drogę traktujemy jakby miała najwyżej 2 pasy: jeden w jedną stronę i jeden
+w drugą stronę.
+</p>
+
+<p>
+Mamy 3 rodzaje przecięć dróg:
+</p>
+
+<ul class="org-ul">
+<li>skrzyżowanie X (4 odnogi)</li>
+<li>skrzyżowanie T (3 odnogi)</li>
+<li>rondo</li>
+</ul>
+
+<p>
+Skrzyżowanie X ma 4 stany, w jakich może się znaleźć sygnalizacja. Znacznie
+ciężej jest zamodelować skrzyżowanie w kształcie T, gdyż podział na stany nie
+jest jednoznaczny. Wstępnie wymyśliliśmy coś takiego, że ogółem można naturalnie
+podzielić T na 3 stany, ale w case’ach, gdy będzie to potrzebne, to sztuczne
+można potraktować je jako skrzyżowanie X i wtedy ma 4 stany.
+</p>
+
+<p>
+Musimy mocno pomyśleć nad designem skrzyżowań tak, żeby dało się w miarę
+intuicyjnie zaimplementować greenwaye.
+</p>
+</div>
+</div>
+</div>
+<div id="postamble" class="status">
+<p class="author">Author: Adam Maleszka</p>
+<p class="date">Created: 2026-05-06 Wed 19:03</p>
+<p class="validation"><a href="https://validator.w3.org/check?uri=referer">Validate</a></p>
+</div>
+</body>
+</html>
