@@ -1,0 +1,82 @@
+# Contract: PlayerAction
+
+**Layer boundary**: `ui` → `app` (one-way event bus)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
+(defined in domain so both app and ui share the type without a circular dependency)
+
+## Purpose
+
+`PlayerAction` is the sealed interface representing every action the player can take.
+The UI layer emits actions; the app layer's `GameViewModel` handles them by producing a
+new `SessionState`. No UI logic leaks into the handler; no game logic leaks into the UI.
+
+## Interface
+
+```kotlin
+sealed interface PlayerAction {
+
+    // --- Time control ---
+    data object Pause : PlayerAction
+    data object Resume : PlayerAction
+    data object SkipToMorning : PlayerAction       // night phase only
+
+    // --- Intersection upgrades ---
+    data class UpgradeSignalTier(
+        val intersectionId: IntersectionId,
+        val targetTier: SignalTierType             // enum: FIXED_TIME | INDUCTIVE_LOOP | CAMERA
+    ) : PlayerAction
+
+    data class AddAutomation(
+        val intersectionId: IntersectionId,
+        val automation: IntersectionAutomationRequest
+    ) : PlayerAction
+
+    data class SetPhaseDuration(
+        val intersectionId: IntersectionId,
+        val phaseId: String,
+        val newDurationSeconds: Int
+    ) : PlayerAction
+
+    // --- Greenways ---
+    data class DrawGreenway(
+        val intersections: List<IntersectionId>   // ordered, ≥ 2 intersections
+    ) : PlayerAction
+
+    data class DeleteGreenway(
+        val greenwayId: GreenwayId
+    ) : PlayerAction
+
+    // --- Global & road upgrades ---
+    data class PurchaseGlobalUpgrade(
+        val upgrade: GlobalUpgrade
+    ) : PlayerAction
+
+    data class UpgradeSpeedLimit(
+        val segmentId: RoadSegmentId
+    ) : PlayerAction
+
+    // --- Events ---
+    data class ActivateAccidentCleaning(
+        val eventId: EventId
+    ) : PlayerAction
+
+    data class ResolvePriorityConflict(
+        val keepGreenwayId: GreenwayId,
+        val pauseGreenwayId: GreenwayId
+    ) : PlayerAction
+}
+```
+
+## Validation rules (enforced in app layer before applying)
+
+| Action | Precondition |
+|--------|-------------|
+| `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current |
+| `AddAutomation` | Intersection already has `FixedTime` or higher signal tier |
+| `DrawGreenway` | All intersections have signal tier ≠ `Uncontrolled`; intersections form a connected path |
+| `SkipToMorning` | `time.phase == NIGHT` |
+| `PurchaseGlobalUpgrade` | Upgrade not already owned; `inventory.currency >= cost` |
+| `ActivateAccidentCleaning` | `GlobalUpgrade.AccidentCleaning` owned |
+
+Violations MUST produce no state change and MUST emit a `UserFeedback.ValidationError`
+on a separate `SharedFlow<UserFeedback>` for the UI to display.
