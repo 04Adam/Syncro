@@ -45,9 +45,9 @@ T006–T008 can begin as soon as Phase 1 is merged.
 
 ### Domain types — define in parallel (T006–T008 touch different packages)
 
-- [ ] T006 [P] Define city & road types: IntersectionId/RoadSegmentId/BuildingId/VehicleId/GreenwayId/EventId value classes, Vec2, City, RoadSegment, BuildingType, Building, IntersectionType, Intersection skeleton in domain/commonMain/kotlin/syncro/domain/city/
-- [ ] T007 [P] Define vehicle & traffic types: VehicleState sealed interface, Vehicle, SignalTier sealed interface, SignalPhase, IntersectionAutomation sealed interface in domain/commonMain/kotlin/syncro/domain/vehicle/ and domain/commonMain/kotlin/syncro/domain/traffic/
-- [ ] T008 [P] Define simulation contract types: DayPhase, GameTime, GameClock interface, BalanceConfig with defaults, SimulationEngine interface, PlayerAction sealed interface, PerformanceSnapshot, TrafficEvent sealed interface, Greenway, UpgradeInventory, SessionState, ScoreSummary, Grade, GamePhase, GameState in domain/commonMain/kotlin/syncro/domain/simulation/ domain/events/ domain/metrics/ domain/persistence/
+- [X] T006 [P] Define city & road types: IntersectionId/RoadSegmentId/BuildingId/VehicleId/GreenwayId/EventId value classes, Vec2, City, RoadSegment, BuildingType, Building, IntersectionType, Intersection skeleton in domain/commonMain/kotlin/syncro/domain/city/
+- [X] T007 [P] Define vehicle & traffic types: VehicleState sealed interface, Vehicle, SignalTier sealed interface, SignalPhase, IntersectionAutomation sealed interface in domain/commonMain/kotlin/syncro/domain/vehicle/ and domain/commonMain/kotlin/syncro/domain/traffic/
+- [X] T008 [P] Define simulation contract types: DayPhase, GameTime, GameClock interface, BalanceConfig with defaults, SimulationEngine interface, PlayerAction sealed interface, PerformanceSnapshot, TrafficEvent sealed interface, Greenway, UpgradeInventory, SessionState, ScoreSummary, Grade, GamePhase, GameState in domain/commonMain/kotlin/syncro/domain/simulation/ domain/events/ domain/metrics/ domain/persistence/
 
 ### App & UI skeleton — depends on T006–T008
 
