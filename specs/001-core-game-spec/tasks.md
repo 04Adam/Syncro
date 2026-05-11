@@ -51,13 +51,13 @@ T006–T008 can begin as soon as Phase 1 is merged.
 
 ### App & UI skeleton — depends on T006–T008
 
-- [ ] T009 Implement GameViewModel stub: MutableStateFlow<GameState>, dispatch(PlayerAction) channel, coroutineScope on Dispatchers.Default in app/commonMain/kotlin/syncro/app/game/GameViewModel.kt
-- [ ] T010 Implement fake SimulationEngineImpl: only advances GameClock, returns unchanged SessionState otherwise; satisfies SimulationEngine interface in app/commonMain/kotlin/syncro/app/game/SimulationEngineImpl.kt
-- [ ] T011 Implement GameLoop: launch coroutine on Dispatchers.Default, call engine.tick() at ~60 Hz, emit GameState snapshot to StateFlow in app/commonMain/kotlin/syncro/app/game/GameLoop.kt
+- [X] T009 Implement GameViewModel stub: MutableStateFlow<GameState>, dispatch(PlayerAction) channel, coroutineScope on Dispatchers.Default in app/commonMain/kotlin/syncro/app/game/GameViewModel.kt
+- [X] T010 Implement fake SimulationEngineImpl: only advances GameClock, returns unchanged SessionState otherwise; satisfies SimulationEngine interface in app/commonMain/kotlin/syncro/app/game/SimulationEngineImpl.kt
+- [X] T011 Implement GameLoop: launch coroutine on Dispatchers.Default, call engine.tick() at ~60 Hz, emit GameState snapshot to StateFlow in app/commonMain/kotlin/syncro/app/game/GameLoop.kt
 
-- [ ] T012 [P] Create GameScreen composable: collects GameState via collectAsState(), renders empty Canvas filling the screen in composeApp/commonMain/kotlin/syncro/ui/game/GameScreen.kt
-- [ ] T013 [P] Create desktop entry point: Main.kt opens a window and instantiates GameViewModel; PlatformIO actual writes to ~/.syncro/ in composeApp/desktopMain/kotlin/syncro/Main.kt and composeApp/desktopMain/kotlin/syncro/PlatformIOImpl.kt
-- [ ] T014 [P] Create Android entry point: MainActivity hosts GameScreen; PlatformIO actual writes to filesDir in composeApp/androidMain/kotlin/syncro/MainActivity.kt and composeApp/androidMain/kotlin/syncro/PlatformIOImpl.kt
+- [X] T012 [P] Create GameScreen composable: collects GameState via collectAsState(), renders empty Canvas filling the screen in composeApp/commonMain/kotlin/syncro/ui/game/GameScreen.kt
+- [X] T013 [P] Create desktop entry point: Main.kt opens a window and instantiates GameViewModel; PlatformIO actual writes to ~/.syncro/ in composeApp/desktopMain/kotlin/syncro/Main.kt and composeApp/desktopMain/kotlin/syncro/PlatformIOImpl.kt
+- [X] T014 [P] Create Android entry point: MainActivity hosts GameScreen; PlatformIO actual writes to filesDir in composeApp/androidMain/kotlin/syncro/MainActivity.kt and composeApp/androidMain/kotlin/syncro/PlatformIOImpl.kt
 
 **Checkpoint**: `./gradlew :composeApp:run` opens a blank window. Game loop ticks on Default dispatcher, GameState flows to UI. Zero crashes.
 
