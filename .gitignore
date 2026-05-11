@@ -1,1 +1,25 @@
 /.claude/
+
+# Gradle
+.gradle/
+build/
+out/
+
+# IntelliJ / Android Studio
+.idea/
+*.iml
+
+# Kotlin
+*.class
+*.jar
+
+# Android
+local.properties
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.log
+.env*

@@ -24,11 +24,11 @@ by the developer implementing that task — not pre-specified here.
 **Purpose**: Create the three-module Gradle project that compiles and resolves dependencies.
 No game logic yet — just scaffolding.
 
-- [ ] T001 Initialise root Gradle project: settings.gradle.kts (includes :domain :app :composeApp) and root build.gradle.kts in project root
-- [ ] T002 [P] Create gradle/libs.versions.toml with all dependency versions (Kotlin 2.3, Compose MP, coroutines, serialization, JUnit 5) in gradle/libs.versions.toml
-- [ ] T003 [P] Configure domain module: build.gradle.kts with KMP targets (jvm + android), coroutines and serialization deps, create src/commonMain and src/commonTest directory trees in domain/
-- [ ] T004 [P] Configure app module: build.gradle.kts depending on :domain, KMP targets (jvm + android), create src directory trees in app/
-- [ ] T005 [P] Configure composeApp module: build.gradle.kts with Compose MP plugin, depends on :app, desktop + android targets, create src directory trees in composeApp/
+- [X] T001 Initialise root Gradle project: settings.gradle.kts (includes :domain :app :composeApp) and root build.gradle.kts in project root
+- [X] T002 [P] Create gradle/libs.versions.toml with all dependency versions (Kotlin 2.3, Compose MP, coroutines, serialization, JUnit 5) in gradle/libs.versions.toml
+- [X] T003 [P] Configure domain module: build.gradle.kts with KMP targets (jvm + android), coroutines and serialization deps, create src/commonMain and src/commonTest directory trees in domain/
+- [X] T004 [P] Configure app module: build.gradle.kts depending on :domain, KMP targets (jvm + android), create src directory trees in app/
+- [X] T005 [P] Configure composeApp module: build.gradle.kts with Compose MP plugin, depends on :app, desktop + android targets, create src directory trees in composeApp/
 
 **Checkpoint**: `./gradlew build` compiles all three modules with zero source files present.
 
