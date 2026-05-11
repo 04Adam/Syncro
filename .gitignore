@@ -1,4 +1,10 @@
-/.claude/
+# Claude Code - Shared Skills
+!.claude/skills/
+!.claude/CLAUDE.md
+# Ignore personal sessions and local configs
+.claude/settings.json
+.claude/sessions/
+.claude/cache/
 
 # Gradle
 .gradle/
