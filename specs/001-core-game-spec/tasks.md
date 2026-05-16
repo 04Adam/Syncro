@@ -71,13 +71,13 @@ T006–T008 can begin as soon as Phase 1 is merged.
 
 ### Domain simulation
 
-- [ ] T015 [P] [US1] Implement CityFactory: generates a small hardcoded seed city (≈ 12 intersections, mix of X and T types, a few diagonal segments, residential + office buildings) in domain/commonMain/kotlin/syncro/domain/city/CityFactory.kt
-- [ ] T016 [P] [US1] Implement AStarRouter: weighted directed-graph A* (edge weight = length / speedLimit, heuristic = Euclidean distance) returning List<RoadSegmentId> in domain/commonMain/kotlin/syncro/domain/vehicle/AStarRouter.kt
-- [ ] T017 [P] [US1] Implement DestinationSelector: Gaussian spatial weight × building-type weight, normalised; uses BalanceConfig for sigma and type weights in domain/commonMain/kotlin/syncro/domain/vehicle/DestinationSelector.kt
-- [ ] T018 [US1] Implement VehicleMovement: advance vehicle along EnRoute segments by speed × delta; transition to Queued when segment capacity reached or intersection blocks passage in domain/commonMain/kotlin/syncro/domain/vehicle/VehicleMovement.kt
-- [ ] T019 [US1] Implement BasicIntersectionResolver: right-of-way rule for Uncontrolled intersections (first-come-first-served or yield logic — developer's choice); advances Queued vehicles to EnRoute when clear in domain/commonMain/kotlin/syncro/domain/traffic/IntersectionResolver.kt
-- [ ] T020 [US1] Implement VehicleSpawner: at morning (07:00) depart parked vehicles from residential buildings using DestinationSelector; decrement building parkedVehicleCount; enforce building conservation invariant in domain/commonMain/kotlin/syncro/domain/vehicle/VehicleSpawner.kt
-- [ ] T021 [US1] Implement GridlockDetector: check BalanceConfig thresholds (% stationary vehicles × duration); return true when gridlock condition met in domain/commonMain/kotlin/syncro/domain/simulation/GridlockDetector.kt
+- [X] T015 [P] [US1] Implement CityFactory: generates a small hardcoded seed city (≈ 12 intersections, mix of X and T types, a few diagonal segments, residential + office buildings) in domain/commonMain/kotlin/syncro/domain/city/CityFactory.kt
+- [X] T016 [P] [US1] Implement AStarRouter: weighted directed-graph A* (edge weight = length / speedLimit, heuristic = Euclidean distance) returning List<RoadSegmentId> in domain/commonMain/kotlin/syncro/domain/vehicle/AStarRouter.kt
+- [X] T017 [P] [US1] Implement DestinationSelector: Gaussian spatial weight × building-type weight, normalised; uses BalanceConfig for sigma and type weights in domain/commonMain/kotlin/syncro/domain/vehicle/DestinationSelector.kt
+- [X] T018 [US1] Implement VehicleMovement: advance vehicle along EnRoute segments by speed × delta; transition to Queued when segment capacity reached or intersection blocks passage in domain/commonMain/kotlin/syncro/domain/vehicle/VehicleMovement.kt
+- [X] T019 [US1] Implement BasicIntersectionResolver: right-of-way rule for Uncontrolled intersections (first-come-first-served or yield logic — developer's choice); advances Queued vehicles to EnRoute when clear in domain/commonMain/kotlin/syncro/domain/traffic/IntersectionResolver.kt
+- [X] T020 [US1] Implement VehicleSpawner: at morning (07:00) depart parked vehicles from residential buildings using DestinationSelector; decrement building parkedVehicleCount; enforce building conservation invariant in domain/commonMain/kotlin/syncro/domain/vehicle/VehicleSpawner.kt
+- [X] T021 [US1] Implement GridlockDetector: check BalanceConfig thresholds (% stationary vehicles × duration); return true when gridlock condition met in domain/commonMain/kotlin/syncro/domain/simulation/GridlockDetector.kt
 
 ### App wiring
 

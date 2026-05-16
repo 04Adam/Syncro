@@ -25,10 +25,21 @@ sealed interface VehicleState {
         }
     }
 
+    // Queued carries route + index so the resolver can resume traversal without an
+    // external lookup table. Extends the data-model definition; chosen so all of a
+    // vehicle's journey state lives in one place.
     data class Queued(
         val atIntersection: IntersectionId,
         val waitingSeconds: Int,
-    ) : VehicleState
+        val route: List<RoadSegmentId>,
+        val nextSegmentIndex: Int,
+    ) : VehicleState {
+        init {
+            require(nextSegmentIndex in route.indices) {
+                "nextSegmentIndex out of bounds for route"
+            }
+        }
+    }
 
     data object Gridlocked : VehicleState
 }
