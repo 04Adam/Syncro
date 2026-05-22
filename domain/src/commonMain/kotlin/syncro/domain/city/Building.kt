@@ -10,11 +10,11 @@ sealed interface BuildingType {
 
 data class Building(
     val id: BuildingId,
-    val position: Vec2,
     val type: BuildingType,
-    val nearestIntersection: IntersectionId,
     val parkedVehicleCount: Int,
-    val capacity: Int,
+    // road cells where vehicles enter or exit; a vehicle arriving at any entrance cell
+    // is considered to have reached this building and disappears on the next tick
+    val entrances: List<CellPos>,
 ) {
     init {
         require(parkedVehicleCount >= 0) { "parkedVehicleCount must be non-negative" }

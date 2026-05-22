@@ -5,22 +5,37 @@ import syncro.domain.city.BuildingType
 
 @Serializable
 data class BalanceConfig(
+    // Simulation granularity: how many NS ticks correspond to one in-game second
+    val ticksPerInGameSecond: Int = 10,
+
+    // Economy
     val baseTripValue: Float = 10f,
     val metricEfficiencyWeight: Float = 0.5f,
     val dailyIncomeCap: Float = 500f,
     val escalationDampeningFactor: Float = 0.8f,
     val homeReturnBonus: Float = 5.0f,
     val rushHourSpawnMultiplier: Float = 3.0f,
+
+    // Gridlock detection
     val gridlockCityThresholdPercent: Float = 0.6f,
-    val gridlockCityThresholdSeconds: Int = 10,
-    val gridlockVehicleThresholdSecs: Int = 30,
-    val vehicleDwellTimeSeconds: Int = 30,
+    val gridlockCityThresholdTicks: Int = 100,     // 10 in-game seconds at default tick rate
+    val gridlockVehicleThresholdTicks: Int = 300,  // 30 in-game seconds
+
+    // Vehicle behaviour
+    val vehicleDwellTimeTicks: Int = 300,          // 30 in-game seconds
     val newVehiclesPerNight: Int = 5,
-    val rerouteThresholdSeconds: Int = 15,
-    val gaussianBaseSigma: Float = 200f,
-    val referenceRadius: Float = 500f,
+    val rerouteThresholdTicks: Int = 150,          // 15 in-game seconds
+
+    // Spatial destination probability — Gaussian measured in tile units
+    val gaussianBaseSigmaTiles: Float = 20f,
+    val referenceRadiusTiles: Float = 50f,
     val gaussianSigmaToRadiusRatio: Float = 0.4f,
+
+    // Per-building-type weights per DayPhase stored as flat map:
+    // key = "${DayPhase.name}_${BuildingType simple name}"
     val buildingTypeWeights: Map<String, Float> = defaultBuildingWeights(),
+
+    // Upgrade costs (in currency units)
     val costFixedTimeSignal: Int = 50,
     val costInductiveLoop: Int = 150,
     val costTrafficCamera: Int = 300,
@@ -28,11 +43,9 @@ data class BalanceConfig(
     val costPriorityMode: Int = 200,
     val costPatientDrivers: Int = 500,
     val costAccidentCleaningPerUse: Int = 75,
-    val costSpeedLimitUpgrade: Int = 100,
+    val costEdgeUpgrade: Int = 100,
 )
 
-// Keys are "${DayPhase.name}_${BuildingType simple name}". Values are first-pass
-// guesses; tuned later via play-testing and balancing tasks.
 fun defaultBuildingWeights(): Map<String, Float> {
     val phases = listOf("MORNING_RUSH", "MIDDAY", "EVENING_RUSH", "NIGHT")
     val types = listOf(

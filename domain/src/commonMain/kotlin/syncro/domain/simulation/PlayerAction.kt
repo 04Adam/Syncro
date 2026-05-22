@@ -1,9 +1,9 @@
 package syncro.domain.simulation
 
+import syncro.domain.city.EdgeId
 import syncro.domain.city.EventId
 import syncro.domain.city.GreenwayId
 import syncro.domain.city.IntersectionId
-import syncro.domain.city.RoadSegmentId
 import syncro.domain.traffic.IntersectionAutomationRequest
 import syncro.domain.traffic.SignalTierType
 
@@ -26,9 +26,11 @@ sealed interface PlayerAction {
     data class SetPhaseDuration(
         val intersectionId: IntersectionId,
         val phaseId: String,
-        val newDurationSeconds: Int,
+        val newDurationTicks: Int,
     ) : PlayerAction
 
+    // Player draws a greenway through a sequence of intersection tiles in order.
+    // Which internal paths to coordinate is resolved by the greenway algorithm.
     data class DrawGreenway(
         val intersections: List<IntersectionId>,
     ) : PlayerAction
@@ -41,8 +43,9 @@ sealed interface PlayerAction {
         val upgrade: GlobalUpgrade,
     ) : PlayerAction
 
-    data class UpgradeSpeedLimit(
-        val segmentId: RoadSegmentId,
+    // TODO: road edge upgrade semantics (advancement rate) need further design
+    data class UpgradeEdge(
+        val edgeId: EdgeId,
     ) : PlayerAction
 
     data class ActivateAccidentCleaning(

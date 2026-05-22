@@ -22,6 +22,6 @@ data class SessionState(
     val performanceHistory: List<PerformanceSnapshot>,
     val config: BalanceConfig,
     val randomSeed: Long,
-    val totalPenaltySeconds: Int,
+    val totalPenaltyTicks: Int,
     val savedAt: Long,
 )

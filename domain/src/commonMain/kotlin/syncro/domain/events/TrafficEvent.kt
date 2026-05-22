@@ -1,8 +1,8 @@
 package syncro.domain.events
 
 import syncro.domain.city.BuildingId
+import syncro.domain.city.EdgeId
 import syncro.domain.city.EventId
-import syncro.domain.city.RoadSegmentId
 import syncro.domain.city.VehicleId
 import syncro.domain.simulation.GameTime
 
@@ -15,14 +15,14 @@ sealed interface TrafficEvent {
         override val startTime: GameTime,
         val vehicleId: VehicleId,
         val destination: BuildingId,
-        val penaltyAccumulatedSeconds: Int,
+        val penaltyAccumulatedTicks: Int,
     ) : TrafficEvent
 
     data class Accident(
         override val id: EventId,
         override val startTime: GameTime,
-        val blockedSegment: RoadSegmentId,
-        val durationRemainingSeconds: Int,
+        val blockedEdge: EdgeId,
+        val durationRemainingTicks: Int,
         val cleanupInProgress: Boolean,
     ) : TrafficEvent
 }

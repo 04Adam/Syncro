@@ -1,8 +1,10 @@
 package syncro.domain.city
 
-@JvmInline value class IntersectionId(val value: String)
+@JvmInline value class NodeId(val value: String)
 
-@JvmInline value class RoadSegmentId(val value: String)
+@JvmInline value class EdgeId(val value: String)
+
+@JvmInline value class IntersectionId(val tilePos: TilePos)
 
 @JvmInline value class BuildingId(val value: String)
 

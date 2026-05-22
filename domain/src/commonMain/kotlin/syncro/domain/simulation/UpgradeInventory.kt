@@ -1,7 +1,7 @@
 package syncro.domain.simulation
 
+import syncro.domain.city.EdgeId
 import syncro.domain.city.IntersectionId
-import syncro.domain.city.RoadSegmentId
 import syncro.domain.traffic.SignalTier
 
 sealed interface GlobalUpgrade {
@@ -16,10 +16,8 @@ sealed interface IntersectionUpgrade {
 }
 
 sealed interface RoadUpgrade {
-    data class SpeedLimitUpgrade(
-        val segmentId: RoadSegmentId,
-        val newLimit: Float,
-    ) : RoadUpgrade
+    // TODO: define advancement-rate semantics (cells/tick) when NS model parameters are tuned
+    data class EdgeUpgrade(val edgeId: EdgeId) : RoadUpgrade
 }
 
 data class UpgradeInventory(

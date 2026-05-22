@@ -5,7 +5,9 @@ import syncro.domain.persistence.SessionState
 
 interface SimulationEngine {
 
-    fun tick(current: SessionState, deltaSeconds: Float): SessionState
+    // Advance the simulation by one discrete Nagel–Schreckenberg tick.
+    // Pure function — must complete in ≤ 8 ms on reference hardware.
+    fun tick(current: SessionState): SessionState
 
     fun computeMetrics(state: SessionState): PerformanceSnapshot
 

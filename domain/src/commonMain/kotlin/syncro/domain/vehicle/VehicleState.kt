@@ -1,34 +1,18 @@
 package syncro.domain.vehicle
 
 import syncro.domain.city.BuildingId
-import syncro.domain.city.IntersectionId
-import syncro.domain.city.RoadSegmentId
+import syncro.domain.city.CellPos
 
 sealed interface VehicleState {
     data class Parked(
         val buildingId: BuildingId,
-        val dwellRemainingSeconds: Int,
+        val dwellRemainingTicks: Int,
     ) : VehicleState
 
-    data class EnRoute(
-        val route: List<RoadSegmentId>,
-        val currentSegmentIndex: Int,
-        val progressOnSegment: Float,
-    ) : VehicleState {
-        init {
-            require(currentSegmentIndex in route.indices) {
-                "currentSegmentIndex out of bounds for route"
-            }
-            require(progressOnSegment in 0f..1f) {
-                "progressOnSegment must be in [0, 1]"
-            }
-        }
-    }
-
-    data class Queued(
-        val atIntersection: IntersectionId,
-        val waitingSeconds: Int,
-    ) : VehicleState
+    // Vehicle occupies a discrete cell on a topology edge.
+    // A vehicle whose position does not change for BalanceConfig.gridlockVehicleThresholdTicks
+    // consecutive ticks transitions to Gridlocked.
+    data class Moving(val position: CellPos) : VehicleState
 
     data object Gridlocked : VehicleState
 }
