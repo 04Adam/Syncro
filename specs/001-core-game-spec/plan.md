@@ -12,8 +12,9 @@ while keeping traffic metrics healthy enough to delay city-wide gridlock. The se
 gridlock; the primary score is in-game time survived with per-metric grades.
 
 Technical approach: three-module Compose Multiplatform project (domain / app / composeApp)
-with a coroutine-driven game loop, Compose Canvas rendering, A* routing, and
-kotlinx.serialization session persistence.
+with a coroutine-driven game loop, Compose Canvas tile rendering, A* routing on a derived
+topology graph, Nagel–Schreckenberg discrete cell simulation, and kotlinx.serialization
+session persistence.
 
 ## Technical Context
 

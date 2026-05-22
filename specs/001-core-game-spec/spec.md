@@ -12,9 +12,8 @@
 The player opens the game and sees a procedurally generated city. Roads, intersections, and
 buildings fill the screen. Vehicles spawn from residential buildings each morning, navigate the
 city using shortest-path routing, and return home each evening. The city feels alive: cars queue
-at intersections, travel along diagonal and straight roads, and the density visibly grows over
-time. The game ends when a gridlock condition is triggered (a critical proportion of vehicles
-are stuck indefinitely).
+at intersections, travel along roads, and the density visibly grows over time. The game ends when
+a gridlock condition is triggered (a critical proportion of vehicles are stuck indefinitely).
 
 **Why this priority**: Without a working simulation, no other feature is testable or meaningful.
 This is the engine that every other user story sits on.
@@ -32,9 +31,9 @@ unattended.
    queuing and delay.
 3. **Given** all vehicles are immovable (complete gridlock), **When** the gridlock threshold is
    sustained for 10 consecutive in-game seconds, **Then** the game-over screen is shown.
-4. **Given** a road segment at capacity, **When** an additional vehicle attempts to enter,
-   **Then** the vehicle queues at the segment entry and the volume-to-capacity ratio for that
-   segment exceeds 1.0.
+4. **Given** a road lane with all cells occupied, **When** an additional vehicle attempts to
+   enter the last cell, **Then** the vehicle remains in its current cell (Nagel–Schreckenberg
+   blocking rule) and the cell occupancy ratio for that edge reaches 1.0.
 
 ---
 
@@ -213,14 +212,15 @@ counter stays at zero.
 
 **City & Roads**
 
-- **FR-001**: The game MUST procedurally generate a city map containing roads, intersections,
-  and buildings each new session.
-- **FR-002**: The road network MUST include diagonal road segments (45°) in addition to
-  orthogonal (horizontal/vertical) roads.
-- **FR-003**: Each road segment MUST be bidirectional with at most one lane per direction and
-  a configurable speed limit.
-- **FR-004**: The game MUST support exactly three intersection types: 4-way (X), 3-way (T),
-  and roundabout.
+- **FR-001**: The game MUST procedurally generate a tile-based city grid containing road
+  tiles, intersection tiles, building tiles, and empty tiles each new session.
+- **FR-003**: Each pair of adjacent intersection tiles connected by road tiles MUST be
+  represented as two directed topology edges (one per direction). Each edge is a sequence
+  of Nagel–Schreckenberg cells; cell count is hard-coded per tile type and direction
+  (e.g., a turn tile has fewer cells on the inner lane than the outer lane).
+- **FR-004**: The game MUST support exactly three intersection tile types: 4-way (X),
+  3-way (T, four rotations), and roundabout. Each type exposes typed input/output ports and
+  hard-coded internal paths with a conflict matrix.
 - **FR-005**: Roundabouts MUST use yield/gap-acceptance logic rather than signal phases.
 
 **Vehicle Simulation**
@@ -244,18 +244,20 @@ counter stays at zero.
 - **FR-053**: The Gaussian center coordinates, base sigma, sigma-to-radius scaling factor, and
   all per-building-type time-of-day weights MUST be defined as constants in BalanceConfig to
   allow tuning without modifying simulation logic.
-- **FR-049**: Every vehicle arrival MUST play a visual "enter building" animation appropriate
-  to the destination type (garage-door close for residential homes; building-entrance fade for
-  offices, shopping malls, and multi-level garages). Vehicles MUST NOT visibly disappear in
-  open space.
+- **FR-049**: Vehicles MUST NOT visibly disappear in open space. The rendering layer MUST
+  interpolate vehicle positions between simulation ticks to produce smooth motion, and MUST
+  play an appropriate entry animation when a vehicle reaches its destination entrance cell.
 - **FR-050**: Each building MUST track the count of vehicles currently parked inside it. A
   building MUST NOT release (spawn outgoing) vehicles unless its internal parked count is
   greater than zero. This conservation rule ensures no vehicle appears from a building it
   never entered.
-- **FR-008**: Vehicles MUST compute routes using the A* pathfinding algorithm.
-- **FR-009**: Vehicles MUST queue at red lights and advance FIFO when given a green signal.
-- **FR-010**: When a vehicle would block an intersection exit (junction blocking), it MUST wait
-  at the stop line rather than enter unless the exit is clear (standard anti-blocking rule).
+- **FR-008**: Vehicles MUST compute routes using the A* pathfinding algorithm on the topology
+  graph; edge weight is proportional to cell count.
+- **FR-009**: Vehicles MAY only enter an intersection path if that path is in the current
+  phase's `greenPaths` and no conflicting path is occupied (conflict matrix rule). Vehicles
+  that cannot advance remain in their current cell (Nagel–Schreckenberg blocking).
+- **FR-010**: A vehicle MUST NOT enter an intersection path unless the cell chain leading
+  to its exit node is clear enough to complete the traversal; this prevents junction blocking.
 - **FR-011**: The game MUST detect gridlock when ≥ 60% of all active vehicles have been
   stationary for ≥ 10 consecutive in-game seconds and display the game-over screen.
 
@@ -375,42 +377,40 @@ counter stays at zero.
 
 ### Key Entities
 
-- **City**: The game world; contains the full graph of road segments, intersections, and
-  buildings; grows each night.
-- **RoadSegment**: A directed edge connecting two intersections; has speed limit, lane capacity,
-  and current occupancy. Bidirectional means two RoadSegments per physical road.
-- **Intersection**: A node in the road graph; one of X (4-way), T (3-way), or Roundabout;
-  owns a TrafficLightSystem and an optional IntersectionAutomation set.
-- **TrafficLightSystem**: Controls signal phases for an intersection; tier can be Uncontrolled,
-  FixedTime, InductiveLoop, or TrafficCamera.
+- **City**: The game world; a rectangular tile grid plus the derived topology graph and
+  building registry. The tile grid grows each night.
+- **TileType**: The type of a single grid tile — straight road, turn, X/T intersection,
+  roundabout, building part, or empty. The topology graph is derived from tile types.
+- **TopologyGraph**: The directed graph used for routing and simulation. Nodes are
+  intersection input/output ports. Edges are either road lanes (spanning road tiles between
+  two intersections) or internal intersection paths — all represented uniformly as sequences
+  of Nagel–Schreckenberg cells.
+- **TopologyIntersection**: An intersection tile in the topology layer; owns its internal
+  paths, conflict matrix, signal tier, and automations.
+- **SignalPhase**: One phase of a signal cycle; grants right-of-way to a set of internal
+  intersection paths (`greenPaths: Set<EdgeId>`).
 - **IntersectionAutomation**: Optional modifiers: PhaseSkip, PriorityMode, GreenwayNode.
-- **Vehicle**: A moving agent; has a persistent home building, a current destination building,
-  a computed A* route, current position, speed, and state (parked/en-route/queued/gridlocked).
-  A vehicle is always accounted for: it is either parked inside a building or travelling a
-  route — it never exists in open space without a destination.
-- **Greenway**: A player-defined ordered list of intersections forming a synchronized corridor;
-  stores the computed phase-offset configuration.
+- **Vehicle**: A moving agent with a home building, a current destination (`CellPos`), and
+  a state (Parked / Moving / Gridlocked). Position is always a `CellPos` — a specific cell
+  on a topology edge. A vehicle never exists in open space without a destination.
+- **CellPos**: `(edgeId: EdgeId, cell: Int)` — the uniform vehicle position type for both
+  road lanes and intersection paths.
+- **Greenway**: A set of `GreenwayImplication`s: "if path X of intersection A gets green,
+  then path Y of intersection B gets green `tickOffset` ticks later." Forms a DAG over
+  a road corridor.
 - **GameClock**: Tracks in-game time (24 h cycle), current day number, and rush-hour state.
 - **TrafficEvent**: A time-limited game event; subtypes are EmergencyVehicle (with penalty
-  accumulator) and Accident (with blocked segment reference).
-- **PerformanceSnapshot**: A time-stamped record of the four metrics at a given in-game second;
+  accumulator in ticks) and Accident (with blocked topology edge).
+- **PerformanceSnapshot**: A time-stamped record of four metrics at a given simulation tick;
   feeds the HUD graph.
 - **UpgradeInventory**: The player's owned upgrades and current upgrade-currency balance.
-- **Building**: A city node that vehicles can enter and park inside; subtypes are Residential
-  (garage-style, home for vehicles), Office, ShoppingMall, and MultiLevelGarage (valid
-  alternative return destination). Each building tracks its current parked-vehicle count;
-  outgoing spawns are gated on this count being > 0.
-- **BalanceConfig**: A centralised, externally configurable component holding all economy and
-  difficulty constants. Key parameter groups:
-  - *Economy*: base trip value, metric weight coefficients, daily income cap,
-    escalation-dampening factor.
-  - *Simulation*: rush-hour spawn multiplier, gridlock threshold (% stationary vehicles,
-    duration), vehicle dwell time at destinations.
-  - *Spatial probability*: Gaussian center coordinates, base sigma, sigma-to-city-radius
-    scaling factor, per-building-type time-of-day weight table.
-  - *Upgrade costs*: fixed currency cost per upgrade type.
-  Changes here propagate to the entire simulation without touching game logic. Designed for
-  easy experimentation during the balancing phase.
+  Intersection upgrades are keyed by `TilePos`.
+- **Building**: Occupies `BuildingPart` tiles on the grid. Tracks parked-vehicle count and
+  a list of entrance `CellPos`es — road cells where vehicles arrive or depart. Subtypes:
+  Residential, Office, ShoppingMall, MultiLevelGarage, CarDealership.
+- **BalanceConfig**: Centralised constants for economy, simulation timing (expressed in
+  ticks), spatial Gaussian parameters (in tile units), and upgrade costs. Changes propagate
+  to the entire simulation without touching game logic.
 
 ## Success Criteria *(mandatory)*
 
@@ -424,8 +424,8 @@ counter stays at zero.
   reduces the average stop time for vehicles on that corridor by ≥ 30% compared to no greenway.
 - **SC-004**: Traffic performance metrics (any of the four) visibly and measurably improve on
   the HUD graph within 60 in-game seconds of the player making a beneficial intersection upgrade.
-- **SC-005**: The procedural city generator produces road networks that include diagonal road
-  segments and are visually distinct across different playthroughs.
+- **SC-005**: The procedural city generator produces tile-based road networks that are
+  visually distinct across different playthroughs.
 - **SC-006**: The day/night rhythm is balanced such that a median playtest session lasts at
   least 5 in-game days before gridlock.
 - **SC-007**: ≥ 80% of playtesters can identify the gridlock game-over condition as the cause

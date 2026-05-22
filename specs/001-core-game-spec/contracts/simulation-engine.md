@@ -16,12 +16,12 @@ testable without instantiating app-layer infrastructure.
 interface SimulationEngine {
 
     /**
-     * Advance the simulation by [deltaSeconds] in-game seconds.
-     * Returns the new immutable GameState snapshot.
+     * Advance the simulation by one Nagel–Schreckenberg tick.
+     * Returns the new immutable SessionState snapshot.
      * Must complete in ≤ 8 ms wall-clock time on the reference machine.
      * Must be called from Dispatchers.Default only.
      */
-    fun tick(current: SessionState, deltaSeconds: Float): SessionState
+    fun tick(current: SessionState): SessionState
 
     /**
      * Compute the PerformanceSnapshot for a given SessionState.
@@ -48,7 +48,7 @@ interface SimulationEngine {
 ```kotlin
 // Determinism test (required by Constitution V)
 val state0 = initialState(seed = 42L)
-val stateA = engine.tick(state0, 1.0f)
-val stateB = engine.tick(state0, 1.0f)
+val stateA = engine.tick(state0)
+val stateB = engine.tick(state0)
 assert(stateA == stateB)
 ```

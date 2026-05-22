@@ -34,12 +34,13 @@ sealed interface PlayerAction {
     data class SetPhaseDuration(
         val intersectionId: IntersectionId,
         val phaseId: String,
-        val newDurationSeconds: Int
+        val newDurationTicks: Int
     ) : PlayerAction
 
     // --- Greenways ---
+    // Player draws a greenway through ordered intersection tiles; specific paths resolved by algorithm
     data class DrawGreenway(
-        val intersections: List<IntersectionId>   // ordered, ≥ 2 intersections
+        val intersections: List<IntersectionId>
     ) : PlayerAction
 
     data class DeleteGreenway(
@@ -51,8 +52,9 @@ sealed interface PlayerAction {
         val upgrade: GlobalUpgrade
     ) : PlayerAction
 
-    data class UpgradeSpeedLimit(
-        val segmentId: RoadSegmentId
+    // TODO: road edge upgrade semantics (cells/tick advancement rate) TBD
+    data class UpgradeEdge(
+        val edgeId: EdgeId
     ) : PlayerAction
 
     // --- Events ---
