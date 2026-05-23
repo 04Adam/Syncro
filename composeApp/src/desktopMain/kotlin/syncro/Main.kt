@@ -11,11 +11,13 @@ import syncro.app.game.GameViewModel
 import syncro.app.game.RealGameClock
 import syncro.app.game.SimulationEngineImpl
 import syncro.app.game.initialSessionState
+import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
 import syncro.ui.game.GameScreen
 
 fun main() {
+    GameLogger.output = { tag, msg -> System.err.println("[$tag] $msg") }
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val config = BalanceConfig()
     val cityGenerator = HardCodedCityGenerator()
