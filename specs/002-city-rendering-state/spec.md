@@ -83,11 +83,11 @@ snapshots and the wall-clock time of the last tick, ready to compute interpolati
 start, retrofitting it later would require invasive changes to both the view-model and the
 composable layer. The correct loop structure must be established now.
 
-**Independent Test**: Launch the app with a performance overlay (or frame-time logging). With
-the city idle and no vehicles, the display MUST maintain ≥ 60 FPS on the reference desktop
-machine. Inspect the view-model: it MUST expose the two most recent session snapshots and the
-nanosecond timestamp of the most recent tick. These fields are present and populated even with
-an empty vehicle list.
+**Independent Test**: Launch the app in a development build. With the city idle and no vehicles,
+observe the frame-time values emitted to stderr via the shared game logger — the developer
+verifies that the values indicate ≥ 60 FPS sustained over the test window. Inspect the
+view-model: it MUST expose the two most recent session snapshots and the nanosecond timestamp
+of the most recent tick. These fields are present and populated even with an empty vehicle list.
 
 **Acceptance Scenarios**:
 
@@ -166,8 +166,9 @@ an empty vehicle list.
 
 **City Tile Rendering**
 
-- **FR-011**: Each tile MUST be rendered at a fixed logical size (tile size in density-independent
-  units), scaled uniformly by the current zoom level.
+- **FR-011**: Each tile MUST be rendered at a fixed logical size of **64 dp**, scaled uniformly
+  by the current zoom level. All zoom-level calculations (FR-023) MUST treat 64 dp as the
+  canonical unscaled tile dimension.
 - **FR-012**: Straight road tiles (`StraightH`, `StraightV`) MUST be rendered as a rounded
   rectangle with a road-surface fill and a subtle stroke border distinct from the background.
 - **FR-013**: Turn road tiles (`TurnNE`, `TurnNW`, `TurnSE`, `TurnSW`) MUST be rendered with
@@ -257,8 +258,9 @@ an empty vehicle list.
 - **SC-001**: The city is fully visible on screen within 1 second of the game process starting,
   measured from process launch to first fully-painted frame on the reference desktop machine.
 - **SC-002**: City rendering achieves ≥ 60 FPS sustained over a 10-second window on the
-  reference desktop machine with the hard-coded city and no vehicles active; measured via
-  frame-time logging.
+  reference desktop machine with the hard-coded city and no vehicles active. Verified by the
+  developer by observing per-frame timestamps emitted to stderr via the shared game logger;
+  this criterion is not covered by automated tests.
 - **SC-003**: Pan and zoom gestures respond within a single display frame (≤ 16 ms at 60 Hz)
   with no perceptible lag between gesture input and viewport movement.
 - **SC-004**: All 9 distinct road/intersection tile types are visually distinguishable without
@@ -281,6 +283,9 @@ an empty vehicle list.
 - Q: How should building tile membership (TilePos → BuildingId mapping) be recorded in the domain model? → A: Add `val occupiedTiles: Set<TilePos>` to the `Building` entity; the building owns its tile footprint. The renderer iterates `city.buildings.values` and draws each building's `occupiedTiles` set as a unified region — no city-level TilePos→BuildingId map is required.
 - Q: What should the viewport show when the game first loads? → A: Minimum zoom (entire city fits within the viewport with a small margin), centered on the city's geometric bounding-box center.
 - Q: For buildings with non-rectangular footprints, what shape outlines the rendered region? → A: Always use the minimum bounding rectangle. The hard-coded city MUST only use rectangular building footprints (1×N, M×1, or M×N blocks) so bounding-rectangle rendering is always exact. Non-rectangular footprints and polygon-union rendering are deferred to future branches.
+- Q: What is the base logical tile size in density-independent units (FR-011)? → A: 64 dp. All zoom-level calculations treat 64 dp as the canonical unscaled tile dimension.
+- Q: What corner radius proportion should be used for rounded shapes (FR-027)? → A: Implementation-defined constant — not a spec concern. The spec mandates rounded corners that scale with tile size; the exact proportion is a named constant in code, freely adjustable without a spec change.
+- Q: How should the ≥60 FPS requirement (SC-002) be verified, and what logging mechanism supports it? → A: Developer-verified only (no automated test). Frame-time is emitted to stderr via a new shared game logger introduced in this branch; the logger is a cross-cutting utility available to all future branches.
 
 ## Assumptions
 
@@ -308,3 +313,6 @@ an empty vehicle list.
   library is used.
 - Zoom and pan state are lost when the app is closed or the composable leaves the composition;
   session persistence of viewport position is out of scope for this branch.
+- A shared game logger that writes to stderr is introduced in this branch as a cross-cutting
+  utility; frame-time output from the rendering loop is its first consumer. All future branches
+  may use the same component for diagnostic output.
