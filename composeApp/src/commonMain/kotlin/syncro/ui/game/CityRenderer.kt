@@ -33,10 +33,11 @@ fun DrawScope.drawTile(type: TileType, topLeft: Offset, tilePx: Float, alpha: Fl
 fun DrawScope.drawStraightH(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
     val bandW = tilePx * 0.55f
     val bandY = topLeft.y + (tilePx - bandW) / 2f
+    // +1f overlap in X eliminates sub-pixel seam between adjacent tiles at non-integer zoom levels
     drawRect(
         color = CityPalette.RoadSurface,
         topLeft = Offset(topLeft.x, bandY),
-        size = Size(tilePx, bandW),
+        size = Size(tilePx + 1f, bandW),
         alpha = alpha,
     )
 }
@@ -44,91 +45,60 @@ fun DrawScope.drawStraightH(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PA
 fun DrawScope.drawStraightV(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
     val bandW = tilePx * 0.55f
     val bandX = topLeft.x + (tilePx - bandW) / 2f
+    // +1f overlap in Y eliminates sub-pixel seam between adjacent tiles at non-integer zoom levels
     drawRect(
         color = CityPalette.RoadSurface,
         topLeft = Offset(bandX, topLeft.y),
-        size = Size(bandW, tilePx),
+        size = Size(bandW, tilePx + 1f),
         alpha = alpha,
     )
 }
 
 fun DrawScope.drawTurnNE(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // Arc from S side to E side — pivot at SW corner
+    // N and E open — center at NE corner; 180° = N-edge, 90° = E-edge (below corner); sweep -90° CCW
     val strokeW = tilePx * 0.55f
-    val pivot = Offset(topLeft.x, topLeft.y + tilePx)
+    val center = Offset(topLeft.x + tilePx, topLeft.y)
     clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        val path = Path().apply {
-            arcTo(
-                rect = Rect(
-                    center = pivot,
-                    radius = tilePx * 0.5f + strokeW / 2f,
-                ),
-                startAngleDegrees = 270f,
-                sweepAngleDegrees = -90f,
-                forceMoveTo = true,
-            )
-        }
-        drawPath(path, CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW))
+        drawPath(
+            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 180f, -90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
+        )
     }
 }
 
 fun DrawScope.drawTurnNW(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // Arc from S side to W side — pivot at SE corner
+    // N and W open — center at NW corner; arc sweeps from 0° (→N edge) to 90° (→W edge)
     val strokeW = tilePx * 0.55f
-    val pivot = Offset(topLeft.x + tilePx, topLeft.y + tilePx)
+    val center = Offset(topLeft.x, topLeft.y)
     clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        val path = Path().apply {
-            arcTo(
-                rect = Rect(
-                    center = pivot,
-                    radius = tilePx * 0.5f + strokeW / 2f,
-                ),
-                startAngleDegrees = 270f,
-                sweepAngleDegrees = 90f,
-                forceMoveTo = true,
-            )
-        }
-        drawPath(path, CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW))
+        drawPath(
+            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 0f, 90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
+        )
     }
 }
 
 fun DrawScope.drawTurnSE(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // Arc from N side to E side — pivot at NW corner
+    // S and E open — center at SE corner; arc sweeps from 180° (→S edge) to 270° (→E edge)
     val strokeW = tilePx * 0.55f
-    val pivot = Offset(topLeft.x, topLeft.y)
+    val center = Offset(topLeft.x + tilePx, topLeft.y + tilePx)
     clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        val path = Path().apply {
-            arcTo(
-                rect = Rect(
-                    center = pivot,
-                    radius = tilePx * 0.5f + strokeW / 2f,
-                ),
-                startAngleDegrees = 90f,
-                sweepAngleDegrees = -90f,
-                forceMoveTo = true,
-            )
-        }
-        drawPath(path, CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW))
+        drawPath(
+            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 180f, 90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
+        )
     }
 }
 
 fun DrawScope.drawTurnSW(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // Arc from N side to W side — pivot at NE corner
+    // S and W open — center at SW corner; arc sweeps from 270° (→W edge) to 0° (→S edge)
     val strokeW = tilePx * 0.55f
-    val pivot = Offset(topLeft.x + tilePx, topLeft.y)
+    val center = Offset(topLeft.x, topLeft.y + tilePx)
     clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        val path = Path().apply {
-            arcTo(
-                rect = Rect(
-                    center = pivot,
-                    radius = tilePx * 0.5f + strokeW / 2f,
-                ),
-                startAngleDegrees = 90f,
-                sweepAngleDegrees = 90f,
-                forceMoveTo = true,
-            )
-        }
-        drawPath(path, CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW))
+        drawPath(
+            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 270f, 90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
+        )
     }
 }
 
