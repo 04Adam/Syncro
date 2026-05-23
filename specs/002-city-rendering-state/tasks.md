@@ -22,13 +22,12 @@
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
-**Purpose**: Domain-level changes that unblock all three user stories. All three tasks are independent — run in parallel.
+**Purpose**: Domain-level changes that unblock all three user stories. Both tasks are independent — run in parallel.
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
 - [ ] T002 [P] Add `val occupiedTiles: Set<TilePos>` parameter and `require(occupiedTiles.isNotEmpty())` init guard to `Building` in `domain/src/commonMain/kotlin/syncro/domain/city/Building.kt`
 - [ ] T003 [P] Create `CityGenerator` interface (`fun generate(): City`) in `domain/src/commonMain/kotlin/syncro/domain/city/CityGenerator.kt`
-- [ ] T004 [P] Promote `NORMAL_TICKS_PER_SEC = 7` to `internal const val` in `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt` (needed by `RenderFrame` tick-interval calculation)
 
 **Checkpoint**: Foundation complete — all three user story tracks can start.
 
@@ -76,22 +75,22 @@
 
 ## Phase 5: User Story 3 — Smooth Rendering Loop (Priority: P3)
 
-**Goal**: The canvas is driven by `withFrameNanos` at the display's native refresh rate (≥ 60 FPS); the view-model exposes the two most recent simulation snapshots and tick timestamp; an interpolation factor α is computed and logged each frame, ready for future vehicle interpolation.
+**Goal**: The canvas is driven by `withFrameNanos` at the display's native refresh rate (≥ 60 FPS); the view-model exposes the two most recent simulation snapshots and the dynamically measured tick interval; an interpolation factor α is computed and logged each frame, ready for future vehicle interpolation.
 
-**Independent Test**: Run app → observe stderr for `[Render]` lines at ≥ 60 lines/sec. Inspect `GameViewModel.renderFrame` in debugger — `prevSnapshot` ≠ `nextSnapshot` after first tick; `lastTickNs` advances with each tick.
+**Independent Test**: Run app → observe stderr for `[Render]` lines at ≥ 60 lines/sec. Inspect `GameViewModel.renderFrame` in debugger — `prevSnapshot` ≠ `nextSnapshot` after first tick; `lastTickNs` advances with each tick; `tickIntervalNs` reflects the actual measured interval between ticks (not a constant).
 
 ### Implementation
 
-- [ ] T019 [US3] Create `RenderFrame(prevSnapshot, nextSnapshot, lastTickNs, tickIntervalNs)` data class using `tickIntervalNs = 1_000_000_000L / GameLoop.NORMAL_TICKS_PER_SEC` — in `app/src/commonMain/kotlin/syncro/app/game/RenderFrame.kt`
-- [ ] T020 [US3] Add `val renderFrame: StateFlow<RenderFrame>` to `GameViewModel`: initialise with both snapshots = `initialSession` and `lastTickNs = 0L`; update `_renderFrame` inside the modified `onTick(session, tickNs)` — in `app/src/commonMain/kotlin/syncro/app/game/GameViewModel.kt`
-- [ ] T021 [US3] Modify `GameLoop.start()` to capture a monotonic nanosecond timestamp (`TimeSource.Monotonic`) immediately after `engine.tick()` and pass it as `tickNs` to `viewModel.onTick()` — in `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt`
-- [ ] T022 [US3] Write `RenderFrameTest`: verify `renderFrame` emits an updated value after `onTick()`, that `prevSnapshot` equals the previous `nextSnapshot`, that `lastTickNs` reflects the passed value, and that a computed α = `clamp((frameNs − lastTickNs) / tickIntervalNs, 0.0, 1.0)` stays in `[0.0, 1.0]` for boundary inputs — in `app/src/commonTest/kotlin/syncro/app/game/RenderFrameTest.kt`
+- [ ] T019 [US3] Create `RenderFrame(prevSnapshot: SessionState, nextSnapshot: SessionState, lastTickNs: Long, tickIntervalNs: Long)` data class; add a KDoc comment that `tickIntervalNs` is the wall-clock duration between consecutive ticks measured by `GameLoop` as `currentTickNs − prevTickNs`, never a constant — in `app/src/commonMain/kotlin/syncro/app/game/RenderFrame.kt`
+- [ ] T020 [US3] Add `val renderFrame: StateFlow<RenderFrame>` to `GameViewModel`: initialise with both snapshots = `initialSession`, `lastTickNs = 0L`, and `tickIntervalNs = 1L` (pre-first-tick sentinel to avoid division by zero); update `_renderFrame` inside the modified `onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long)` using the passed `tickIntervalNs` directly — in `app/src/commonMain/kotlin/syncro/app/game/GameViewModel.kt`
+- [ ] T021 [US3] Modify `GameLoop.start()` to: (1) capture `prevTickNs` via `TimeSource.Monotonic` when `start()` is called; (2) after each `engine.tick()`, capture `currentTickNs`; (3) compute `tickIntervalNs = currentTickNs - prevTickNs`; (4) update `prevTickNs = currentTickNs`; (5) call `viewModel.onTick(newSession, currentTickNs, tickIntervalNs)` — no fixed-rate constant is used for `tickIntervalNs` — in `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt`
+- [ ] T022 [US3] Write `RenderFrameTest`: verify `renderFrame` emits an updated value after `onTick()`, that `prevSnapshot` equals the previous `nextSnapshot`, that `lastTickNs` reflects the passed timestamp, that `tickIntervalNs` equals the `tickIntervalNs` argument passed to `onTick()` (confirming it is stored dynamically, not recomputed from a constant), and that a computed α = `clamp((frameNs − lastTickNs) / tickIntervalNs.toDouble(), 0.0, 1.0)` stays in `[0.0, 1.0]` for boundary inputs — in `app/src/commonTest/kotlin/syncro/app/game/RenderFrameTest.kt`
 - [ ] T023 [US3] Upgrade `GameScreen` to replace `collectAsState`-driven recomposition with a `LaunchedEffect(Unit) { while(true) { withFrameNanos { frameNs = it } } }` loop updating `mutableLongStateOf`; read `viewModel.renderFrame.collectAsState()` for snapshot data — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
-- [ ] T024 [US3] Add α computation (`clamp((frameNs - lastTickNs) / tickIntervalNs, 0.0, 1.0)`) to each frame and thread α through all `CityRenderer.draw*` call signatures as a reserved argument (FR-008, FR-009) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [ ] T024 [US3] Add α computation (`clamp((frameNs - lastTickNs).toDouble() / renderFrame.tickIntervalNs.toDouble(), 0.0, 1.0)`) to each frame using the dynamically measured `tickIntervalNs` from the current `RenderFrame`; thread α through all `CityRenderer.draw*` call signatures as a reserved argument (FR-008, FR-009) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
 - [ ] T025 [US3] Emit `GameLogger.log("Render", "frame=$frameNs α=${"%.4f".format(alpha)}")` once per frame inside the `withFrameNanos` callback for developer FPS observation (SC-002) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
 - [ ] T026 [US3] Pre-compute building bounding rects as `val buildingRects = remember(city) { city.buildings.values.associate { b -> b.id to b.occupiedTiles.boundingRect() } }` outside the draw loop and use these pre-computed `Rect`s in draw calls — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
 
-**Checkpoint**: All three user stories complete and integrated — `withFrameNanos` drives rendering; α computable per frame; frame times visible on stderr.
+**Checkpoint**: All three user stories complete and integrated — `withFrameNanos` drives rendering; α computable per frame using dynamically measured tick intervals; frame times visible on stderr.
 
 ---
 
@@ -112,7 +111,7 @@
 ```
 Phase 1 (Setup)
   ↓
-Phase 2 (Foundational — T002, T003, T004) ← all three parallel
+Phase 2 (Foundational — T002, T003) ← both parallel
   ↓
 Phase 3 (US1) ← T007, T008, T009 can start as soon as Phase 2 finishes, in parallel with T005
   ↓
@@ -127,7 +126,7 @@ Phase N (Polish)
 
 - **US1 (P1)**: No other story dependency — starts after Foundational
 - **US2 (P2)**: Adds gesture layer on top of US1's `ViewportTransform` and `GameScreen`
-- **US3 (P3)**: `RenderFrame` / `GameViewModel` changes (T019–T021) can be worked in parallel with US2; `GameScreen` upgrade (T023–T026) needs both US2 and T021 complete
+- **US3 (P3)**: `RenderFrame` / `GameViewModel` / `GameLoop` changes (T019–T022) can be worked in parallel with US2; `GameScreen` upgrade (T023–T026) needs both US2 and T021 complete
 
 ### Within Each Story
 
@@ -139,12 +138,11 @@ Phase N (Polish)
 
 ## Parallel Opportunities
 
-### Phase 2 — all three tasks simultaneously
+### Phase 2 — both tasks simultaneously
 
 ```
 T002 Building.occupiedTiles
 T003 CityGenerator interface
-T004 NORMAL_TICKS_PER_SEC const
 ```
 
 ### Phase 3 (US1) — two parallel tracks from the start
@@ -207,3 +205,4 @@ Once US1 is complete: team converges on US2, then US3 UI upgrade.
 - `GameScreen.kt` is touched by US1 (T014), US2 (T016, T017, T018), and US3 (T023–T026) — these MUST be sequential within the file
 - Corner radius constant belongs in `CityRenderer.kt` as a private `const` — not in the spec (implementation-defined per clarification session)
 - `α` flows through `CityRenderer` signatures but is intentionally unused in this branch (FR-009) — this is correct, not a bug
+- `tickIntervalNs` in `RenderFrame` is the **measured** wall-clock duration between consecutive ticks (`currentTickNs − prevTickNs`), never a constant. `NORMAL_TICKS_PER_SEC` remains a private scheduling constant inside `GameLoop` only — it is NOT used to compute `tickIntervalNs`
