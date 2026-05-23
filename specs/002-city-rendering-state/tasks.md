@@ -1,0 +1,209 @@
+# Tasks: City Rendering and Initial State
+
+**Branch**: `002-city-rendering-state`  
+**Input**: Design documents from `specs/002-city-rendering-state/`  
+**Spec**: `spec.md` | **Plan**: `plan.md` | **Data model**: `data-model.md`
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no incomplete dependencies)
+- **[Story]**: Which user story this task belongs to (`[US1]`, `[US2]`, `[US3]`)
+- File paths are absolute from repo root
+
+---
+
+## Phase 1: Setup
+
+**Purpose**: Confirm baseline is green before any changes land.
+
+- [ ] T001 Verify `./gradlew check` passes clean on branch `002-city-rendering-state`
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Domain-level changes that unblock all three user stories. All three tasks are independent — run in parallel.
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete.
+
+- [ ] T002 [P] Add `val occupiedTiles: Set<TilePos>` parameter and `require(occupiedTiles.isNotEmpty())` init guard to `Building` in `domain/src/commonMain/kotlin/syncro/domain/city/Building.kt`
+- [ ] T003 [P] Create `CityGenerator` interface (`fun generate(): City`) in `domain/src/commonMain/kotlin/syncro/domain/city/CityGenerator.kt`
+- [ ] T004 [P] Promote `NORMAL_TICKS_PER_SEC = 7` to `internal const val` in `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt` (needed by `RenderFrame` tick-interval calculation)
+
+**Checkpoint**: Foundation complete — all three user story tracks can start.
+
+---
+
+## Phase 3: User Story 1 — City Appears at Game Start (Priority: P1) 🎯 MVP
+
+**Goal**: A hard-coded city with roads, intersections, and buildings appears on screen within 1 second of cold launch, styled in pastel tones with rounded shapes and coherent building regions.
+
+**Independent Test**: `./gradlew :composeApp:run` — a city grid with roads, turns, intersections, and coloured building clusters is visible on the canvas within 1 second. Black screen = fail; any legible city = pass.
+
+### Implementation
+
+- [ ] T005 [US1] Implement `HardCodedCityGenerator : CityGenerator` producing ≥ 200 road tiles, ≥ 50 building tiles across ≥ 5 buildings, ≥ 20 intersections (all `IntersectionT` arm variants present), and all `TileType` non-`Empty` variants at least once, with all `Building.occupiedTiles` populated — in `domain/src/commonMain/kotlin/syncro/domain/city/HardCodedCityGenerator.kt`
+- [ ] T006 [US1] Write `HardCodedCityGeneratorTest`: assert tile-count minimums, all `TileType` non-`Empty` variants present, all four `CardinalDir` arm variants for `IntersectionT`, topology BFS connectivity from an arbitrary road tile, and every `Building.occupiedTiles` non-empty — in `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`
+- [ ] T007 [P] [US1] Create `CityPalette` object with all nine `Color` constants from FR-026 in `composeApp/src/commonMain/kotlin/syncro/ui/game/CityPalette.kt`
+- [ ] T008 [P] [US1] Create `GameLogger` singleton (`object GameLogger { var output: (String, String) -> Unit; fun log(tag, msg) }`) in `app/src/commonMain/kotlin/syncro/app/util/GameLogger.kt`
+- [ ] T009 [P] [US1] Update `initialSessionState()` in `app/src/commonMain/kotlin/syncro/app/game/GameViewModel.kt` to accept a `CityGenerator` parameter and call `generator.generate()` instead of constructing an empty `City`; also accept `CityGenerator` in `GameViewModel` constructor
+- [ ] T010 [US1] Implement `CityRenderer` DrawScope extensions for all tile types: `drawStraightH`, `drawStraightV`, `drawTurnNE/NW/SE/SW` (arc path, no diagonal band), `drawIntersectionX`, `drawIntersectionT(missingArm)` (all four arms), `drawRoundabout` (X-shape + circular island), `drawBuilding(rect, type)` (rounded rect fill by `BuildingType` + diagonal drop shadow), `drawTile` dispatch function, and `TILE_SIZE_DP = 64f` constant — in `composeApp/src/commonMain/kotlin/syncro/ui/game/CityRenderer.kt`
+- [ ] T011 [US1] Create `ViewportTransform(offsetX, offsetY, scale)` data class with initial-value factory `ViewportTransform.fitCity(cityTileBounds, viewportSize)` that sets scale to fit the full city with a small margin and centres the city bounding box — in `composeApp/src/commonMain/kotlin/syncro/ui/game/ViewportTransform.kt`
+- [ ] T012 [US1] Update `composeApp/src/desktopMain/kotlin/syncro/Main.kt` to instantiate `HardCodedCityGenerator`, pass it to `initialSessionState()` and `GameViewModel`, and initialise `GameLogger.output = { tag, msg -> System.err.println("[$tag] $msg") }`
+- [ ] T013 [P] [US1] Update `composeApp/src/androidMain/kotlin/syncro/MainActivity.kt` with the same `HardCodedCityGenerator` and `GameLogger` wiring as T012
+- [ ] T014 [US1] Rewrite `GameScreen` to: fill background with `CityPalette.Background`, compute `ViewportTransform.fitCity()` with `remember(city, canvasSize)`, apply the transform via `withTransform { translate; scale }`, iterate `city.tiles` calling `CityRenderer.drawTile()`, and iterate pre-computed building bounding rects calling `CityRenderer.drawBuilding()` — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+
+**Checkpoint**: City visible on launch — User Story 1 independently testable.
+
+---
+
+## Phase 4: User Story 2 — Pan and Zoom Exploration (Priority: P2)
+
+**Goal**: The player can drag to pan and pinch/scroll to zoom; the map responds immediately; zoom and pan are clamped so the city never disappears off-screen.
+
+**Independent Test**: Launch app → drag the city map in all directions → map follows the drag. Scroll the mouse wheel → city zooms centred on pointer. Drag past the city edge → city stays partially visible. Zoom past limits → zoom clamps.
+
+### Implementation
+
+- [ ] T015 [US2] Add `clamp(viewportSize, cityTileBounds)` method to `ViewportTransform` enforcing: `scale` ∈ `[minScale, maxScale]` (FR-023), pan overlap ≥ 10 % of city bounds in both axes (FR-024) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/ViewportTransform.kt`
+- [ ] T016 [US2] Add pan + pinch gesture handling to `GameScreen` via `Modifier.pointerInput(Unit) { detectTransformGestures { centroid, pan, zoom, _ -> ... } }` updating a `mutableStateOf(ViewportTransform)` with clamping — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [ ] T017 [US2] Add desktop scroll-wheel zoom to `GameScreen` via `Modifier.onPointerEvent(PointerEventType.Scroll)` zooming centred on the current pointer position with clamping — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [ ] T018 [US2] Wire the mutable `ViewportTransform` state into the canvas `withTransform` block so pan/zoom changes immediately repaint the city tiles — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+
+**Checkpoint**: Pan and zoom fully functional — User Story 2 independently testable on top of US1.
+
+---
+
+## Phase 5: User Story 3 — Smooth Rendering Loop (Priority: P3)
+
+**Goal**: The canvas is driven by `withFrameNanos` at the display's native refresh rate (≥ 60 FPS); the view-model exposes the two most recent simulation snapshots and tick timestamp; an interpolation factor α is computed and logged each frame, ready for future vehicle interpolation.
+
+**Independent Test**: Run app → observe stderr for `[Render]` lines at ≥ 60 lines/sec. Inspect `GameViewModel.renderFrame` in debugger — `prevSnapshot` ≠ `nextSnapshot` after first tick; `lastTickNs` advances with each tick.
+
+### Implementation
+
+- [ ] T019 [US3] Create `RenderFrame(prevSnapshot, nextSnapshot, lastTickNs, tickIntervalNs)` data class using `tickIntervalNs = 1_000_000_000L / GameLoop.NORMAL_TICKS_PER_SEC` — in `app/src/commonMain/kotlin/syncro/app/game/RenderFrame.kt`
+- [ ] T020 [US3] Add `val renderFrame: StateFlow<RenderFrame>` to `GameViewModel`: initialise with both snapshots = `initialSession` and `lastTickNs = 0L`; update `_renderFrame` inside the modified `onTick(session, tickNs)` — in `app/src/commonMain/kotlin/syncro/app/game/GameViewModel.kt`
+- [ ] T021 [US3] Modify `GameLoop.start()` to capture a monotonic nanosecond timestamp (`TimeSource.Monotonic`) immediately after `engine.tick()` and pass it as `tickNs` to `viewModel.onTick()` — in `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt`
+- [ ] T022 [US3] Write `RenderFrameTest`: verify `renderFrame` emits an updated value after `onTick()`, that `prevSnapshot` equals the previous `nextSnapshot`, that `lastTickNs` reflects the passed value, and that a computed α = `clamp((frameNs − lastTickNs) / tickIntervalNs, 0.0, 1.0)` stays in `[0.0, 1.0]` for boundary inputs — in `app/src/commonTest/kotlin/syncro/app/game/RenderFrameTest.kt`
+- [ ] T023 [US3] Upgrade `GameScreen` to replace `collectAsState`-driven recomposition with a `LaunchedEffect(Unit) { while(true) { withFrameNanos { frameNs = it } } }` loop updating `mutableLongStateOf`; read `viewModel.renderFrame.collectAsState()` for snapshot data — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [ ] T024 [US3] Add α computation (`clamp((frameNs - lastTickNs) / tickIntervalNs, 0.0, 1.0)`) to each frame and thread α through all `CityRenderer.draw*` call signatures as a reserved argument (FR-008, FR-009) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [ ] T025 [US3] Emit `GameLogger.log("Render", "frame=$frameNs α=${"%.4f".format(alpha)}")` once per frame inside the `withFrameNanos` callback for developer FPS observation (SC-002) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [ ] T026 [US3] Pre-compute building bounding rects as `val buildingRects = remember(city) { city.buildings.values.associate { b -> b.id to b.occupiedTiles.boundingRect() } }` outside the draw loop and use these pre-computed `Rect`s in draw calls — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+
+**Checkpoint**: All three user stories complete and integrated — `withFrameNanos` drives rendering; α computable per frame; frame times visible on stderr.
+
+---
+
+## Phase N: Polish & Cross-Cutting
+
+**Purpose**: Final validation and visual confirmation.
+
+- [ ] T027 [P] Run `./gradlew check` and resolve any compilation errors or test failures across all modules
+- [ ] T028 [P] Run `./gradlew detekt` and fix any lint violations introduced by this branch
+- [ ] T029 Walk through the manual acceptance checklist in `specs/002-city-rendering-state/quickstart.md` and confirm all 12 items pass
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+```
+Phase 1 (Setup)
+  ↓
+Phase 2 (Foundational — T002, T003, T004) ← all three parallel
+  ↓
+Phase 3 (US1) ← T007, T008, T009 can start as soon as Phase 2 finishes, in parallel with T005
+  ↓
+Phase 4 (US2) ← depends on Phase 3 complete
+  ↓
+Phase 5 (US3) ← T019 can start in parallel with Phase 4; T023–T026 need Phase 4 complete
+  ↓
+Phase N (Polish)
+```
+
+### User Story Dependencies
+
+- **US1 (P1)**: No other story dependency — starts after Foundational
+- **US2 (P2)**: Adds gesture layer on top of US1's `ViewportTransform` and `GameScreen`
+- **US3 (P3)**: `RenderFrame` / `GameViewModel` changes (T019–T021) can be worked in parallel with US2; `GameScreen` upgrade (T023–T026) needs both US2 and T021 complete
+
+### Within Each Story
+
+- US1: T005 (generator) and T007+T008+T009 (palette/logger/wiring) are parallel tracks → T010+T011 → T012+T013 parallel → T014
+- US2: T015 (clamp logic) → T016 → T017 → T018 (sequential, same file)
+- US3: T019 → T020 → T021 → T022+T023 parallel → T024 → T025+T026 parallel
+
+---
+
+## Parallel Opportunities
+
+### Phase 2 — all three tasks simultaneously
+
+```
+T002 Building.occupiedTiles
+T003 CityGenerator interface
+T004 NORMAL_TICKS_PER_SEC const
+```
+
+### Phase 3 (US1) — two parallel tracks from the start
+
+```
+Track A: T005 → T006                    (domain — generator + tests)
+Track B: T007, T008, T009 in parallel   (palette, logger, ViewModel wiring)
+         ↓
+         T010 (CityRenderer, depends T007)
+         T011 (ViewportTransform)
+         ↓
+         T012 ‖ T013  (desktop + Android entry wiring — different files)
+         ↓
+         T014 (GameScreen)
+```
+
+### Phase 5 (US3) — partial overlap with Phase 4
+
+```
+While Phase 4 runs:   T019 → T020 → T021 → T022   (app layer, no UI dependency)
+After Phase 4 done:   T023 → T024 → T025 ‖ T026   (UI upgrade)
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (User Story 1 Only)
+
+1. Phase 1: verify baseline
+2. Phase 2: foundational domain changes
+3. Phase 3: US1 — city visible in 1 second
+4. **STOP and VALIDATE** — run the app, confirm city renders, run `./gradlew :domain:check`
+5. Demo-ready at this point
+
+### Incremental Delivery
+
+1. Phase 1 + 2 → Foundation
+2. Phase 3 → City visible → test → Demo 1
+3. Phase 4 → Pan/zoom → test → Demo 2
+4. Phase 5 → 60 FPS loop → test → Demo 3
+5. Phase N → Polish → PR ready
+
+### Parallel Team Strategy (3 developers)
+
+After Phase 2:
+- **Developer A**: US1 Track A — `HardCodedCityGenerator` + tests (T005, T006)
+- **Developer B**: US1 Track B — `CityPalette`, `GameLogger`, `initialSessionState` wiring (T007, T008, T009)
+- **Developer C**: US3 app-layer — `RenderFrame`, `GameViewModel`, `GameLoop` (T019, T020, T021, T022) — can begin in parallel with US1
+
+Once US1 Track B is complete: Developer B moves to `CityRenderer` (T010) → `ViewportTransform` (T011) → entry wiring (T012, T013).  
+Once US1 is complete: team converges on US2, then US3 UI upgrade.
+
+---
+
+## Notes
+
+- All `[P]` tasks touch different files — safe to run truly concurrently
+- The `[US3]` app-layer tasks (T019–T022) are in a different module (`app/`) from US2 (`composeApp/`) — they can be developed in parallel
+- `GameScreen.kt` is touched by US1 (T014), US2 (T016, T017, T018), and US3 (T023–T026) — these MUST be sequential within the file
+- Corner radius constant belongs in `CityRenderer.kt` as a private `const` — not in the spec (implementation-defined per clarification session)
+- `α` flows through `CityRenderer` signatures but is intentionally unused in this branch (FR-009) — this is correct, not a bug
