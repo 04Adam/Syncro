@@ -57,10 +57,10 @@ unmodified intersection nearby.
 
 **Acceptance Scenarios**:
 
-1. **Given** an uncontrolled intersection, **When** the player upgrades it to fixed-time signals,
+1. **Given** an intersection in manual-control mode, **When** the player upgrades it to fixed-time signals,
    **Then** the intersection cycles through its phases at the configured timing and vehicles
    receive right-of-way in turns.
-2. **Given** a fixed-time intersection, **When** the player upgrades to an inductive loop
+2. **Given** a manual-control intersection, **When** the player upgrades to an inductive loop
    detector, **Then** phases with no waiting vehicles are skipped automatically.
 3. **Given** a camera-equipped intersection, **When** queue lengths differ between approaches,
    **Then** the system extends green time proportionally to the longest queue without player
@@ -308,19 +308,23 @@ counter stays at zero.
 
 **Day/Night Cycle & City Growth**
 
-- **FR-024**: The game MUST simulate a 24-hour cycle with three rush-hour windows:
-  07:00–09:00, 14:00–16:00, and 17:00–20:00.
-- **FR-025**: Vehicle spawn rate MUST be at least 3× higher during rush-hour windows than
-  off-peak.
+- **FR-024**: The game MUST simulate a 24-hour cycle with three rush-hour phases:
+  `MORNING_RUSH` (07:00–09:00), `MIDDAY_RUSH` (14:00–16:00), and `EVENING_RUSH` (17:00–20:00).
+  Off-peak day time (`MIDDAY`, covering 09:00–14:00 and 16:00–17:00) and `NIGHT` (20:00–07:00)
+  are the remaining phases.
+- **FR-025**: Vehicle spawn rate MUST be at least 3× higher during all three rush-hour phases
+  (`MORNING_RUSH`, `MIDDAY_RUSH`, `EVENING_RUSH`) than during off-peak phases.
 - **FR-026**: The night phase (22:00–06:00) MUST have near-zero vehicle spawns, giving the
   player uninterrupted infrastructure management time.
 - **FR-027**: At the end of each day, the game MUST introduce new vehicles via a dealership
   animation; new vehicles MUST be assigned to new residential homes.
 - **FR-028**: After each day, the procedural generator MUST append new roads, intersections,
   and buildings to the city boundary. There is no hard cap on city size.
-- **FR-028a**: Vehicle count MUST grow at a higher rate per night than city tile count, so
-  that vehicle density (active vehicles per intersection) increases steadily over time and
-  the game becomes progressively harder. Both growth rates MUST be tuneable via `BalanceConfig`.
+- **FR-028a**: Vehicle count MUST grow according to a polynomial function of the current day:
+  `vehicles_added = round(f(day) × rng)` where `f(day) = vehicleCountBase + vehicleCountGrowthPerDay × day`
+  and `rng` is a random factor within `±vehicleCountRngVariance` of 1.0. The initial vehicle
+  count at Day 0 is `vehicleCountBase`. All three coefficients MUST be stored in `BalanceConfig`.
+  Vehicle growth rate MUST outpace city tile growth so vehicle density increases over time.
 - **FR-029**: City redevelopment events MUST occasionally transform a district (1–2 days of
   construction closure) into a different building type.
 - **FR-048**: When a redevelopment event begins, the game MUST automatically refund the full
@@ -328,12 +332,33 @@ counter stays at zero.
   any greenways passing through that district MUST be invalidated and the player notified.
 - **FR-045**: The player MUST be able to pause the game at any time; while paused, the
   simulation freezes completely and the player retains full access to the infrastructure
-  management UI.
+  management UI. Pause is implemented by stopping the game loop from firing ticks; no
+  domain entity carries a paused flag.
 - **FR-046**: The day phase MUST NOT offer any fast-forward or time-skip control; day pacing
   MUST be tuned (via BalanceConfig) such that the player always has meaningful decisions to
   make.
 - **FR-047**: The night phase MUST offer a single "Skip to Morning" control; activating it
-  advances in-game time to 07:00 at 4× speed with a visible animation.
+  advances in-game time to 07:00 by increasing the game-loop tick rate to 4× normal,
+  accompanied by a visible time-lapse animation. The simulation engine is invoked exactly as
+  usual — only the loop cadence changes.
+- **FR-054**: The simulation engine MUST be speed-agnostic: one engine tick equals exactly
+  one NS model progression; the engine MUST NOT reference or store any real-world elapsed
+  time, wall-clock rate, or speed multiplier.
+- **FR-055**: Simulation tick rate and speed multiplier MUST be controlled exclusively by
+  the game loop (app layer). At normal play speed the loop MUST fire 6–8 simulation ticks
+  per real-world second. Speed-up modes MUST increase ticks per second at the loop level
+  without modifying any domain entity or `BalanceConfig` value.
+- **FR-056**: One full in-game 24-hour day MUST complete in ≤ 3 real-world minutes at
+  normal simulation speed. The total tick count for one in-game day (`BalanceConfig.
+  ticksPerInGameDay`) MUST be calibrated to satisfy this constraint at the configured
+  normal tick rate.
+- **FR-057**: NS cell counts per tile MUST be: straight road = 3 cells per lane; turn tile
+  = 4 cells on the outer lane, 3 cells on the inner lane. These values are hard-coded at
+  topology-graph derivation time and MUST be derivable from `TileType` alone.
+- **FR-058**: The rendering layer MUST produce smooth vehicle animation at ≥ 60 frames per
+  second by interpolating between consecutive simulation state snapshots. The architecture
+  MUST support display refresh rates above 60 Hz without changes to the simulation or
+  game-loop layers.
 
 **Performance Metrics HUD**
 
@@ -438,10 +463,10 @@ counter stays at zero.
   a list of entrance `CellPos`es — road cells where vehicles arrive or depart. Subtypes:
   Residential, Office, ShoppingMall, MultiLevelGarage, CarDealership.
 - **BalanceConfig**: Centralised constants for economy, simulation timing (expressed in
-  ticks), spatial Gaussian parameters (in tile units), upgrade costs, and NS model physics
-  (`vMax` — maximum vehicle speed in cells per tick; `dawdlingProbability` — spontaneous
-  deceleration probability). All edges share the same global NS defaults in the skeleton;
-  per-edge overrides are deferred to a future branch.
+  ticks), spatial Gaussian parameters (in tile units), upgrade costs, NS model physics
+  (`vMax`, `dawdlingProbability`), and vehicle growth polynomial (`vehicleCountBase`,
+  `vehicleCountGrowthPerDay`, `vehicleCountRngVariance`). All edges share the same global
+  NS defaults in the skeleton; per-edge overrides are deferred to a future branch.
 
 ## Success Criteria *(mandatory)*
 
@@ -449,9 +474,12 @@ counter stays at zero.
 
 - **SC-001**: A new player with no tutorial can understand the core traffic light adjustment
   mechanic and apply their first upgrade within 2 minutes of game start.
-- **SC-002**: The game runs at ≥ 60 FPS on the reference desktop machine at early-game scale
-  (≈ 200 active vehicles). There is no hard cap on vehicle count; performance at late-game
-  scale is a future optimization target.
+- **SC-002**: The game renders at ≥ 60 FPS on the reference desktop machine at early-game
+  scale (≈ 200 active vehicles) via interpolation between simulation snapshots. The
+  simulation itself runs at 6–8 NS ticks per real-world second — these are separate,
+  independently tunable concerns. Higher display refresh rates (120, 144 Hz) MUST be
+  visually smooth without additional engineering. There is no hard cap on vehicle count;
+  performance at late-game scale is a future optimization target.
 - **SC-003**: Applying a correctly configured greenway to a corridor of ≥ 3 intersections
   reduces the average stop time for vehicles on that corridor by ≥ 30% compared to no greenway.
 - **SC-004**: Traffic performance metrics (any of the four) visibly and measurably improve on
@@ -499,6 +527,14 @@ counter stays at zero.
 - Q: How should incompatible save files be handled when the schema changes? → A: Discard the save with a clear notification; the player starts a new session. No version field or migration code is in scope for v1.
 - Q: Does the city have a maximum size cap, and is the 200-vehicle figure a hard limit? → A: No hard cap on city size; the city grows each night until gridlock ends the session. No hard cap on vehicle count either — vehicles grow without a ceiling. The 200-vehicle figure is a performance baseline for early-game reference, not a ceiling. Vehicle count MUST grow faster than city area so that vehicle density per intersection increases over time, making the game progressively harder.
 - Q: Where do Nagel–Schreckenberg physics parameters (v_max, dawdling probability p) live? → A: Global constants `vMax` and `dawdlingProbability` in `BalanceConfig` for the skeleton; all edges share the same defaults. Per-edge overrides (e.g., to support FR-037 speed-limit road upgrades) are deferred to a future branch.
+- Architecture decision: Game-loop timing model. The simulation engine is fully speed-agnostic — one `SimulationEngine.tick()` call equals exactly one NS model progression; the engine has no concept of real-world elapsed time. Simulation tick rate (ticks per real-world second) and speed multipliers are exclusively GameLoop (app-layer) concerns. `speedMultiplier` does not exist in any domain entity.
+- Architecture decision: Normal simulation tick rate is 6–8 NS ticks per real-world second. At the midpoint of 7 ticks/second for 180 real-world seconds (3 minutes per in-game day), one in-game day = 1260 NS ticks. This value is stored in `BalanceConfig.ticksPerInGameDay` so all domain timing constants remain tick-based without needing to know the real-world speed.
+- Architecture decision: In-game day/night cycle MUST complete in ≤ 3 real-world minutes at normal simulation speed. "Skip to Morning" (night phase only) speeds up the cycle by increasing the GameLoop tick rate to 4× normal; no domain entity changes during skip.
+- Architecture decision: NS cell calibration per tile type — straight road tile: 3 cells per lane; turn tile: 4 cells on the outer lane, 3 cells on the inner lane. These counts are hard-coded at graph derivation time from `TileType` and drive the visual scale of movement.
+- Architecture decision: Frontend rendering targets ≥ 60 FPS via interpolation between consecutive simulation snapshots. Because rendering performs no simulation logic, the design MUST support display refresh rates above 60 Hz without architectural changes; higher-rate displays interpolate at a finer time resolution between the same pair of snapshots.
+- Q: Should a `MIDDAY_RUSH` phase (14:00–16:00) be added to `DayPhase` to match FR-024's three rush windows? → A: Yes. `MIDDAY_RUSH` (14:00–16:00) is added to the enum. `MIDDAY` remains the off-peak daytime phase covering 09:00–14:00 and 16:00–17:00. The 3× spawn multiplier from FR-025 applies to all three rush phases: `MORNING_RUSH`, `MIDDAY_RUSH`, and `EVENING_RUSH`.
+- Q: Can T-intersections be reconfigured between 3-state and 4-state by the player? → A: No. T-intersections are always 3-state (one phase per connected arm). The phase set is hard-coded by tile type and is never player-configurable; the contradictory "optional 4-state" assumption has been removed.
+- Q: How many vehicles start on Day 1, and how does the nightly vehicle addition grow over time? → A: Vehicle count follows a polynomial: `f(day) = vehicleCountBase + vehicleCountGrowthPerDay × day`. Initial count = `f(0) = vehicleCountBase`. Each night, `round(f(day) × rng(1 ± vehicleCountRngVariance))` vehicles are added. All three coefficients live in `BalanceConfig` (defaults: base=20, growthPerDay=5, rngVariance=0.15). `newVehiclesPerNight` is removed.
 - Q: How are roundabouts represented in the topology graph, and does SignalTier.Uncontrolled exist? → A: SignalTier.Uncontrolled does not exist. Every intersection tile type has a hard-coded, fixed set of signal phases; phases are intrinsic to the tile type, not configurable by the player. The starting control mode for all intersections is manual — the player directly selects which phase is active. Purchasing automation (fixed-time, inductive-loop, or camera) delegates phase selection to the simulation. A roundabout is modelled as an intersection with exactly one signal phase in which all internal paths are simultaneously green-lit; vehicle conflicts at roundabout entries are resolved entirely by Nagel–Schreckenberg cell-occupancy blocking (a vehicle cannot enter an occupied cell), so no explicit conflict matrix is needed for roundabouts.
 
 ### Session 2026-05-11
@@ -547,8 +583,8 @@ counter stays at zero.
   signal automation upgrades or greenways.
 - The greenway draw gesture uses mouse drag on desktop and touch swipe on mobile; both MUST
   be supported through the same input abstraction.
-- T-intersections with ambiguous phase splits are modelled as 3-state signals by default; the
-  player may optionally reconfigure them as 4-state (treating the T as an X) for advanced
-  control.
+- T-intersections are always modelled as 3-state signals (one phase per connected arm). The
+  phase set is hard-coded by tile type and is never player-configurable; there is no 4-state
+  T-intersection variant.
 - A "district redevelopment" event affects at most one district at a time per city; concurrent
   redevelopments are not in scope for v1.

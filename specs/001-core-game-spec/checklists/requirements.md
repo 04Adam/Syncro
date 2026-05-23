@@ -43,4 +43,10 @@
 - Tile-based city, topology graph with intersection ports as nodes, NS-cell edges,
   discrete tick simulation, frontend interpolation, and uniform `CellPos` position type
   all confirmed as architectural decisions and recorded in spec Clarifications (2026-05-23).
+- Game-loop timing model finalised (2026-05-23): domain is speed-agnostic; `GameClock.tick()`
+  advances by exactly one NS progression; tick rate and speed multipliers are GameLoop (app-layer)
+  concerns. `ticksPerInGameDay = 1260` (7 ticks/sec × 180 sec/day) stored in `BalanceConfig`.
+  NS calibration: straight road = 3 cells/lane; turn outer = 4 cells, inner = 3 cells.
+  Frontend interpolates between simulation snapshots at ≥ 60 FPS; design supports higher rates.
+  `contracts/game-clock.md` updated to reflect tick-based interface.
 - Spec reflects implemented skeleton; ready for subsequent implementation branches.

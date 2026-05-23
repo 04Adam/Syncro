@@ -334,24 +334,28 @@ data class Greenway(
 ```kotlin
 enum class DayPhase {
     MORNING_RUSH,   // 07:00–09:00
-    MIDDAY,         // 09:00–14:00 and 16:00–17:00
+    MIDDAY,         // 09:00–14:00 and 16:00–17:00 (off-peak daytime; two non-contiguous windows)
+    MIDDAY_RUSH,    // 14:00–16:00
     EVENING_RUSH,   // 17:00–20:00
     NIGHT           // 20:00–07:00
 }
 
+// GameTime is a pure domain record of in-game time — no real-world time, no speed multiplier.
+// speedMultiplier lives in GameLoop (app layer); domain is speed-agnostic.
 data class GameTime(
     val day: Int,
-    val hourOfDay: Float,      // 0.0–24.0
+    val tick: Int,             // absolute NS tick within the current day (0 .. ticksPerInGameDay-1)
+    val hourOfDay: Float,      // 0.0–24.0; derived from tick / ticksPerInGameDay * 24
     val phase: DayPhase,
-    val isPaused: Boolean,
-    val speedMultiplier: Float // 1.0 normal; 4.0 during Skip to Morning
 )
 ```
 
 ```kotlin
+// GameClock advances one NS tick at a time; it has no concept of real-world elapsed time.
+// The app-layer GameLoop calls tick() at the configured rate (6–8 times/second at normal speed).
 interface GameClock {
     val currentTime: GameTime
-    fun tick(deltaSeconds: Float): GameTime
+    fun tick(): GameTime       // advance by exactly one NS progression
 }
 ```
 
@@ -432,14 +436,20 @@ data class UpgradeInventory(
 ```kotlin
 @Serializable
 data class BalanceConfig(
-    val ticksPerInGameSecond: Int = 10,   // NS ticks per in-game second
+    // Tick-to-in-game-time mapping (domain-side only; real-world tick rate lives in GameLoop)
+    // At 7 ticks/sec normal speed + 180 s/day → 1260 ticks/day
+    val ticksPerInGameDay: Int = 1260,
 
     // Nagel–Schreckenberg physics (global; per-edge overrides deferred to road-upgrade branch)
     val vMax: Float = 5f,                 // max vehicle speed in cells per tick
     val dawdlingProbability: Float = 0.1f, // spontaneous deceleration probability (p)
 
     // City/vehicle growth rates (vehicle count must grow faster than city tile count)
-    val newVehiclesPerNight: Int = 5,
+    // Vehicle count polynomial: f(day) = vehicleCountBase + vehicleCountGrowthPerDay * day
+    // Nightly addition = round(f(day) * rng(1 ± vehicleCountRngVariance)); f(0) = initial count
+    val vehicleCountBase: Float = 20f,
+    val vehicleCountGrowthPerDay: Float = 5f,
+    val vehicleCountRngVariance: Float = 0.15f,
     val newTilesPerNight: Int = 2,        // approximate road tiles added per night
 
     // Economy
