@@ -1,5 +1,6 @@
 package syncro.app.game
 
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -31,9 +32,15 @@ class GameLoop(
                     speedMultiplier
                 }
                 val ticksPerSec = (NORMAL_TICKS_PER_SEC * effectiveMultiplier).toInt().coerceAtLeast(1)
-                delay(1000L / ticksPerSec)
+                val targetIntervalMs = 1000L / ticksPerSec
+
+                val tickStart = TimeSource.Monotonic.markNow()
                 session = engine.tick(session)
                 viewModel.onTick(session)
+                val elapsedMs = tickStart.elapsedNow().inWholeMilliseconds
+
+                val remainingMs = targetIntervalMs - elapsedMs
+                if (remainingMs > 0) delay(remainingMs)
             }
         }
     }
