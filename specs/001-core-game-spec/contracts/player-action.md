@@ -73,9 +73,9 @@ sealed interface PlayerAction {
 
 | Action | Precondition |
 |--------|-------------|
-| `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current |
+| `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current; upgrade path is `ManualControl → FixedTime → InductiveLoop → TrafficCamera` |
 | `AddAutomation` | Intersection already has `FixedTime` or higher signal tier |
-| `DrawGreenway` | All intersections have signal tier ≠ `Uncontrolled`; intersections form a connected path |
+| `DrawGreenway` | All intersections are in `FixedTime` or higher automation mode (not `ManualControl`); intersections form a connected path |
 | `SkipToMorning` | `time.phase == NIGHT` |
 | `PurchaseGlobalUpgrade` | Upgrade not already owned; `inventory.currency >= cost` |
 | `ActivateAccidentCleaning` | `GlobalUpgrade.AccidentCleaning` owned |

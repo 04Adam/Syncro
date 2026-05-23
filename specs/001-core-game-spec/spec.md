@@ -2,10 +2,13 @@
 
 **Feature Branch**: `001-core-game-spec`
 **Created**: 2026-05-10
-**Status**: Draft
+**Status**: Active
+**Branch Scope**: Project skeleton — domain data structures, interfaces, and module layout
 **Input**: Project bootstrap — full game vision for Syncro traffic-light optimisation game
 
 ## User Scenarios & Testing *(mandatory)*
+
+> **Scope of this branch**: The user stories below describe the complete game vision that guides all architectural decisions. This branch (`001-core-game-spec`) delivers only the project skeleton — module layout, build configuration, sealed class hierarchies, data classes, and interface stubs — with no simulation logic, UI, or game behavior implemented. Subsequent branches will implement the stories.
 
 ### User Story 1 — Living City with Traffic Simulation (Priority: P1)
 
@@ -190,9 +193,9 @@ counter stays at zero.
 
 ### Edge Cases
 
-- What happens when a greenway path passes through an intersection that has no traffic light?
-  (The greenway cannot be applied to uncontrolled intersections; the player is notified that the
-  intersection must first be upgraded to at least fixed-time signals.)
+- What happens when a greenway path passes through an intersection in manual-control mode?
+  (The greenway cannot be applied; the player is notified that the intersection must first be
+  upgraded to at least fixed-time automation before a greenway phase offset can be set.)
 - What happens when a vehicle's A* route is blocked by an accident and no alternative route
   exists? (The vehicle waits in place; this contributes to gridlock build-up.)
 - What happens when a city expansion adds a road segment that bisects an existing greenway?
@@ -218,10 +221,19 @@ counter stays at zero.
   represented as two directed topology edges (one per direction). Each edge is a sequence
   of Nagel–Schreckenberg cells; cell count is hard-coded per tile type and direction
   (e.g., a turn tile has fewer cells on the inner lane than the outer lane).
+- **FR-003a**: The NS model physics parameters — maximum vehicle speed (`vMax`, in cells
+  per tick) and spontaneous deceleration probability (`dawdlingProbability`) — MUST be
+  global constants stored in `BalanceConfig`. All edges share these defaults in the initial
+  implementation; per-edge overrides are out of scope for the skeleton branch.
 - **FR-004**: The game MUST support exactly three intersection tile types: 4-way (X),
-  3-way (T, four rotations), and roundabout. Each type exposes typed input/output ports and
-  hard-coded internal paths with a conflict matrix.
-- **FR-005**: Roundabouts MUST use yield/gap-acceptance logic rather than signal phases.
+  3-way (T, four rotations), and roundabout. Each type exposes typed input/output ports,
+  hard-coded internal paths, and a hard-coded set of signal phases determined by the tile
+  type. Non-roundabout intersections have a conflict matrix encoding which internal paths
+  cannot be simultaneously active; roundabouts have no conflict matrix.
+- **FR-005**: Roundabouts MUST be modelled as an intersection with exactly one signal phase
+  in which all internal paths are simultaneously green-lit. Vehicle conflict at roundabout
+  entry MUST be resolved by Nagel–Schreckenberg cell-occupancy blocking (a vehicle cannot
+  enter an already-occupied cell); no explicit conflict matrix or yield rule is required.
 
 **Vehicle Simulation**
 
@@ -263,18 +275,22 @@ counter stays at zero.
 
 **Traffic Light Management**
 
-- **FR-012**: Every intersection MUST start the game without signals (uncontrolled).
-- **FR-013**: Players MUST be able to upgrade an intersection's sensor tier in sequence:
-  Uncontrolled → Fixed-time → Inductive-loop → Traffic Camera.
-- **FR-014**: Players MUST be able to manually configure phase durations on any signalised
-  intersection.
+- **FR-012**: Every intersection MUST start the game in manual-control mode: the player
+  directly selects which signal phase is active. The available phase set is hard-coded by
+  tile type and never changes regardless of upgrade tier.
+- **FR-013**: Players MUST be able to upgrade an intersection's signal automation in sequence:
+  Manual → Fixed-time → Inductive-loop → Traffic Camera. Each tier automates phase
+  selection; the available phase set is unaffected by the upgrade.
+- **FR-014**: Players MUST be able to configure phase durations on any intersection operating
+  in fixed-time or higher automation mode.
 - **FR-015**: Inductive-loop intersections MUST automatically skip phases with no waiting
   vehicles.
 - **FR-016**: Traffic-camera intersections MUST automatically extend green time proportionally
   to the measured queue length.
-- **FR-017**: Players MUST be able to add Phase Skip automation to any signalised intersection.
-- **FR-018**: Players MUST be able to add Priority Mode automation to any signalised
-  intersection.
+- **FR-017**: Players MUST be able to add Phase Skip automation to any intersection operating
+  in automated mode (fixed-time or higher).
+- **FR-018**: Players MUST be able to add Priority Mode automation to any intersection
+  operating in automated mode (fixed-time or higher).
 
 **Greenways**
 
@@ -282,8 +298,9 @@ counter stays at zero.
   connected road segments via swipe/drag gesture (mouse on desktop, touch on mobile).
 - **FR-020**: Intersections along a greenway MUST synchronize signal phase offsets so vehicles
   entering on green pass all downstream intersections without stopping.
-- **FR-021**: Each intersection on a greenway MUST have at least fixed-time signals; creating a
-  greenway over an uncontrolled intersection MUST be blocked with an explanatory prompt.
+- **FR-021**: Each intersection on a greenway MUST be operating in fixed-time automation or
+  higher; creating a greenway over an intersection in manual-control mode MUST be blocked
+  with an explanatory prompt.
 - **FR-022**: Players MUST be able to delete a greenway at any time; affected intersections
   MUST revert to independent timing immediately.
 - **FR-023**: Conflicting greenways sharing an intersection MUST not be simultaneously applied;
@@ -300,7 +317,10 @@ counter stays at zero.
 - **FR-027**: At the end of each day, the game MUST introduce new vehicles via a dealership
   animation; new vehicles MUST be assigned to new residential homes.
 - **FR-028**: After each day, the procedural generator MUST append new roads, intersections,
-  and buildings to the city boundary.
+  and buildings to the city boundary. There is no hard cap on city size.
+- **FR-028a**: Vehicle count MUST grow at a higher rate per night than city tile count, so
+  that vehicle density (active vehicles per intersection) increases steadily over time and
+  the game becomes progressively harder. Both growth rates MUST be tuneable via `BalanceConfig`.
 - **FR-029**: City redevelopment events MUST occasionally transform a district (1–2 days of
   construction closure) into a different building type.
 - **FR-048**: When a redevelopment event begins, the game MUST automatically refund the full
@@ -373,7 +393,10 @@ counter stays at zero.
 - **FR-043**: The game MUST automatically save complete session state to local persistent
   storage whenever the player pauses the game or the application is closed or backgrounded.
 - **FR-044**: On launch, if a saved session exists, the game MUST offer the player the option
-  to resume it from the exact point where they left off.
+  to resume it from the exact point where they left off. If the save file is incompatible
+  with the current build (e.g., schema changed after an update), the game MUST discard it
+  with a clear notification and offer to start a new session. No migration of old saves is
+  in scope for v1.
 
 ### Key Entities
 
@@ -385,11 +408,17 @@ counter stays at zero.
   intersection input/output ports. Edges are either road lanes (spanning road tiles between
   two intersections) or internal intersection paths — all represented uniformly as sequences
   of Nagel–Schreckenberg cells.
-- **TopologyIntersection**: An intersection tile in the topology layer; owns its internal
-  paths, conflict matrix, signal tier, and automations.
-- **SignalPhase**: One phase of a signal cycle; grants right-of-way to a set of internal
-  intersection paths (`greenPaths: Set<EdgeId>`).
-- **IntersectionAutomation**: Optional modifiers: PhaseSkip, PriorityMode, GreenwayNode.
+- **TopologyIntersection**: An intersection tile in the topology layer. Owns its hard-coded
+  phase set (derived from tile type), conflict matrix (empty for roundabouts), current signal
+  automation tier, and optional automation modifiers.
+- **SignalPhase**: One state in an intersection's hard-coded phase set. Grants right-of-way
+  to a subset of internal paths (`greenPaths: Set<EdgeId>`). Roundabouts have exactly one
+  phase with all internal paths in `greenPaths`.
+- **SignalAutomationTier**: How the active phase is selected. Manual = player-controlled;
+  FixedTime = timed cycling; InductiveLoop = timed with empty-phase skip; TrafficCamera =
+  adaptive queue-proportional timing. The phase set is identical at every tier.
+- **IntersectionAutomation**: Optional modifiers layered on top of any automated tier:
+  PhaseSkip, PriorityMode, GreenwayNode.
 - **Vehicle**: A moving agent with a home building, a current destination (`CellPos`), and
   a state (Parked / Moving / Gridlocked). Position is always a `CellPos` — a specific cell
   on a topology edge. A vehicle never exists in open space without a destination.
@@ -409,8 +438,10 @@ counter stays at zero.
   a list of entrance `CellPos`es — road cells where vehicles arrive or depart. Subtypes:
   Residential, Office, ShoppingMall, MultiLevelGarage, CarDealership.
 - **BalanceConfig**: Centralised constants for economy, simulation timing (expressed in
-  ticks), spatial Gaussian parameters (in tile units), and upgrade costs. Changes propagate
-  to the entire simulation without touching game logic.
+  ticks), spatial Gaussian parameters (in tile units), upgrade costs, and NS model physics
+  (`vMax` — maximum vehicle speed in cells per tick; `dawdlingProbability` — spontaneous
+  deceleration probability). All edges share the same global NS defaults in the skeleton;
+  per-edge overrides are deferred to a future branch.
 
 ## Success Criteria *(mandatory)*
 
@@ -418,8 +449,9 @@ counter stays at zero.
 
 - **SC-001**: A new player with no tutorial can understand the core traffic light adjustment
   mechanic and apply their first upgrade within 2 minutes of game start.
-- **SC-002**: The game runs at ≥ 60 FPS on the reference desktop machine with up to 200 active
-  vehicles simultaneously.
+- **SC-002**: The game runs at ≥ 60 FPS on the reference desktop machine at early-game scale
+  (≈ 200 active vehicles). There is no hard cap on vehicle count; performance at late-game
+  scale is a future optimization target.
 - **SC-003**: Applying a correctly configured greenway to a corridor of ≥ 3 intersections
   reduces the average stop time for vehicles on that corridor by ≥ 30% compared to no greenway.
 - **SC-004**: Traffic performance metrics (any of the four) visibly and measurably improve on
@@ -435,6 +467,39 @@ counter stays at zero.
   intersection.
 
 ## Clarifications
+
+### Session 2026-05-23
+
+- Decision: Branch scope narrowed to project skeleton only — module layout, build scripts,
+  sealed class hierarchies, data classes, and interface stubs. No simulation logic, routing,
+  city generation, or UI is implemented in this branch; those follow in subsequent branches.
+- Decision: City generation is tile-based. The city world is a rectangular grid of
+  `TilePos → TileType` pairs; each tile has exactly one type (straight road, turn,
+  intersection variant, building part, or empty).
+- Architecture decision: Each intersection tile exposes directional input and output ports
+  (one per connected cardinal side). These ports are the nodes of the topology graph.
+  Directed edges connect nodes in two forms: **road lane edges** span a series of road tiles
+  between two intersection ports, and **internal intersection path edges** are confined to a
+  single intersection tile. An X-shaped intersection has 4 input nodes, 4 output nodes, and
+  12 internal path edges; a T-intersection has 3 inputs, 3 outputs, and 6 internal paths.
+  The result is a weighted directed graph derived from the tile grid, rebuilt whenever the
+  city changes.
+- Architecture decision: Each topology edge is a fixed-length ordered list of
+  Nagel–Schreckenberg cells. Cell count is determined by the tile types the edge spans and
+  the direction of travel (e.g., an inner-lane curve has fewer cells than an outer-lane curve).
+- Architecture decision: Simulation is fully discrete. One tick advances the
+  Nagel–Schreckenberg model by one step across all edges simultaneously. The domain layer
+  produces only discrete `CellPos` snapshots; it has no concept of smooth movement.
+  The frontend (UI rendering layer) is entirely responsible for interpolating vehicle
+  positions between consecutive snapshots, using the geometry implied by each edge's tile
+  path to determine the visual trajectory.
+- Architecture decision: Vehicle position is uniformly `CellPos(edgeId: EdgeId, cell: Int)`.
+  A single type covers both road lane cells and internal intersection path cells, so A*
+  routing, the NS model, conflict detection, and metrics all operate on the same address space.
+- Q: How should incompatible save files be handled when the schema changes? → A: Discard the save with a clear notification; the player starts a new session. No version field or migration code is in scope for v1.
+- Q: Does the city have a maximum size cap, and is the 200-vehicle figure a hard limit? → A: No hard cap on city size; the city grows each night until gridlock ends the session. No hard cap on vehicle count either — vehicles grow without a ceiling. The 200-vehicle figure is a performance baseline for early-game reference, not a ceiling. Vehicle count MUST grow faster than city area so that vehicle density per intersection increases over time, making the game progressively harder.
+- Q: Where do Nagel–Schreckenberg physics parameters (v_max, dawdling probability p) live? → A: Global constants `vMax` and `dawdlingProbability` in `BalanceConfig` for the skeleton; all edges share the same defaults. Per-edge overrides (e.g., to support FR-037 speed-limit road upgrades) are deferred to a future branch.
+- Q: How are roundabouts represented in the topology graph, and does SignalTier.Uncontrolled exist? → A: SignalTier.Uncontrolled does not exist. Every intersection tile type has a hard-coded, fixed set of signal phases; phases are intrinsic to the tile type, not configurable by the player. The starting control mode for all intersections is manual — the player directly selects which phase is active. Purchasing automation (fixed-time, inductive-loop, or camera) delegates phase selection to the simulation. A roundabout is modelled as an intersection with exactly one signal phase in which all internal paths are simultaneously green-lit; vehicle conflicts at roundabout entries are resolved entirely by Nagel–Schreckenberg cell-occupancy blocking (a vehicle cannot enter an occupied cell), so no explicit conflict matrix is needed for roundabouts.
 
 ### Session 2026-05-11
 
@@ -469,15 +534,17 @@ counter stays at zero.
   silence is acceptable.
 - The initial playable target is desktop JVM; Android/mobile deployment is the next milestone
   but does not constrain initial architecture decisions beyond using Compose Multiplatform.
-- The maximum number of simultaneously active vehicles is capped at 200 for the desktop
-  reference build; this bound is used for performance budgeting.
+- There is no hard cap on vehicle count or city size; both grow indefinitely until gridlock
+  ends the session. The ≈ 200-vehicle figure is used only as an early-game performance
+  baseline; late-game performance is a future optimization concern.
 - City maps are always procedurally generated; there is no hand-crafted map or map editor in
   scope.
 - Game state MUST be persisted to local device storage on pause and on application close;
   the player can resume a suspended session at any time from the point they left off.
   Management of multiple named save slots is out of scope for v1.
-- Roundabouts do not use signal phases — they use yield/gap-acceptance rules and are therefore
-  not eligible for traffic light upgrades or greenways.
+- Roundabouts have exactly one signal phase (all internal paths green simultaneously); vehicle
+  conflicts at entry are resolved by NS cell-occupancy blocking. They are not eligible for
+  signal automation upgrades or greenways.
 - The greenway draw gesture uses mouse drag on desktop and touch swipe on mobile; both MUST
   be supported through the same input abstraction.
 - T-intersections with ambiguous phase splits are modelled as 3-state signals by default; the

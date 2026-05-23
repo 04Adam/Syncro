@@ -114,8 +114,12 @@ data class TopologyIntersection(
     val inputs: Map<CardinalDir, NodeId>,
     val outputs: Map<CardinalDir, NodeId>,
     val internalPaths: Set<EdgeId>,
-    val conflicts: Set<Pair<EdgeId, EdgeId>>,  // pairs that cannot be active simultaneously
-    val signalTier: SignalTier,
+    // Hard-coded by tile type at graph derivation time; never changes regardless of upgrade tier.
+    // Roundabouts have exactly one phase with all internalPaths in greenPaths.
+    val phases: List<SignalPhase>,
+    // Pairs of internal paths that cannot be simultaneously active. Empty for roundabouts.
+    val conflicts: Set<Pair<EdgeId, EdgeId>>,
+    val signalTier: SignalTier,            // controls how currentPhaseIndex advances
     val automations: Set<IntersectionAutomation>,
     val currentPhaseIndex: Int = 0,
     val phaseElapsedTicks: Int = 0,
@@ -124,6 +128,8 @@ data class TopologyIntersection(
 
 The `conflicts` set encodes the intersection's conflict matrix. A vehicle that wants to enter
 path A is blocked if any vehicle currently occupies a path B that conflicts with A.
+Roundabouts have an empty `conflicts` set; the NS model's cell-occupancy rule handles all
+vehicle conflicts at roundabout entry.
 
 ### TopologyGraph
 
@@ -247,21 +253,35 @@ data class Vehicle(
 
 ### SignalTier
 
+Controls how the active phase is selected. The available phase set is **hard-coded by
+tile type** and is stored in `TopologyIntersection.phases`; it never changes regardless
+of automation tier. `SignalTier.Uncontrolled` does not exist — intersections always have
+at least one phase.
+
 ```kotlin
 sealed interface SignalTier {
-    data object Uncontrolled : SignalTier
-    data class FixedTime(val phases: List<SignalPhase>) : SignalTier
-    data class InductiveLoop(val phases: List<SignalPhase>) : SignalTier
-    data class TrafficCamera(val phases: List<SignalPhase>) : SignalTier
+    // Player directly selects which phase index is active via PlayerAction.SetActivePhase.
+    data object ManualControl : SignalTier
+
+    // Simulation cycles through phases automatically on configured tick durations.
+    data class FixedTime(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
+
+    // Fixed-time cycling + skips phases with no queued vehicles.
+    data class InductiveLoop(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
+
+    // Adaptive timing proportional to measured queue length per approach.
+    data class TrafficCamera(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
 }
 
+// Used in PlayerAction to identify target upgrade tier (excludes ManualControl — the starting tier).
 enum class SignalTierType { FIXED_TIME, INDUCTIVE_LOOP, CAMERA }
 ```
 
 ### SignalPhase
 
-A phase grants right-of-way to a set of internal intersection paths. Only paths in
-`greenPaths` may have vehicles enter them during this phase (unless conflicts allow it).
+A phase is one state in an intersection's hard-coded phase set. It grants right-of-way
+to a subset of internal paths; only paths in `greenPaths` may accept new vehicles during
+this phase. Roundabouts have exactly one phase with all internal paths in `greenPaths`.
 
 ```kotlin
 data class SignalPhase(
@@ -414,6 +434,14 @@ data class UpgradeInventory(
 data class BalanceConfig(
     val ticksPerInGameSecond: Int = 10,   // NS ticks per in-game second
 
+    // Nagel–Schreckenberg physics (global; per-edge overrides deferred to road-upgrade branch)
+    val vMax: Float = 5f,                 // max vehicle speed in cells per tick
+    val dawdlingProbability: Float = 0.1f, // spontaneous deceleration probability (p)
+
+    // City/vehicle growth rates (vehicle count must grow faster than city tile count)
+    val newVehiclesPerNight: Int = 5,
+    val newTilesPerNight: Int = 2,        // approximate road tiles added per night
+
     // Economy
     val baseTripValue: Float = 10f,
     val metricEfficiencyWeight: Float = 0.5f,
@@ -429,7 +457,6 @@ data class BalanceConfig(
 
     // Vehicle behaviour
     val vehicleDwellTimeTicks: Int = 300,
-    val newVehiclesPerNight: Int = 5,
     val rerouteThresholdTicks: Int = 150,
 
     // Spatial destination probability — Gaussian in tile units

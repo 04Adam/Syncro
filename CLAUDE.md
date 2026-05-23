@@ -1,10 +1,10 @@
 # syncro Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-05-11
+Auto-generated from all feature plans. Last updated: 2026-05-23
 
 ## Active Technologies
 
-- Kotlin 2.3, JRE 26 + Compose Multiplatform (latest stable), kotlinx.coroutines, (001-core-game-spec)
+- Kotlin 2.3, JRE 26 + Compose Multiplatform (latest stable), kotlinx.coroutines, kotlinx.serialization (001-core-game-spec)
 
 ## Project Structure
 
@@ -47,8 +47,7 @@ specs/001-core-game-spec/                      # design docs for this feature
 - Constitution Check section required in every PR description
 
 ## Recent Changes
-
-- 001-core-game-spec: Added Kotlin 2.3, JRE 26 + Compose Multiplatform (latest stable), kotlinx.coroutines,
+- 001-core-game-spec: Skeleton branch — domain data structures, topology graph, NS simulation model, signal automation tier (ManualControl → FixedTime → InductiveLoop → Camera), roundabout single-phase model
 
 <!-- MANUAL ADDITIONS START -->
 <!-- MANUAL ADDITIONS END -->

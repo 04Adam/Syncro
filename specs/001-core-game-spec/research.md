@@ -170,3 +170,30 @@ P(b) = normalize(spatialWeight(b) × typeWeight(b.type, timeOfDay))
 `Residential` and `MultiLevelGarage` types having non-zero weights; all other types are
 zeroed. Home (`Residential` matching `vehicle.homeBuilding`) receives an additional
 `BalanceConfig.homeReturnBonus` multiplier to make it strongly preferred.
+
+---
+
+## 6. Nagel–Schreckenberg Physics Parameters
+
+**Decision**: Two global constants in `BalanceConfig` — `vMax: Float` (maximum speed in
+cells per tick) and `dawdlingProbability: Float` (spontaneous deceleration probability `p`).
+All edges share these defaults in the skeleton branch.
+
+**NS model step sequence** (per vehicle, per tick):
+1. **Accelerate**: `v ← min(v + 1, vMax)`
+2. **Brake for gap**: `v ← min(v, gap_ahead)` where `gap_ahead` = cells to next occupied
+   cell or edge boundary
+3. **Dawdle**: with probability `p`, `v ← max(v − 1, 0)`
+4. **Move**: advance vehicle by `v` cells
+
+**Calibration baseline**: `vMax = 5` cells/tick, `p = 0.1` produces realistic stop-and-go
+waves. With `ticksPerInGameSecond = 10` and a typical road edge of 20 cells, a vehicle
+traverses the edge in ~4 in-game seconds at free flow — plausible for a city block.
+
+**Future extension**: Per-edge overrides will be introduced when FR-037 (road speed-limit
+upgrades) is implemented. The design is: `TopologyEdge` gains an optional `vMaxOverride:
+Float?`; the simulation uses it if set, otherwise falls back to `BalanceConfig.vMax`.
+
+**Alternatives considered**:
+- Storing `vMax` in `TopologyEdge` from the start: rejected for skeleton scope — premature
+  complexity; global defaults are sufficient until road upgrade mechanics are implemented.
