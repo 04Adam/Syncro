@@ -16,7 +16,7 @@
 
 **Purpose**: Confirm baseline is green before any changes land.
 
-- [ ] T001 Verify `./gradlew check` passes clean on branch `002-city-rendering-state`
+- [X] T001 Verify `./gradlew check` passes clean on branch `002-city-rendering-state`
 
 ---
 
@@ -26,8 +26,8 @@
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T002 [P] Add `val occupiedTiles: Set<TilePos>` parameter and `require(occupiedTiles.isNotEmpty())` init guard to `Building` in `domain/src/commonMain/kotlin/syncro/domain/city/Building.kt`
-- [ ] T003 [P] Create `CityGenerator` interface (`fun generate(): City`) in `domain/src/commonMain/kotlin/syncro/domain/city/CityGenerator.kt`
+- [X] T002 [P] Add `val occupiedTiles: Set<TilePos>` parameter and `require(occupiedTiles.isNotEmpty())` init guard to `Building` in `domain/src/commonMain/kotlin/syncro/domain/city/Building.kt`
+- [X] T003 [P] Create `CityGenerator` interface (`fun generate(): City`) in `domain/src/commonMain/kotlin/syncro/domain/city/CityGenerator.kt`
 
 **Checkpoint**: Foundation complete — all three user story tracks can start.
 
