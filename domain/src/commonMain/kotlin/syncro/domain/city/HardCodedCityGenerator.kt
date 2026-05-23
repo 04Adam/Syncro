@@ -7,12 +7,17 @@ import syncro.domain.city.CardinalDir.W
 import syncro.domain.traffic.SignalPhase
 import syncro.domain.traffic.SignalTier
 
+/**
+ * City layout (30 cols × 26 rows, 0-indexed):
+ *
+ *   Perimeter loop: corners at (2,2) SE, (28,2) SW, (2,24) NE, (28,24) NW
+ *   Interior H roads at rows 10 and 17 (full width)
+ *   Partial H road at row 6 (col 9→18) and row 21 (col 9→12)
+ *   Interior V roads at cols 9, 12, 18 (full height)
+ *   L-spur: (18,17)→(18,21) TurnNE →(22,21) TurnNW →(22,17) T(N)
+ *   Roundabout at (12,10); 14 buildings filling the blocks
+ */
 class HardCodedCityGenerator : CityGenerator {
-
-    // 7 vertical road columns, 4 horizontal road rows
-    // Spacing: 4 cols between V cols (segments of 3), 6 rows between H rows (segments of 5)
-    private val vCols = listOf(3, 7, 11, 15, 19, 23, 27)
-    private val hRows = listOf(3, 9, 15, 21)
 
     override fun generate(): City {
         val roadTiles = buildRoadTiles()
@@ -29,52 +34,103 @@ class HardCodedCityGenerator : CityGenerator {
         )
     }
 
+    // ── Road network ─────────────────────────────────────────────────────────
+
     private fun buildRoadTiles(): Map<TilePos, TileType> {
-        val tiles = mutableMapOf<TilePos, TileType>()
-
-        for (col in vCols) {
-            for (row in hRows) {
-                tiles[TilePos(col, row)] = intersectionTypeAt(col, row)
-            }
-        }
-
-        for (row in hRows) {
-            for (i in 0 until vCols.size - 1) {
-                for (col in (vCols[i] + 1) until vCols[i + 1]) {
-                    tiles[TilePos(col, row)] = TileType.StraightH
-                }
-            }
-        }
-
-        for (col in vCols) {
-            for (i in 0 until hRows.size - 1) {
-                for (row in (hRows[i] + 1) until hRows[i + 1]) {
-                    tiles[TilePos(col, row)] = TileType.StraightV
-                }
-            }
-        }
-
-        return tiles
+        val t = mutableMapOf<TilePos, TileType>()
+        addPerimeter(t)
+        addRowSix(t)
+        addRowTen(t)
+        addRowSeventeen(t)
+        addRowTwentyone(t)
+        addColNine(t)
+        addColTwelve(t)
+        addColEighteen(t)
+        addLSpur(t)
+        return t
     }
 
-    private fun intersectionTypeAt(col: Int, row: Int): TileType {
-        val isLeft = col == vCols.first()
-        val isRight = col == vCols.last()
-        val isTop = row == hRows.first()
-        val isBottom = row == hRows.last()
-        return when {
-            isLeft && isTop -> TileType.TurnSE
-            isRight && isTop -> TileType.TurnSW
-            isLeft && isBottom -> TileType.TurnNE
-            isRight && isBottom -> TileType.TurnNW
-            isLeft -> TileType.IntersectionT(W)
-            isRight -> TileType.IntersectionT(E)
-            isTop -> TileType.IntersectionT(N)
-            isBottom -> TileType.IntersectionT(S)
-            col == 15 && row == 9 -> TileType.Roundabout
-            else -> TileType.IntersectionX
-        }
+    private fun addPerimeter(t: MutableMap<TilePos, TileType>) {
+        // Corner turns
+        t[TilePos(2, 2)]   = TileType.TurnSE
+        t[TilePos(28, 2)]  = TileType.TurnSW
+        t[TilePos(2, 24)]  = TileType.TurnNE
+        t[TilePos(28, 24)] = TileType.TurnNW
+
+        // Top perimeter — T-intersections where interior V roads branch south
+        t[TilePos(9, 2)]   = TileType.IntersectionT(N)
+        t[TilePos(12, 2)]  = TileType.IntersectionT(N)
+        t[TilePos(18, 2)]  = TileType.IntersectionT(N)
+        hRoad(t, 2, 3..27, skip = setOf(9, 12, 18))
+
+        // Bottom perimeter — T-intersections where col 9 and col 12 branch north
+        t[TilePos(9, 24)]  = TileType.IntersectionT(S)
+        t[TilePos(12, 24)] = TileType.IntersectionT(S)
+        hRoad(t, 24, 3..27, skip = setOf(9, 12))
+
+        // Left perimeter — T-intersections where row 10 and row 17 branch east
+        t[TilePos(2, 10)]  = TileType.IntersectionT(W)
+        t[TilePos(2, 17)]  = TileType.IntersectionT(W)
+        vRoad(t, 2, 3..23, skip = setOf(10, 17))
+
+        // Right perimeter — T-intersections where row 10 and row 17 branch west
+        t[TilePos(28, 10)] = TileType.IntersectionT(E)
+        t[TilePos(28, 17)] = TileType.IntersectionT(E)
+        vRoad(t, 28, 3..23, skip = setOf(10, 17))
     }
+
+    // Partial horizontal road col 9→18 at row 6; creates mid-block branches on cols 9, 12, 18
+    private fun addRowSix(t: MutableMap<TilePos, TileType>) {
+        t[TilePos(9, 6)]   = TileType.IntersectionT(W)   // opens N/S/E
+        t[TilePos(12, 6)]  = TileType.IntersectionX
+        t[TilePos(18, 6)]  = TileType.IntersectionT(E)   // opens N/S/W
+        hRoad(t, 6, 10..17, skip = setOf(12))
+    }
+
+    private fun addRowTen(t: MutableMap<TilePos, TileType>) {
+        t[TilePos(9, 10)]  = TileType.IntersectionX
+        t[TilePos(12, 10)] = TileType.Roundabout
+        t[TilePos(18, 10)] = TileType.IntersectionX
+        hRoad(t, 10, 3..27, skip = setOf(9, 12, 18))
+    }
+
+    private fun addRowSeventeen(t: MutableMap<TilePos, TileType>) {
+        t[TilePos(9, 17)]  = TileType.IntersectionX
+        t[TilePos(12, 17)] = TileType.IntersectionX
+        t[TilePos(18, 17)] = TileType.IntersectionX
+        t[TilePos(22, 17)] = TileType.IntersectionT(N)   // opens S/E/W; N arm unused
+        hRoad(t, 17, 3..27, skip = setOf(9, 12, 18, 22))
+    }
+
+    // Partial horizontal road col 9→12 at row 21; adds mid-block branches on cols 9, 12
+    private fun addRowTwentyone(t: MutableMap<TilePos, TileType>) {
+        t[TilePos(9, 21)]  = TileType.IntersectionT(W)   // opens N/S/E
+        t[TilePos(12, 21)] = TileType.IntersectionT(E)   // opens N/S/W
+        hRoad(t, 21, 10..11)
+    }
+
+    private fun addColNine(t: MutableMap<TilePos, TileType>) {
+        vRoad(t, 9, 3..23, skip = setOf(6, 10, 17, 21))
+    }
+
+    private fun addColTwelve(t: MutableMap<TilePos, TileType>) {
+        vRoad(t, 12, 3..23, skip = setOf(6, 10, 17, 21))
+    }
+
+    // Col 18 runs top→row 20, then turns east at TurnNE (18,21)
+    private fun addColEighteen(t: MutableMap<TilePos, TileType>) {
+        vRoad(t, 18, 3..20, skip = setOf(6, 10, 17))
+        t[TilePos(18, 21)] = TileType.TurnNE   // enters N exits E
+    }
+
+    // L-shaped spur: east leg (19..21, row 21), corner TurnNW (22,21), north leg (col 22, rows 18..20)
+    private fun addLSpur(t: MutableMap<TilePos, TileType>) {
+        hRoad(t, 21, 19..21)
+        t[TilePos(22, 21)] = TileType.TurnNW   // enters W exits N
+        vRoad(t, 22, 18..20)
+    }
+
+    // ── Buildings ────────────────────────────────────────────────────────────
 
     private fun buildBuildings(): Map<BuildingId, Building> {
         fun block(id: String, type: BuildingType, cols: IntRange, rows: IntRange): Pair<BuildingId, Building> {
@@ -88,14 +144,33 @@ class HardCodedCityGenerator : CityGenerator {
             )
         }
         return mapOf(
-            block("b01", BuildingType.Residential,      4..6,   4..8),
-            block("b02", BuildingType.Office,           8..10,  4..8),
-            block("b03", BuildingType.ShoppingMall,     12..14, 4..8),
-            block("b04", BuildingType.MultiLevelGarage, 4..6,   10..14),
-            block("b05", BuildingType.CarDealership,    8..10,  10..14),
-            block("b06", BuildingType.Residential,      20..22, 16..20),
+            // NW block (cols 3–8, rows 3–9); no row-6 road here so spans full height
+            block("b01", BuildingType.Residential,      3..6,   3..9),   // 4×7 = 28
+            block("b02", BuildingType.Office,           7..8,   3..9),   // 2×7 = 14
+
+            // Centre-north: split by partial row-6 road (cols 13–17)
+            block("b03", BuildingType.ShoppingMall,     13..17, 3..5),   // 5×3 = 15
+            block("b04", BuildingType.CarDealership,    13..17, 7..9),   // 5×3 = 15
+
+            // NE block: no interior roads between col 18 and col 28 in rows 3–9
+            block("b05", BuildingType.MultiLevelGarage, 19..26, 3..9),   // 8×7 = 56
+
+            // Centre row (rows 11–16, between row 10 and row 17)
+            block("b06", BuildingType.Residential,      3..8,   11..16), // 6×6 = 36
+            block("b07", BuildingType.Office,           10..11, 11..16), // 2×6 = 12
+            block("b08", BuildingType.ShoppingMall,     13..17, 11..16), // 5×6 = 30
+            block("b09", BuildingType.CarDealership,    19..21, 11..16), // 3×6 = 18
+            block("b10", BuildingType.MultiLevelGarage, 23..27, 11..16), // 5×6 = 30
+
+            // Lower row (rows 18–23, between row 17 and bottom perimeter at row 24)
+            block("b11", BuildingType.Residential,      3..8,   18..23), // 6×6 = 36
+            block("b12", BuildingType.Office,           13..17, 18..23), // 5×6 = 30
+            block("b13", BuildingType.ShoppingMall,     23..27, 18..23), // 5×6 = 30
+            block("b14", BuildingType.CarDealership,    19..21, 22..23), // 3×2 =  6
         )
     }
+
+    // ── Topology ─────────────────────────────────────────────────────────────
 
     private fun buildTopology(tiles: Map<TilePos, TileType>): TopologyGraph {
         val nodes = mutableMapOf<NodeId, TopologyNode>()
@@ -111,11 +186,11 @@ class HardCodedCityGenerator : CityGenerator {
             val outputs = mutableMapOf<CardinalDir, NodeId>()
 
             for (arm in arms) {
-                val inId = NodeId("${pos.col}_${pos.row}_${arm.name}_in")
+                val inId  = NodeId("${pos.col}_${pos.row}_${arm.name}_in")
                 val outId = NodeId("${pos.col}_${pos.row}_${arm.name}_out")
-                inputs[arm] = inId
+                inputs[arm]  = inId
                 outputs[arm] = outId
-                nodes[inId] = TopologyNode(inId, iid, arm, isInput = true)
+                nodes[inId]  = TopologyNode(inId,  iid, arm, isInput = true)
                 nodes[outId] = TopologyNode(outId, iid, arm, isInput = false)
             }
 
@@ -174,6 +249,16 @@ class HardCodedCityGenerator : CityGenerator {
         return TopologyGraph(nodes, edges, intersections)
     }
 
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private fun hRoad(t: MutableMap<TilePos, TileType>, row: Int, cols: IntRange, skip: Set<Int> = emptySet()) {
+        for (col in cols) if (col !in skip) t[TilePos(col, row)] = TileType.StraightH
+    }
+
+    private fun vRoad(t: MutableMap<TilePos, TileType>, col: Int, rows: IntRange, skip: Set<Int> = emptySet()) {
+        for (row in rows) if (row !in skip) t[TilePos(col, row)] = TileType.StraightV
+    }
+
     private fun TileType.isIntersectionType(): Boolean = when (this) {
         is TileType.IntersectionT -> true
         TileType.IntersectionX,
@@ -223,9 +308,6 @@ class HardCodedCityGenerator : CityGenerator {
     }
 
     private fun CardinalDir.opposite(): CardinalDir = when (this) {
-        N -> S
-        S -> N
-        E -> W
-        W -> E
+        N -> S; S -> N; E -> W; W -> E
     }
 }
