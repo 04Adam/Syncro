@@ -1,6 +1,7 @@
 package syncro.domain.city
 
 import syncro.domain.traffic.IntersectionAutomation
+import syncro.domain.traffic.SignalPhase
 import syncro.domain.traffic.SignalTier
 
 // A node in the topology graph: one directional port (input or output) on an intersection tile.
@@ -25,12 +26,14 @@ data class TopologyEdge(
 
 // An intersection tile with its signal-control logic.
 // Inputs and outputs are topology nodes; internal paths connect them.
+// `phases` and `conflicts` are hard-coded per tile type at graph derivation time;
+// roundabouts have exactly one phase with all internalPaths in greenPaths and an empty conflict set.
 data class TopologyIntersection(
     val id: IntersectionId,
     val inputs: Map<CardinalDir, NodeId>,   // incoming-traffic node per connected side
     val outputs: Map<CardinalDir, NodeId>,  // outgoing-traffic node per connected side
     val internalPaths: Set<EdgeId>,         // topology edges internal to this tile
-    // pairs of internal paths that cannot be simultaneously active (conflict matrix)
+    val phases: List<SignalPhase>,          // signal phases intrinsic to this tile type
     val conflicts: Set<Pair<EdgeId, EdgeId>>,
     val signalTier: SignalTier,
     val automations: Set<IntersectionAutomation>,

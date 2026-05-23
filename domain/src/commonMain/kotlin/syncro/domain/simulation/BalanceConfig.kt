@@ -5,8 +5,12 @@ import syncro.domain.city.BuildingType
 
 @Serializable
 data class BalanceConfig(
-    // Simulation granularity: how many NS ticks correspond to one in-game second
-    val ticksPerInGameSecond: Int = 10,
+    // Simulation granularity: ticks per in-game day (1260 = 3 ticks/in-game-minute at 21 min/day)
+    val ticksPerInGameDay: Int = 1260,
+
+    // NS physics globals (per-edge overrides deferred to a future branch)
+    val vMax: Float = 5f,
+    val dawdlingProbability: Float = 0.1f,
 
     // Economy
     val baseTripValue: Float = 10f,
@@ -18,13 +22,18 @@ data class BalanceConfig(
 
     // Gridlock detection
     val gridlockCityThresholdPercent: Float = 0.6f,
-    val gridlockCityThresholdTicks: Int = 100,     // 10 in-game seconds at default tick rate
-    val gridlockVehicleThresholdTicks: Int = 300,  // 30 in-game seconds
+    val gridlockCityThresholdTicks: Int = 100,
+    val gridlockVehicleThresholdTicks: Int = 300,
 
     // Vehicle behaviour
-    val vehicleDwellTimeTicks: Int = 300,          // 30 in-game seconds
-    val newVehiclesPerNight: Int = 5,
-    val rerouteThresholdTicks: Int = 150,          // 15 in-game seconds
+    val vehicleDwellTimeTicks: Int = 300,
+    val rerouteThresholdTicks: Int = 150,
+
+    // City & vehicle growth (both unbounded; vehicle density must increase over time)
+    val newTilesPerNight: Int = 2,
+    val vehicleCountBase: Float = 20f,
+    val vehicleCountGrowthPerDay: Float = 5f,
+    val vehicleCountRngVariance: Float = 0.15f,
 
     // Spatial destination probability — Gaussian measured in tile units
     val gaussianBaseSigmaTiles: Float = 20f,
@@ -47,7 +56,7 @@ data class BalanceConfig(
 )
 
 fun defaultBuildingWeights(): Map<String, Float> {
-    val phases = listOf("MORNING_RUSH", "MIDDAY", "EVENING_RUSH", "NIGHT")
+    val phases = listOf("MORNING_RUSH", "MIDDAY", "MIDDAY_RUSH", "EVENING_RUSH", "NIGHT")
     val types = listOf(
         BuildingType.Residential::class.simpleName!!,
         BuildingType.Office::class.simpleName!!,
@@ -63,6 +72,10 @@ fun defaultBuildingWeights(): Map<String, Float> {
         "MIDDAY" to mapOf(
             "Residential" to 0.5f, "Office" to 1.0f, "ShoppingMall" to 2.0f,
             "MultiLevelGarage" to 1.0f, "CarDealership" to 0.3f,
+        ),
+        "MIDDAY_RUSH" to mapOf(
+            "Residential" to 0.3f, "Office" to 0.8f, "ShoppingMall" to 2.5f,
+            "MultiLevelGarage" to 1.2f, "CarDealership" to 0.5f,
         ),
         "EVENING_RUSH" to mapOf(
             "Residential" to 3.0f, "Office" to 0.2f, "ShoppingMall" to 1.0f,
