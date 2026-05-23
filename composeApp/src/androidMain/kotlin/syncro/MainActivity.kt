@@ -1,0 +1,40 @@
+package syncro
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
+import syncro.app.game.GameLoop
+import syncro.app.game.GameViewModel
+import syncro.app.game.RealGameClock
+import syncro.app.game.SimulationEngineImpl
+import syncro.app.game.initialSessionState
+import syncro.domain.simulation.BalanceConfig
+import syncro.ui.game.GameScreen
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var viewModel: GameViewModel
+    private lateinit var gameLoop: GameLoop
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val platformIO = PlatformIOImpl(this)
+        val config = BalanceConfig()
+        val initialSession = initialSessionState(config)
+        val clock = RealGameClock(startTime = initialSession.time, config = config)
+        val engine = SimulationEngineImpl(clock = clock)
+        viewModel = GameViewModel(engine = engine, initialSession = initialSession, scope = lifecycleScope)
+        gameLoop = GameLoop(engine = engine, viewModel = viewModel)
+        gameLoop.start(scope = lifecycleScope, initialSession = initialSession)
+
+        setContent {
+            GameScreen(viewModel = viewModel)
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        viewModel.close()
+    }
+}
