@@ -61,8 +61,8 @@ A desktop window should open showing the city within 1 second. No player interac
 | Constant | Value | Location |
 |----------|-------|----------|
 | `TILE_SIZE_DP` | `64f` | `CityRenderer.kt` |
-| `NORMAL_TICKS_PER_SEC` | `7` | `GameLoop.kt` (promote to `internal const`) |
-| `tickIntervalNs` | `1_000_000_000L / 7` ≈ 142 ms | `RenderFrame` initial value |
+| `NORMAL_TICKS_PER_SEC` | `7` | `GameLoop.kt` (tick scheduler target at 1× speed) |
+| `tickIntervalNs` | Measured per tick: `currentTickNs − prevTickNs` | `GameLoop.kt` → `RenderFrame` |
 | Pan clamp overlap | 10% of city dimension | `ViewportTransform` clamping |
 | Max zoom (single tile) | ~⅓ of shorter viewport side | `ViewportTransform` clamping |
 

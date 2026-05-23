@@ -55,19 +55,19 @@ class GameViewModel(
             prevSnapshot = initialSession,
             nextSnapshot = initialSession,
             lastTickNs = 0L,
-            tickIntervalNs = (1_000_000_000L / GameLoop.NORMAL_TICKS_PER_SEC),
+            tickIntervalNs = 1L,   // safe sentinel; replaced after first tick
         )
     )
     val renderFrame: StateFlow<RenderFrame> = _renderFrame.asStateFlow()
 
-    // MODIFIED signature:
-    internal fun onTick(session: SessionState, tickNs: Long) {
+    // MODIFIED signature — GameLoop passes the dynamically measured interval:
+    internal fun onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long) {
         val prev = _renderFrame.value.nextSnapshot
         _renderFrame.value = RenderFrame(
             prevSnapshot = prev,
             nextSnapshot = session,
             lastTickNs = tickNs,
-            tickIntervalNs = _renderFrame.value.tickIntervalNs,
+            tickIntervalNs = tickIntervalNs,  // measured by GameLoop: currentTickNs − prevTickNs
         )
         _gameState.value = session.toGameState()
     }
@@ -78,23 +78,35 @@ class GameViewModel(
 
 ### `GameLoop` — `app/game/GameLoop.kt`
 
-**Change**: Capture `TimeSource.Monotonic` timestamp immediately after `engine.tick()` and pass to `viewModel.onTick()`.
+**Change**: Track `prevTickNs` across loop iterations and compute `tickIntervalNs` dynamically
+each tick. No fixed-rate constant is used.
 
 ```kotlin
-val tickNs = TimeSource.Monotonic.markNow().elapsedNow().inWholeNanoseconds  // relative, not epoch
-// OR: capture absolute wall-clock via System.nanoTime() — see note below
-viewModel.onTick(session, tickNs)
+// At loop start (captured once when start() is called):
+var prevTickNs: Long = currentMonotonicNs()
+
+// Inside the tick loop, after engine.tick():
+val currentTickNs = currentMonotonicNs()
+val tickIntervalNs = currentTickNs - prevTickNs
+prevTickNs = currentTickNs
+viewModel.onTick(newSession, currentTickNs, tickIntervalNs)
 ```
 
-**Note on clock choice**: `TimeSource.Monotonic` is available in `kotlin.time` (commonMain) and is the correct choice — it is monotonic, avoids `System.nanoTime()` (which is JVM-only). The frame loop reads the same monotonic clock via `withFrameNanos`, which also provides a monotonic nanosecond timestamp. Both sides must use compatible monotonic sources for α to be correct.
+**Clock choice**: `TimeSource.Monotonic` (`kotlin.time`, commonMain) is the correct source —
+monotonic, platform-independent, and compatible with `withFrameNanos` on JVM targets.
+`withFrameNanos` and `TimeSource.Monotonic` share the same underlying monotonic clock on both
+JVM targets (desktop and Android), making `(frameNs − lastTickNs)` a valid numerator in the α
+formula.
 
-`withFrameNanos` provides nanoseconds from an arbitrary epoch (platform monotonic clock). `TimeSource.Monotonic.markNow().elapsedNow().inWholeNanoseconds` is relative to mark creation — not directly comparable to `withFrameNanos` values. **Correct approach**: store the absolute `Long` from `withFrameNanos` style, or use a shared epoch. See `GameLogger` for the frame-time logging side.
+**Why per-tick measurement**: `GameLoop` adjusts its tick cadence when `speedMultiplier` changes.
+Deriving `tickIntervalNs` from `NORMAL_TICKS_PER_SEC` would produce incorrect α values at any
+speed other than 1×. Measuring the actual elapsed duration between consecutive ticks ensures the
+interpolation factor is always accurate regardless of current speed.
 
-**Revised approach**: Store `lastTickFrameNs` as the value that `withFrameNanos` would have produced at tick time. Since the tick runs on `Dispatchers.Default` and `withFrameNanos` runs on `Main`, use a `MutableLongStateOf` written by the render loop to record the frame time at the moment `renderFrame` changes, OR record the monotonic nanosecond at tick completion using `System.nanoTime()` (accessible in `desktopMain`/`androidMain` entry points) vs. having `GameLoop` use a clock interface.
-
-**Pragmatic decision**: Since `GameLoop` already uses `kotlin.time.TimeSource.Monotonic` for tick timing, and `withFrameNanos` returns nanoseconds from the same underlying monotonic source on both JVM targets, use `TimeSource.Monotonic.markNow()` with a shared reference epoch captured at app start. Document in `quickstart.md` that on JVM, `withFrameNanos` and `TimeSource.Monotonic` share the same monotonic clock, making the comparison valid.
-
-`NORMAL_TICKS_PER_SEC` promoted to `internal const` so `GameViewModel` can reference it for `tickIntervalNs`.
+**Initial value**: `prevTickNs` is set to the moment `start()` is invoked, so the first tick
+produces a meaningful `tickIntervalNs` (the actual warm-up latency). The initial `RenderFrame`
+uses `tickIntervalNs = 1L` as a harmless sentinel for the zero or one frame rendered before the
+first tick arrives.
 
 ---
 
@@ -107,11 +119,14 @@ data class RenderFrame(
     val prevSnapshot: SessionState,
     val nextSnapshot: SessionState,
     val lastTickNs: Long,        // monotonic nanoseconds at tick completion (TimeSource.Monotonic)
-    val tickIntervalNs: Long,    // target interval = 1_000_000_000 / NORMAL_TICKS_PER_SEC
+    val tickIntervalNs: Long,    // measured duration between prevSnapshot's tick and nextSnapshot's tick
+                                 // computed by GameLoop as currentTickNs − prevTickNs; never a constant
 )
 ```
 
-**Lifecycle**: Initial value has `prevSnapshot == nextSnapshot == initialSession` and `lastTickNs = 0L`. After first tick, `prevSnapshot` and `nextSnapshot` diverge.
+**Lifecycle**: Initial value has `prevSnapshot == nextSnapshot == initialSession`, `lastTickNs = 0L`,
+and `tickIntervalNs = 1L` (sentinel to avoid division by zero before the first tick). After the
+first tick, both snapshots diverge and `tickIntervalNs` reflects the actual measured interval.
 
 **Consumed by**: `GameScreen` composable reads `renderFrame` via `collectAsState()`, then computes `α = clamp((frameNs − lastTickNs) / tickIntervalNs, 0.0, 1.0)` per frame inside the `withFrameNanos` loop.
 
@@ -253,16 +268,19 @@ App start
   → GameViewModel(renderFrame = initial, gameState = initial)
   → GameLoop.start()
 
-Per tick (7/sec, Dispatchers.Default):
+Per tick (cadence varies with speedMultiplier, Dispatchers.Default):
   → engine.tick(session) → newSession
-  → capture tickNs (monotonic nanoseconds)
-  → viewModel.onTick(newSession, tickNs)
-    → _renderFrame: prev=oldSession, next=newSession, lastTickNs=tickNs
+  → currentTickNs = currentMonotonicNs()
+  → tickIntervalNs = currentTickNs − prevTickNs  (measured; no constant)
+  → prevTickNs = currentTickNs
+  → viewModel.onTick(newSession, currentTickNs, tickIntervalNs)
+    → _renderFrame: prev=oldSession, next=newSession, lastTickNs=currentTickNs, tickIntervalNs=measured
     → _gameState: computed from newSession
 
 Per frame (60–120 FPS, withFrameNanos on Main):
   → frameNs from withFrameNanos callback
-  → α = clamp((frameNs - lastTickNs) / tickIntervalNs, 0.0, 1.0)
+  → α = clamp((frameNs - lastTickNs) / renderFrame.tickIntervalNs, 0.0, 1.0)
+      where tickIntervalNs is the dynamically measured field in the current RenderFrame
   → drawBackground()
   → for each TilePos in renderFrame.nextSnapshot.city.tiles: drawTile(...)
   → for each Building in buildingRects: drawBuilding(...)

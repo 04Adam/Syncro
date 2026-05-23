@@ -99,7 +99,9 @@ of the most recent tick. These fields are present and populated even with an emp
    snapshot, and the wall-clock nanosecond timestamp of the current tick.
 3. **Given** the rendering loop runs between ticks, **When** a frame is drawn, **Then** an
    interpolation factor α = (now − lastTickNs) / tickIntervalNs clamped to [0.0, 1.0] can be
-   computed; the factor is computed each frame even though it is not yet consumed.
+   computed, where `tickIntervalNs` is the dynamically measured duration between the previous
+   tick and the current tick (from the most recent `RenderFrame`), not a fixed constant; the
+   factor is computed each frame even though it is not yet consumed.
 
 ---
 
@@ -152,17 +154,27 @@ of the most recent tick. These fields are present and populated even with an emp
 - **FR-006**: `GameViewModel` MUST expose, in addition to the current `gameState`, a dedicated
   rendering signal that publishes the two most recent consecutive session snapshots
   (`prevSnapshot` and `nextSnapshot`) alongside the wall-clock nanosecond timestamp of the most
-  recent tick (`lastTickNs`) and the configured tick interval in nanoseconds (`tickIntervalNs`).
+  recent tick (`lastTickNs`) and the measured tick interval in nanoseconds (`tickIntervalNs`).
+  `tickIntervalNs` MUST be computed fresh for every tick as the wall-clock duration elapsed since
+  the immediately preceding tick (`currentTickNs − prevTickNs`); it MUST NOT be derived from any
+  fixed-rate constant. Because `GameLoop` adjusts its tick cadence in response to
+  `speedMultiplier`, the value of `tickIntervalNs` varies at runtime and MUST accurately reflect
+  the actual elapsed duration between the two consecutive ticks represented by `prevSnapshot` and
+  `nextSnapshot`.
 - **FR-007**: The canvas rendering composable MUST be driven by a `withFrameNanos` loop running
   at the display's native refresh rate, not by `collectAsState` recomposition.
 - **FR-008**: Each frame of the rendering loop MUST compute an interpolation factor
-  α = clamp((frameTimeNs − lastTickNs) / tickIntervalNs, 0.0, 1.0). This factor MUST be
-  passed to all draw calls so that future vehicle-position interpolation requires only reading
-  the factor — no architectural change.
+  α = clamp((frameTimeNs − lastTickNs) / tickIntervalNs, 0.0, 1.0), where `tickIntervalNs`
+  is the dynamically measured field from the most recent `RenderFrame` (see FR-006) — never a
+  compile-time or configuration constant. This factor MUST be passed to all draw calls so that
+  future vehicle-position interpolation requires only reading the factor — no architectural
+  change.
 - **FR-009**: City tile drawing MUST NOT depend on α (tiles are static between city-growth
   events); the α parameter flows through the draw call signature as a reserved future argument.
-- **FR-010**: The simulation `GameLoop` tick cadence MUST remain unchanged at 6–8 ticks per
-  real-world second; no simulation logic may run inside the `withFrameNanos` loop.
+- **FR-010**: No simulation logic may run inside the `withFrameNanos` loop. The `GameLoop` tick
+  cadence at normal speed (`speedMultiplier` = 1×) targets 6–8 ticks per real-world second;
+  applying `speedMultiplier` adjusts the cadence proportionally, which is why `tickIntervalNs`
+  MUST be measured dynamically per-tick (FR-006) rather than derived from a fixed-rate constant.
 
 **City Tile Rendering**
 
@@ -242,8 +254,10 @@ of the most recent tick. These fields are present and populated even with an emp
   the returned city MUST have its `occupiedTiles` populated with the correct `TilePos` values.
 - **RenderFrame**: App-layer data structure holding the two most recent consecutive session
   snapshots (`prevSnapshot`, `nextSnapshot`), the nanosecond wall-clock timestamp of the latest
-  tick (`lastTickNs`), and the tick interval in nanoseconds (`tickIntervalNs`). Published by
-  `GameViewModel` for the rendering loop.
+  tick (`lastTickNs`), and the measured tick interval in nanoseconds (`tickIntervalNs`).
+  `tickIntervalNs` is the actual wall-clock duration between the previous tick and the current
+  tick, computed dynamically each tick as `currentTickNs − prevTickNs` — not a fixed constant.
+  Published by `GameViewModel` for the rendering loop.
 - **ViewportTransform**: UI-layer value holding the current pan offset and zoom scale. Derived
   exclusively from gesture input; never stored in domain or app layer.
 - **CityPalette**: UI-layer constants object defining all colour values listed in FR-026.
@@ -286,6 +300,7 @@ of the most recent tick. These fields are present and populated even with an emp
 - Q: What is the base logical tile size in density-independent units (FR-011)? → A: 64 dp. All zoom-level calculations treat 64 dp as the canonical unscaled tile dimension.
 - Q: What corner radius proportion should be used for rounded shapes (FR-027)? → A: Implementation-defined constant — not a spec concern. The spec mandates rounded corners that scale with tile size; the exact proportion is a named constant in code, freely adjustable without a spec change.
 - Q: How should the ≥60 FPS requirement (SC-002) be verified, and what logging mechanism supports it? → A: Developer-verified only (no automated test). Frame-time is emitted to stderr via a new shared game logger introduced in this branch; the logger is a cross-cutting utility available to all future branches.
+- Q: Should `tickIntervalNs` in `RenderFrame` be a fixed constant derived from `NORMAL_TICKS_PER_SEC` or measured dynamically? → A: Dynamically measured. `GameLoop` captures the wall-clock timestamp at each tick and computes `tickIntervalNs = currentTickNs − prevTickNs`. The value is stored in `RenderFrame` and changes whenever `speedMultiplier` alters the tick cadence. No fixed-rate constant may be used for interpolation; doing so would produce incorrect α values whenever the game runs at a speed other than 1×.
 
 ## Assumptions
 

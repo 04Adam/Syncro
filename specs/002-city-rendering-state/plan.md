@@ -69,6 +69,7 @@ Stub-first: `CityGenerator` interface ships in PR-1 before `HardCodedCityGenerat
   - Topology full connectivity — all road tiles reachable from each other (FR-003)
   - Every `Building.occupiedTiles` non-empty and consistent with tile map
   - `RenderFrame` populated after first tick; `α` clamped to `[0.0, 1.0]`
+  - `tickIntervalNs` equals `currentTickNs − prevTickNs` (dynamically measured, not a constant)
 
 ### Principle VI — 60 FPS Target ✓
 
@@ -111,7 +112,7 @@ app/src/commonMain/kotlin/syncro/app/
   game/
     RenderFrame.kt            ← new data class                   [PR-3]
     GameViewModel.kt          ← add renderFrame StateFlow        [PR-3]
-    GameLoop.kt               ← pass tickNs to onTick            [PR-3]
+    GameLoop.kt               ← track prevTickNs; compute tickIntervalNs per tick  [PR-3]
   util/
     GameLogger.kt             ← injectable stderr logger         [PR-3]
 
@@ -170,12 +171,20 @@ touches `composeApp` desktopMain/androidMain — include in this PR (crosses ≤
 
 Changes:
 - `RenderFrame`: new `data class(prevSnapshot, nextSnapshot, lastTickNs, tickIntervalNs)`.
-- `GameViewModel`: add `val renderFrame: StateFlow<RenderFrame>`; modify `onTick()` to accept `tickNs: Long`; add `cityGenerator: CityGenerator` constructor param and use it in `initialSessionState`.
-- `GameLoop`: capture `System.nanoTime()` (via `TimeSource.Monotonic`) at each tick; pass to `viewModel.onTick()`.
+- `GameViewModel`: add `val renderFrame: StateFlow<RenderFrame>`; modify `onTick()` to accept
+  both `tickNs: Long` and `tickIntervalNs: Long`; add `cityGenerator: CityGenerator` constructor
+  param and use it in `initialSessionState`.
+- `GameLoop`: capture the monotonic nanosecond timestamp at each tick (`currentTickNs`); retain
+  `prevTickNs` across loop iterations (initialised to the timestamp when `start()` is called);
+  compute `tickIntervalNs = currentTickNs − prevTickNs` each tick; pass both `currentTickNs` and
+  `tickIntervalNs` to `viewModel.onTick()`. No fixed-rate constant is used for this computation.
 - `GameLogger`: `object GameLogger { var output: (String, String) -> Unit = { _, _ -> } ; fun log(tag, msg) }`. Set up in `Main.kt` and `MainActivity` to write to `System.err`.
 - `initialSessionState()`: accept `CityGenerator`; call `generator.generate()` instead of empty city.
 
-Tests (`RenderFrameTest`): mock two `SessionState` instances; verify `renderFrame` updates after `onTick()`; verify `lastTickNs` reflects passed value; verify `tickIntervalNs` matches GameLoop config.
+Tests (`RenderFrameTest`): mock two `SessionState` instances; verify `renderFrame` updates after
+`onTick()`; verify `lastTickNs` reflects the passed timestamp; verify `tickIntervalNs` equals
+`currentTickNs − prevTickNs` (the dynamically measured interval between consecutive ticks, not a
+fixed constant).
 
 ### PR-4 `[ui]` — Full city rendering + pan/zoom
 

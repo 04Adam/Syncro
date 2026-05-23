@@ -38,3 +38,8 @@
   (draw at display refresh rate) rather than an implementation prescription; it was
   retained because it precisely describes the required rendering cadence contract.
 - All items pass. Ready for `/speckit.plan`.
+- **2026-05-23 amendment**: FR-006, FR-008, FR-010 and the `RenderFrame` entity updated to
+  require dynamic per-tick measurement of `tickIntervalNs` (`currentTickNs − prevTickNs`)
+  instead of deriving it from a fixed `NORMAL_TICKS_PER_SEC` constant. Necessary because
+  `speedMultiplier` changes the actual `GameLoop` cadence at runtime. All checklist items
+  still pass after the amendment.
