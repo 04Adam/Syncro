@@ -1,0 +1,15 @@
+package syncro.ui.game
+
+import androidx.compose.ui.graphics.Color
+
+object CityPalette {
+    val Background       = Color(0xFFF5F2EB)
+    val RoadSurface      = Color(0xFFDDD8CF)
+    val RoadStroke       = Color(0xFFC4BFB6)
+    val RoundaboutIsland = Color(0xFFB8CABA)
+    val Residential      = Color(0xFFE8A090)
+    val Office           = Color(0xFF8FAFC4)
+    val ShoppingMall     = Color(0xFFE8C07A)
+    val Garage           = Color(0xFFC4B8A8)
+    val CarDealership    = Color(0xFFB8A8C8)
+}

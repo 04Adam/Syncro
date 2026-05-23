@@ -9,6 +9,7 @@ import syncro.app.game.GameViewModel
 import syncro.app.game.RealGameClock
 import syncro.app.game.SimulationEngineImpl
 import syncro.app.game.initialSessionState
+import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
 import syncro.ui.game.GameScreen
 
@@ -21,10 +22,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val platformIO = PlatformIOImpl(this)
         val config = BalanceConfig()
-        val initialSession = initialSessionState(config)
+        val cityGenerator = HardCodedCityGenerator()
+        val initialSession = initialSessionState(cityGenerator, config)
         val clock = RealGameClock(startTime = initialSession.time, config = config)
         val engine = SimulationEngineImpl(clock = clock)
-        viewModel = GameViewModel(engine = engine, initialSession = initialSession, scope = lifecycleScope)
+        viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope)
         gameLoop = GameLoop(engine = engine, viewModel = viewModel)
         gameLoop.start(scope = lifecycleScope, initialSession = initialSession)
 
