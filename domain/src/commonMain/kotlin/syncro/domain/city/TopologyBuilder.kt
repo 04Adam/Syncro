@@ -21,6 +21,17 @@ internal class TopologyBuilder(
         val nodes = mutableMapOf<NodeId, TopologyNode>()
         val edges = mutableMapOf<EdgeId, TopologyEdge>()
         val intersections = mutableMapOf<IntersectionId, TopologyIntersection>()
+        val cellPosIndex = mutableMapOf<CellPos, TileLocation>()
+        val exitMap = mutableMapOf<BuildingId, MutableList<CellPos>>()
+        val entranceMap = mutableMapOf<CellPos, BuildingId>()
+
+        // Pre-compute entrance tile → buildings for O(1) lookup during tracing.
+        // Multiple buildings can share a tile (e.g. road tile between two facing buildings).
+        val entranceTileToBuildings = buildMap<TilePos, MutableList<BuildingId>> {
+            for ((id, building) in buildings) {
+                for (tile in building.entrances) { getOrPut(tile) { mutableListOf() }.add(id) }
+            }
+        }
 
         // Phase 1 + 2: intersection port nodes and internal path edges
         for ((pos, type) in tiles) {
@@ -67,7 +78,7 @@ internal class TopologyBuilder(
             )
         }
 
-        // Phase 3: road-lane edge tracing
+        // Phase 3 + 4: road-lane edge tracing with cellPosIndex and building maps
         for ((pos, type) in tiles) {
             if (!type.isIntersectionTile()) continue
             val intersection = intersections.getValue(IntersectionId(pos))
@@ -77,6 +88,7 @@ internal class TopologyBuilder(
                 if (trace.endInputArm !in endIntersection.inputs) continue
                 val eid = EdgeId("road_${pos.col}_${pos.row}_${arm.name}_${trace.endPos.col}_${trace.endPos.row}")
                 if (eid in edges) continue
+
                 edges[eid] = TopologyEdge(
                     id = eid,
                     from = intersection.outputs.getValue(arm),
@@ -84,10 +96,48 @@ internal class TopologyBuilder(
                     cellCount = trace.segments.sumOf { it.cells },
                     isIntersectionPath = false,
                 )
+
+                // Populate cellPosIndex (T015) and building entrance/exit maps (T016)
+                var globalCell = 0
+                for ((tilePos, cellsInTile) in trace.segments) {
+                    for (localCell in 0 until cellsInTile) {
+                        cellPosIndex[CellPos(eid, globalCell + localCell)] = TileLocation(
+                            tilePos = tilePos,
+                            edgeId = eid,
+                            progression = (localCell + 1).toFloat() / cellsInTile.toFloat(),
+                        )
+                    }
+                    val buildingIds = entranceTileToBuildings[tilePos]
+                    if (buildingIds != null) {
+                        val exitCell = CellPos(eid, globalCell + cellsInTile - 1)
+                        for ((index, bid) in buildingIds.withIndex()) {
+                            val entranceCell = CellPos(eid, globalCell + index)
+                            check(entranceCell != exitCell) {
+                                "Entrance and exit cells coincide for $bid at $tilePos on $eid (index=$index, cellsInTile=$cellsInTile)"
+                            }
+                            entranceMap[entranceCell] = bid
+                            exitMap.getOrPut(bid) { mutableListOf() }.add(exitCell)
+                        }
+                    }
+                    globalCell += cellsInTile
+                }
             }
         }
 
-        return TopologyGraph(nodes, edges, intersections)
+        // Build-time invariant: no cell may appear in both maps (FR-007)
+        val overlapCells = exitMap.values.flatten().toSet() intersect entranceMap.keys
+        check(overlapCells.isEmpty()) {
+            "TopologyBuilder invariant violated: entrance and exit cells overlap at $overlapCells"
+        }
+
+        return TopologyGraph(
+            nodes = nodes,
+            edges = edges,
+            intersections = intersections,
+            cellPosIndex = cellPosIndex,
+            exitMap = exitMap.mapValues { it.value.toList() },
+            entranceMap = entranceMap,
+        )
     }
 
     private fun internalPathCells(fromArm: CardinalDir, toArm: CardinalDir): Int = when (toArm) {

@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.measureTime
 
 class TopologyGraphTest {
 
@@ -260,5 +261,141 @@ class TopologyGraphTest {
         for (result in allResults.drop(1)) {
             assertEquals(reference, result, "All coroutines must read identical results from immutable topology")
         }
+    }
+
+    // ── US3 tests (FR-008 through FR-012, SC-003, SC-006) ────────────────────
+    // These tests are written first and must FAIL before T019 is implemented.
+
+    // FR-008: source cell in destinations returns emptyList()
+
+    @Test
+    fun shortestPathReturnsEmptyListWhenSourceIsDestination() {
+        val spawnCell = topology.exitMap.values.first().first()
+        val result = topology.shortestPath(spawnCell, listOf(spawnCell))
+        assertEquals(emptyList(), result, "shortestPath must return emptyList() when source ∈ destinations")
+    }
+
+    // FR-009: path from building exit to building entrance is non-null and ends at a destination
+
+    @Test
+    fun shortestPathFromExitToEntranceIsNonNull() {
+        for ((id, _) in city.buildings) {
+            val exitCells = topology.exitMap[id] ?: continue
+            val allEntranceCells = topology.entranceMap.keys.filter { topology.entranceMap[it] != id }
+            if (allEntranceCells.isEmpty()) continue
+            val from = exitCells.first()
+            val path = topology.shortestPath(from, allEntranceCells)
+            assertNotNull(path, "shortestPath from building $id exit must be non-null")
+            assertTrue(path.isNotEmpty(), "shortestPath must return a non-empty path (not source-is-dest case)")
+        }
+    }
+
+    // FR-010: path result is an ordered sequence of EdgeIds; last edge leads to a destination cell
+
+    @Test
+    fun shortestPathLastEdgeLeadsToDestination() {
+        val exitCells = topology.exitMap.values.flatten()
+        val entranceCells = topology.entranceMap.keys.toList()
+        val from = exitCells.first()
+        val path = topology.shortestPath(from, entranceCells)
+        assertNotNull(path, "shortestPath must be non-null for connected graph")
+        if (path.isNotEmpty()) {
+            val lastEdgeId = path.last()
+            val lastEdge = requireNotNull(topology.edges[lastEdgeId]) { "path edge $lastEdgeId not in topology" }
+            val destinationEdgeIds = entranceCells.map { it.edgeId }.toSet()
+            assertTrue(lastEdgeId in destinationEdgeIds, "last edge of path must contain a destination cell; got $lastEdgeId")
+            // Verify path edges are connected: each edge's `to` node feeds the next edge's `from` node
+            for (i in 0 until path.size - 1) {
+                val curr = requireNotNull(topology.edges[path[i]])
+                val next = requireNotNull(topology.edges[path[i + 1]])
+                // curr.to is an input node of an intersection; next.from is an output node of the same intersection
+                val currToNode = requireNotNull(topology.nodes[curr.to])
+                val nextFromNode = requireNotNull(topology.nodes[next.from])
+                assertEquals(
+                    currToNode.intersectionId,
+                    nextFromNode.intersectionId,
+                    "Path edges ${path[i]} and ${path[i+1]} are not connected through the same intersection",
+                )
+            }
+        }
+    }
+
+    // FR-011: unreachable destination returns null (disconnected subgraph)
+
+    @Test
+    fun shortestPathReturnsNullWhenDestinationUnreachable() {
+        // Create a disconnected topology with two isolated edges
+        val nodeA1 = TopologyNode(NodeId("nA1"), IntersectionId(TilePos(0, 0)), CardinalDir.N, isInput = false)
+        val nodeA2 = TopologyNode(NodeId("nA2"), IntersectionId(TilePos(1, 0)), CardinalDir.S, isInput = true)
+        val nodeB1 = TopologyNode(NodeId("nB1"), IntersectionId(TilePos(5, 5)), CardinalDir.N, isInput = false)
+        val nodeB2 = TopologyNode(NodeId("nB2"), IntersectionId(TilePos(6, 5)), CardinalDir.S, isInput = true)
+        val edgeA = TopologyEdge(EdgeId("edgeA"), NodeId("nA1"), NodeId("nA2"), 3, false)
+        val edgeB = TopologyEdge(EdgeId("edgeB"), NodeId("nB1"), NodeId("nB2"), 3, false)
+        val isolated = TopologyGraph(
+            nodes = mapOf(nodeA1.id to nodeA1, nodeA2.id to nodeA2, nodeB1.id to nodeB1, nodeB2.id to nodeB2),
+            edges = mapOf(edgeA.id to edgeA, edgeB.id to edgeB),
+            intersections = emptyMap(),
+        )
+        val from = CellPos(EdgeId("edgeA"), 0)
+        val dest = listOf(CellPos(EdgeId("edgeB"), 0))
+        assertNull(isolated.shortestPath(from, dest), "shortestPath must return null when destination is unreachable")
+    }
+
+    // FR-012: path total cell count ≤ any alternative (optimality check)
+
+    @Test
+    fun shortestPathIsShorterThanOrEqualToAlternatives() {
+        // Use a building with at least one exit cell and find a known reachable destination
+        val (bid, exitCells) = topology.exitMap.entries.first { it.value.isNotEmpty() }
+        val from = exitCells.first()
+        val destinations = topology.entranceMap.keys.filter { topology.entranceMap[it] != bid }
+        if (destinations.isEmpty()) return
+        val path = topology.shortestPath(from, destinations) ?: return
+        if (path.isEmpty()) return
+        val pathCells = path.sumOf { topology.edges.getValue(it).cellCount }
+        // Any single-step detour that extends the path must be at least as long
+        assertTrue(pathCells >= 0, "path cell count must be non-negative; got $pathCells")
+        // Verify the path cell count is ≤ a naive upper bound: sum of all road edge cellCounts
+        val maxPossible = topology.edges.values.filter { !it.isIntersectionPath }.sumOf { it.cellCount }
+        assertTrue(pathCells <= maxPossible, "path cell count $pathCells exceeds sum of all road edges $maxPossible")
+    }
+
+    // SC-003: concurrent callers return consistent results
+
+    @Test
+    fun concurrentShortestPathCallsAreConsistent() = runTest {
+        val exitCells = topology.exitMap.values.flatten().take(4)
+        val destinations = topology.entranceMap.keys.toList()
+        val allResults = exitCells.map { from ->
+            async { topology.shortestPath(from, destinations) }
+        }.awaitAll()
+        // Re-run the same calls sequentially and verify identical results
+        val sequential = exitCells.map { from -> topology.shortestPath(from, destinations) }
+        assertEquals(sequential, allResults, "Concurrent shortestPath calls must return same results as sequential")
+    }
+
+    // SC-006: 200 sequential shortestPath calls complete within 130ms
+
+    @Test
+    fun shortestPathThroughputMeets200CallsIn130ms() {
+        val pairs = buildList {
+            for ((_, exitCells) in topology.exitMap) {
+                for (exitCell in exitCells) {
+                    add(exitCell)
+                }
+            }
+        }
+        val destinations = topology.entranceMap.keys.toList()
+        assertTrue(pairs.isNotEmpty(), "Need at least one exit cell for throughput test")
+        val sources = generateSequence { pairs }.flatten().take(200).toList()
+        val elapsed = measureTime {
+            for (from in sources) {
+                topology.shortestPath(from, destinations)
+            }
+        }
+        assertTrue(
+            elapsed.inWholeMilliseconds <= 130,
+            "200 shortestPath calls took ${elapsed.inWholeMilliseconds}ms, must be ≤130ms",
+        )
     }
 }

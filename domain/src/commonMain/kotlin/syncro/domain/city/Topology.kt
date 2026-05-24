@@ -71,3 +71,82 @@ data class TopologyGraph(
 )
 
 fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? = cellPosIndex[pos]
+
+fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List<EdgeId>? {
+    if (from in destinations) return emptyList()
+
+    val fromEdge = edges[from.edgeId] ?: return null
+    // remaining cells on the starting edge (cells after `from` up to the end)
+    val startDist = fromEdge.cellCount - from.cell
+
+    // destination edges keyed by the node that starts them, with offset into that edge
+    data class DestInfo(val edgeId: EdgeId, val cellOffset: Int)
+    val destByFromNode = buildMap<NodeId, MutableList<DestInfo>> {
+        for (dest in destinations) {
+            val edge = edges[dest.edgeId] ?: continue
+            getOrPut(edge.from) { mutableListOf() }.add(DestInfo(dest.edgeId, dest.cell))
+        }
+    }
+
+    // dist[nodeId] = minimum cell-distance from `from` to reach that node
+    val dist = mutableMapOf<NodeId, Int>()
+    // prev[nodeId] = (prevNode, edgeId used to arrive)
+    val prev = mutableMapOf<NodeId, Pair<NodeId?, EdgeId>>()
+    // priority queue: (distance, nodeId)
+    val pq = java.util.PriorityQueue<Pair<Int, NodeId>>(compareBy { it.first })
+
+    fun relax(node: NodeId, d: Int, via: Pair<NodeId?, EdgeId>) {
+        if (d < (dist[node] ?: Int.MAX_VALUE)) {
+            dist[node] = d
+            prev[node] = via
+            pq.add(d to node)
+        }
+    }
+
+    relax(fromEdge.to, startDist, null to from.edgeId)
+
+    var bestDist = Int.MAX_VALUE
+    var bestNode: NodeId? = null
+
+    while (pq.isNotEmpty()) {
+        val (d, u) = pq.poll()
+        if (d > (dist[u] ?: Int.MAX_VALUE)) continue  // stale entry
+        if (d >= bestDist) break  // cannot improve
+
+        // Check if any destination is reachable via an edge starting at u
+        val destsHere = destByFromNode[u]
+        if (destsHere != null) {
+            for ((destEdgeId, cellOffset) in destsHere) {
+                val candidate = d + cellOffset + 1  // +1: at least one cell into the dest edge
+                if (candidate < bestDist) {
+                    bestDist = candidate
+                    bestNode = u
+                }
+            }
+        }
+
+        // Expand through intersection internal paths then outgoing road edges
+        for (edge in edges.values) {
+            if (edge.from != u) continue
+            relax(edge.to, d + edge.cellCount, u to edge.id)
+        }
+    }
+
+    if (bestNode == null) return null
+
+    // Reconstruct path: walk prev map from bestNode back to the seed
+    val reversed = mutableListOf<EdgeId>()
+    // append the destination edge
+    val destEdgeId = destByFromNode.getValue(bestNode!!).minByOrNull { dist.getOrDefault(bestNode, 0) + it.cellOffset }!!.edgeId
+    reversed.add(destEdgeId)
+
+    var cur: NodeId? = bestNode
+    while (cur != null) {
+        val (prevNode, edgeId) = prev[cur] ?: break
+        reversed.add(edgeId)
+        cur = prevNode
+    }
+
+    reversed.reverse()
+    return reversed
+}

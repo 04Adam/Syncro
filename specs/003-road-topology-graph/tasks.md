@@ -77,11 +77,11 @@ description: "Task list for Road Topology Graph feature implementation"
 
 ### Implementation for User Story 2
 
-- [ ] T013 [US2] Add `data class TileLocation(val tilePos: TilePos, val edgeId: EdgeId, val progression: Float)` to `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt`; enforce `progression ∈ (0.0, 1.0]` in `init { require(progression > 0f && progression <= 1f) }`
-- [ ] T014 [US2] Add `cellPosIndex: Map<CellPos, TileLocation>`, `exitMap: Map<BuildingId, List<CellPos>>`, and `entranceMap: Map<CellPos, BuildingId>` fields to `TopologyGraph` in `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt`
-- [ ] T015 [US2] Extend `TopologyBuilder.kt` road-lane edge tracing (Phase 3) to build `cellPosIndex` entries inline: track `globalCell` across segments; for each `(tilePos, cellsInTile)` segment and each `localCell in 0 until cellsInTile`, insert `CellPos(edgeId, globalCell+localCell) → TileLocation(tilePos, edgeId, (localCell+1).toFloat()/cellsInTile)` into `cellPosIndex`
-- [ ] T016 [US2] Extend `TopologyBuilder.kt` road-lane edge tracing (Phase 4 inline) to build building maps: for each segment, check if `tilePos` matches any `building.entrances` entry; if so, set `entranceMap[CellPos(edgeId, startGlobalCell)] = buildingId` and append `CellPos(edgeId, startGlobalCell + cellsInTile - 1)` to `exitMap[buildingId]`; assert entrance/exit disjointness at build time
-- [ ] T017 [US2] Add `fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? = cellPosIndex[pos]` extension function to `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt`
+- [X] T013 [US2] Add `data class TileLocation(val tilePos: TilePos, val edgeId: EdgeId, val progression: Float)` to `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt`; enforce `progression ∈ (0.0, 1.0]` in `init { require(progression > 0f && progression <= 1f) }`
+- [X] T014 [US2] Add `cellPosIndex: Map<CellPos, TileLocation>`, `exitMap: Map<BuildingId, List<CellPos>>`, and `entranceMap: Map<CellPos, BuildingId>` fields to `TopologyGraph` in `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt`
+- [X] T015 [US2] Extend `TopologyBuilder.kt` road-lane edge tracing (Phase 3) to build `cellPosIndex` entries inline: track `globalCell` across segments; for each `(tilePos, cellsInTile)` segment and each `localCell in 0 until cellsInTile`, insert `CellPos(edgeId, globalCell+localCell) → TileLocation(tilePos, edgeId, (localCell+1).toFloat()/cellsInTile)` into `cellPosIndex`
+- [X] T016 [US2] Extend `TopologyBuilder.kt` road-lane edge tracing (Phase 4 inline) to build building maps: for each segment, check if `tilePos` matches any `building.entrances` entry; if so, set `entranceMap[CellPos(edgeId, startGlobalCell)] = buildingId` and append `CellPos(edgeId, startGlobalCell + cellsInTile - 1)` to `exitMap[buildingId]`; assert entrance/exit disjointness at build time
+- [X] T017 [US2] Add `fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? = cellPosIndex[pos]` extension function to `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt`
 
 **Checkpoint**: User Story 2 fully functional — `./gradlew :domain:check` passes for FR-006, FR-007, SC-002, SC-005
 
@@ -95,11 +95,11 @@ description: "Task list for Road Topology Graph feature implementation"
 
 ### Tests for User Story 3 ⚠️ Write first — must FAIL before implementation
 
-- [ ] T018 [P] [US3] Add FR-008 through FR-012, SC-003, SC-006 tests to `domain/src/commonTest/kotlin/syncro/domain/city/TopologyGraphTest.kt`: same-edge destination returns single-edge path; source-in-destinations returns `emptyList()`; disconnected subgraph returns null; multiple concurrent callers return consistent results; 200 sequential calls across all building pairs complete within 130ms (SC-006 throughput test)
+- [X] T018 [P] [US3] Add FR-008 through FR-012, SC-003, SC-006 tests to `domain/src/commonTest/kotlin/syncro/domain/city/TopologyGraphTest.kt`: same-edge destination returns single-edge path; source-in-destinations returns `emptyList()`; disconnected subgraph returns null; multiple concurrent callers return consistent results; 200 sequential calls across all building pairs complete within 130ms (SC-006 throughput test)
 
 ### Implementation for User Story 3
 
-- [ ] T019 [US3] Add `fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List<EdgeId>?` extension function to `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt` implementing: (1) same-cell fast path returning `emptyList()` if `from ∈ destinations`; (2) seed Dijkstra at `edges[from.edgeId].to` node with distance `edges[from.edgeId].cellCount - from.cell`; (3) `PriorityQueue<Pair<Int, NodeId>>` ordered by distance; (4) for each settled node check if any destination's edge starts there (`edges[dest.edgeId].from == settledNode`) and track best candidate; (5) stop when settled distance exceeds best candidate total; (6) reconstruct path via `prev: Map<NodeId, Pair<NodeId, EdgeId>>` table; prepend `from.edgeId` to result; return null if no destination settled
+- [X] T019 [US3] Add `fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List<EdgeId>?` extension function to `domain/src/commonMain/kotlin/syncro/domain/city/Topology.kt` implementing: (1) same-cell fast path returning `emptyList()` if `from ∈ destinations`; (2) seed Dijkstra at `edges[from.edgeId].to` node with distance `edges[from.edgeId].cellCount - from.cell`; (3) `PriorityQueue<Pair<Int, NodeId>>` ordered by distance; (4) for each settled node check if any destination's edge starts there (`edges[dest.edgeId].from == settledNode`) and track best candidate; (5) stop when settled distance exceeds best candidate total; (6) reconstruct path via `prev: Map<NodeId, Pair<NodeId, EdgeId>>` table; prepend `from.edgeId` to result; return null if no destination settled
 
 **Checkpoint**: User Story 3 fully functional — `./gradlew :domain:check` passes for FR-008 through FR-013, SC-003, SC-006
 
@@ -109,8 +109,8 @@ description: "Task list for Road Topology Graph feature implementation"
 
 **Purpose**: Validation across all three user stories and code quality.
 
-- [ ] T020 [P] Run `./gradlew :domain:check` and confirm all tests in `TopologyGraphTest.kt` and `HardCodedCityGeneratorTest.kt` pass with zero failures
-- [ ] T021 [P] Run `./gradlew detekt` and resolve any lint warnings introduced in changed files (`Topology.kt`, `TopologyBuilder.kt`, `City.kt`, `HardCodedCityGenerator.kt`, `TileType.kt`, `BalanceConfig.kt`)
+- [X] T020 [P] Run `./gradlew :domain:check` and confirm all tests in `TopologyGraphTest.kt` and `HardCodedCityGeneratorTest.kt` pass with zero failures
+- [X] T021 [P] Run `./gradlew detekt` and resolve any lint warnings introduced in changed files (`Topology.kt`, `TopologyBuilder.kt`, `City.kt`, `HardCodedCityGenerator.kt`, `TileType.kt`, `BalanceConfig.kt`)
 
 ---
 
