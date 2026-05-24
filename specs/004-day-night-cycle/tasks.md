@@ -146,7 +146,7 @@
 
 - [ ] T036 [P] Run `./gradlew :domain:check` — all domain unit tests pass with zero failures and no UI/platform dependencies; verify `DayPhaseTest`, `GaussianSpatialMapTest`, `VehicleDestinationSelectorTest`, `VehicleDepartureSchedulerTest`, and `CityExpansionTest` are all green
 - [ ] T037 [P] Run `./gradlew :app:check` — all app unit tests pass with zero failures; verify `DayCycleOrchestratorTest` is fully green including phase transition, night cycle, and morning creation subtests
-- [ ] T038 Update `CLAUDE.md` `Recent Changes` section with a `004-day-night-cycle` entry summarising: DayPhase extensions (EARLY_MORNING/AFTERNOON/LATE_EVENING), GameTourPhase, GaussianSpatialMap, VehicleDestinationSelector, VehicleDepartureScheduler, CityExpansion/revealExpansion, DayCycleOrchestrator
+- [X] T038 Update `CLAUDE.md` `Recent Changes` section with a `004-day-night-cycle` entry summarising: DayPhase extensions (EARLY_MORNING/AFTERNOON/LATE_EVENING), GameTourPhase, GaussianSpatialMap, VehicleDestinationSelector, VehicleDepartureScheduler, CityExpansion/revealExpansion, DayCycleOrchestrator
 
 ---
 
