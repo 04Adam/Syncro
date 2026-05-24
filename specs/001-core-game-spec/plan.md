@@ -182,6 +182,25 @@ If a save file is structurally incompatible with the current build (schema chang
 an update), the game discards it with a clear notification and offers a fresh session.
 No version field or migration code is in scope for v1.
 
+### Building Entrance Representation — Two-Layer Design
+
+`Building.entrances` is `List<TilePos>`, not `List<CellPos>`. Two canonical terms are used
+consistently across the spec and data model:
+
+| Term | Type | Owner | Meaning |
+|------|------|-------|---------|
+| **Entrance tile** | `TilePos` | `CityGenerator` | A neighbouring road tile adjacent to the building; stored in `Building.entrances` |
+| **Entrance cell** | `CellPos` | Simulation layer | The topology-graph cell on the road edge overlapping that tile; used as `Vehicle.currentDestination` |
+
+**Rationale**: `CityGenerator` runs before the `TopologyGraph` exists and therefore cannot
+produce `CellPos` values (which require a built graph). Storing `TilePos` in `Building`
+breaks the circular dependency: City (including buildings) is constructed first, then the
+topology graph is derived from it, and only then are entrance cells resolved.
+
+**Implementation note**: The resolution from entrance tile (`TilePos`) to entrance cell
+(`CellPos`) is a post-topology step owned by the app or simulation layer, not by
+`CityGenerator` or the `Building` domain entity itself.
+
 ## Phase 0: Research Summary
 
 All unknowns resolved. See `research.md` for full findings. Summary:
@@ -215,3 +234,5 @@ All design artifacts complete. See linked documents for details.
 - `BalanceConfig` extended with `vMax: Float` and `dawdlingProbability: Float`
 - Vehicle and city growth documented as unbounded; growth rate relationship specified
 - Save incompatibility handling documented in persistence contract
+- `Building.entrances` changed from `List<CellPos>` to `List<TilePos>`; entrance tile vs
+  entrance cell terminology formalised in data-model.md, spec Key Entities, and this plan

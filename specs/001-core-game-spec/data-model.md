@@ -190,16 +190,18 @@ sealed interface BuildingType {
 ### Building
 
 Buildings occupy `BuildingPart` tiles on the grid (visual sizing is a procedural-generator
-concern). For traffic logic, only the building's entrance cells matter.
+concern). For traffic logic, only the building's entrance tiles matter.
 
 ```kotlin
 data class Building(
     val id: BuildingId,
     val type: BuildingType,
     val parkedVehicleCount: Int,
-    // cells on road edges where vehicles enter or exit this building;
-    // a vehicle reaching an entrance cell disappears on the next simulation tick
-    val entrances: List<CellPos>,
+    // neighbouring road tiles where vehicles enter or exit this building;
+    // stored as TilePos so CityGenerator can produce them before the topology graph exists.
+    // The corresponding CellPos values are derived from these TilePos values after
+    // TopologyGraph construction and used by the simulation layer.
+    val entrances: List<TilePos>,
 )
 ```
 
@@ -241,7 +243,7 @@ current cell. The Nagel–Schreckenberg model handles this naturally.
 data class Vehicle(
     val id: VehicleId,
     val homeBuilding: BuildingId,
-    val currentDestination: CellPos,  // entrance cell; vehicle disappears on arrival
+    val currentDestination: CellPos,  // entrance cell (CellPos derived from destination building's entrance TilePos via TopologyGraph); vehicle disappears on arrival
     val state: VehicleState,
     val isEmergency: Boolean = false,
 )
