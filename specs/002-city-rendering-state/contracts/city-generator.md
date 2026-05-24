@@ -19,7 +19,7 @@ interface CityGenerator {
 | **Determinism** | `generate()` MUST return an equivalent `City` on every call (same tiles, same topology, same buildings). |
 | **Completeness** | The returned `City` MUST contain tiles, a fully constructed `TopologyGraph`, and a non-empty `buildings` map (for any real generator). |
 | **Connectivity** | Every road tile in the returned `City` MUST be reachable from every other road tile via the `TopologyGraph`. |
-| **Building consistency** | Every `Building.occupiedTiles` entry MUST correspond to a `BuildingPart` tile in `city.tiles`. |
+| **Building consistency** | Every `Building.occupiedTiles` entry MUST correspond to a `BuildingPart` tile in `city.tiles`. Every `Building.entrances` entry MUST be a `TilePos` of a road tile that directly neighbours the building footprint; each building MUST have 1–2 entrance tiles. |
 | **No side effects** | `generate()` MUST NOT mutate external state, write to files, or read from the network. |
 | **No clock/random dependency** | `generate()` MUST NOT call `GameClock` or `Random`; it is a pure constructor function. |
 

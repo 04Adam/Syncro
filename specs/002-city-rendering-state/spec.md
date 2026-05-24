@@ -140,6 +140,8 @@ of the most recent tick. These fields are present and populated even with an emp
   and 20 intersection tiles (a mix of `IntersectionX`, `IntersectionT`, and `Roundabout`).
   Every building in the hard-coded city MUST have a rectangular footprint (1×N, M×1, or M×N
   tiles); L-shaped or other non-rectangular footprints MUST NOT appear in the hard-coded city.
+  Every building MUST have between 1 and 2 entrance tiles (`Building.entrances`, as `List<TilePos>`),
+  each pointing to a road tile that directly neighbours the building footprint.
 - **FR-003**: Every road tile in the hard-coded city MUST be reachable from every other road tile
   via the topology graph — there MUST be no isolated road segments or disconnected sub-networks.
 - **FR-004**: The hard-coded city MUST include all tile types defined in `TileType` except
@@ -251,7 +253,9 @@ of the most recent tick. These fields are present and populated even with an emp
   gateway through which a session's initial city is constructed.
 - **HardCodedCityGenerator**: Concrete domain implementation of `CityGenerator` — always
   returns the same fixed city meeting the minimum tile-count requirements. Each `Building` in
-  the returned city MUST have its `occupiedTiles` populated with the correct `TilePos` values.
+  the returned city MUST have its `occupiedTiles` populated with the correct `TilePos` values,
+  and its `entrances` populated with 1–2 neighbouring road `TilePos` values. Entrance rendering
+  is out of scope for this branch; the entrances field is populated for correctness only.
 - **RenderFrame**: App-layer data structure holding the two most recent consecutive session
   snapshots (`prevSnapshot`, `nextSnapshot`), the nanosecond wall-clock timestamp of the latest
   tick (`lastTickNs`), and the measured tick interval in nanoseconds (`tickIntervalNs`).
@@ -292,6 +296,10 @@ of the most recent tick. These fields are present and populated even with an emp
 
 ## Clarifications
 
+### Session 2026-05-24
+
+- Architecture decision rebased from `001-core-game-spec`: `Building.entrances` is `List<TilePos>` (entrance tiles, not entrance cells). `HardCodedCityGenerator` MUST now populate `entrances` with 1–2 road `TilePos` values per building that directly neighbour the building footprint. Rendering of entrances is out of scope for this branch.
+
 ### Session 2026-05-23
 
 - Q: How should building tile membership (TilePos → BuildingId mapping) be recorded in the domain model? → A: Add `val occupiedTiles: Set<TilePos>` to the `Building` entity; the building owns its tile footprint. The renderer iterates `city.buildings.values` and draws each building's `occupiedTiles` set as a unified region — no city-level TilePos→BuildingId map is required.
@@ -311,6 +319,9 @@ of the most recent tick. These fields are present and populated even with an emp
   static for the duration of a session.
 - Vehicles, traffic lights, HUD overlays, and the upgrade panel are not rendered in this
   branch; only the tile grid and building regions are drawn.
+- Building entrances (`Building.entrances`) are populated by `HardCodedCityGenerator` for
+  domain correctness but are not rendered in this branch; entrance rendering is deferred to a
+  future branch.
 - The hard-coded city is designed by hand (in code) to be visually representative and
   well-connected, not procedurally generated or loaded from a file.
 - The reference desktop machine is a mid-range development machine capable of running Compose
