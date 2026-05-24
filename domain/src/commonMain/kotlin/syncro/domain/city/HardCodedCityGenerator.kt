@@ -270,22 +270,32 @@ class HardCodedCityGenerator : CityGenerator {
             val intersection = intersections[IntersectionId(pos)]!!
             for (arm in type.connectedArms()) {
                 var current = pos.step(arm)
+                var direction = arm  // direction of travel; changes at turn tiles
                 var cellCount = 0
-                while (tiles[current]?.isRoadOnly() == true) {
-                    cellCount++
-                    current = current.step(arm)
+                while (tiles[current]?.isRoadTile() == true) {
+                    val tile = tiles[current]!!
+                    val entryArm = direction.opposite()
+                    if (tile == TileType.StraightH || tile == TileType.StraightV) {
+                        cellCount += 3
+                        current = current.step(direction)
+                    } else {
+                        // Turn tile: follow the road around the corner.
+                        cellCount += tile.turnCellCount(entryArm)
+                        direction = tile.connectedArms().first { it != entryArm }
+                        current = current.step(direction)
+                    }
                 }
                 if (current in intersectionPosSet) {
-                    val opp = arm.opposite()
+                    val inputArm = direction.opposite()
                     val target = intersections[IntersectionId(current)]!!
-                    if (opp in target.inputs) {
+                    if (inputArm in target.inputs) {
                         val eid = EdgeId("road_${pos.col}_${pos.row}_${arm.name}_${current.col}_${current.row}")
                         if (eid !in edges) {
                             edges[eid] = TopologyEdge(
                                 id = eid,
                                 from = intersection.outputs[arm]!!,
-                                to = target.inputs[opp]!!,
-                                cellCount = maxOf(cellCount, 1),
+                                to = target.inputs[inputArm]!!,
+                                cellCount = cellCount,
                                 isIntersectionPath = false,
                             )
                         }
@@ -308,30 +318,42 @@ class HardCodedCityGenerator : CityGenerator {
     }
 
     private fun TileType.isIntersectionType(): Boolean = when (this) {
-        is TileType.IntersectionT -> true
+        is TileType.IntersectionT,
         TileType.IntersectionX,
-        TileType.Roundabout,
+        TileType.Roundabout -> true
         TileType.TurnNE,
         TileType.TurnNW,
         TileType.TurnSE,
-        TileType.TurnSW -> true
+        TileType.TurnSW,
         TileType.StraightH,
         TileType.StraightV,
         TileType.BuildingPart,
         TileType.Empty -> false
     }
 
-    private fun TileType.isRoadOnly(): Boolean = when (this) {
-        TileType.StraightH, TileType.StraightV -> true
-        is TileType.IntersectionT,
-        TileType.IntersectionX,
-        TileType.Roundabout,
+    // Turn tiles are road tiles: the tracer follows them around corners.
+    private fun TileType.isRoadTile(): Boolean = when (this) {
+        TileType.StraightH,
+        TileType.StraightV,
         TileType.TurnNE,
         TileType.TurnNW,
         TileType.TurnSE,
-        TileType.TurnSW,
+        TileType.TurnSW -> true
+        is TileType.IntersectionT,
+        TileType.IntersectionX,
+        TileType.Roundabout,
         TileType.BuildingPart,
         TileType.Empty -> false
+    }
+
+    // Cells a turn tile contributes to a directed road-lane edge.
+    // A right turn (inner arc) has 3 cells; a left turn (outer arc) has 4 cells.
+    private fun TileType.turnCellCount(entryArm: CardinalDir): Int = when (this) {
+        TileType.TurnNE -> if (entryArm == CardinalDir.N) 4 else 3  // N-entry = southbound turning east = left
+        TileType.TurnNW -> if (entryArm == CardinalDir.N) 3 else 4  // N-entry = southbound turning west = right
+        TileType.TurnSE -> if (entryArm == CardinalDir.S) 3 else 4  // S-entry = northbound turning east = right
+        TileType.TurnSW -> if (entryArm == CardinalDir.S) 4 else 3  // S-entry = northbound turning west = left
+        else -> 3
     }
 
     private fun TileType.connectedArms(): Set<CardinalDir> = when (this) {
