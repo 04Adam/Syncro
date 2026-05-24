@@ -17,8 +17,10 @@ data class Building(
     // The corresponding CellPos values are derived from these TilePos values after
     // TopologyGraph construction and used by the simulation layer.
     val entrances: List<TilePos>,
+    val occupiedTiles: Set<TilePos>,
 ) {
     init {
         require(parkedVehicleCount >= 0) { "parkedVehicleCount must be non-negative" }
+        require(occupiedTiles.isNotEmpty()) { "occupiedTiles must not be empty" }
     }
 }

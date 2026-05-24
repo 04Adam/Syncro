@@ -10,8 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import syncro.domain.city.City
-import syncro.domain.city.TopologyGraph
+import syncro.domain.city.CityGenerator
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
@@ -26,6 +25,7 @@ import syncro.domain.simulation.UpgradeInventory
 
 class GameViewModel(
     private val engine: SimulationEngine,
+    private val cityGenerator: CityGenerator,
     initialSession: SessionState,
     private val scope: CoroutineScope,
 ) {
@@ -77,7 +77,7 @@ class GameViewModel(
     }
 }
 
-fun initialSessionState(config: BalanceConfig = BalanceConfig()): SessionState {
+fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = BalanceConfig()): SessionState {
     val morningTick = (8f / 24f * config.ticksPerInGameDay).toInt()
     val initialTime = GameTime(
         day = 1,
@@ -86,16 +86,7 @@ fun initialSessionState(config: BalanceConfig = BalanceConfig()): SessionState {
         phase = DayPhase.MORNING_RUSH,
     )
     return SessionState(
-        city = City(
-            tiles = emptyMap(),
-            topology = TopologyGraph(
-                nodes = emptyMap(),
-                edges = emptyMap(),
-                intersections = emptyMap(),
-            ),
-            buildings = emptyMap(),
-            day = 1,
-        ),
+        city = cityGenerator.generate(),
         vehicles = emptyList(),
         greenways = emptyList(),
         activeEvents = emptyList(),
