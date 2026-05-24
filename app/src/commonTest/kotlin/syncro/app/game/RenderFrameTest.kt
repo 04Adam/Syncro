@@ -1,0 +1,89 @@
+package syncro.app.game
+
+import kotlinx.coroutines.test.runTest
+import syncro.domain.city.HardCodedCityGenerator
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class RenderFrameTest {
+
+    private val initialSession = initialSessionState(HardCodedCityGenerator())
+    private val engine = SimulationEngineImpl(RealGameClock(initialSession.time, initialSession.config))
+
+    @Test
+    fun renderFrameInitialisedWithSentinel() = runTest {
+        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val frame = vm.renderFrame.value
+        assertEquals(initialSession, frame.prevSnapshot)
+        assertEquals(initialSession, frame.nextSnapshot)
+        assertEquals(0L, frame.lastTickNs)
+        assertEquals(1L, frame.tickIntervalNs)
+        vm.close()
+    }
+
+    @Test
+    fun onTickUpdatesPrevAndNextSnapshot() = runTest {
+        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val session2 = initialSession.copy(isPaused = true)
+        vm.onTick(session2, tickNs = 1_000_000L, tickIntervalNs = 16_666_667L)
+        val frame = vm.renderFrame.value
+        assertEquals(initialSession, frame.prevSnapshot)
+        assertEquals(session2, frame.nextSnapshot)
+        vm.close()
+    }
+
+    @Test
+    fun prevSnapshotEqualsPreviousNextSnapshot() = runTest {
+        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val session2 = initialSession.copy(isPaused = true)
+        val session3 = initialSession.copy(isPaused = false)
+        vm.onTick(session2, tickNs = 1_000_000L, tickIntervalNs = 16_666_667L)
+        vm.onTick(session3, tickNs = 2_000_000L, tickIntervalNs = 1_000_000L)
+        val frame = vm.renderFrame.value
+        assertEquals(session2, frame.prevSnapshot)
+        assertEquals(session3, frame.nextSnapshot)
+        vm.close()
+    }
+
+    @Test
+    fun lastTickNsReflectsPassedTimestamp() = runTest {
+        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        vm.onTick(initialSession, tickNs = 42_000_000L, tickIntervalNs = 16_666_667L)
+        assertEquals(42_000_000L, vm.renderFrame.value.lastTickNs)
+        vm.close()
+    }
+
+    @Test
+    fun tickIntervalNsStoredDynamically() = runTest {
+        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        vm.onTick(initialSession, tickNs = 100L, tickIntervalNs = 55_000_000L)
+        assertEquals(55_000_000L, vm.renderFrame.value.tickIntervalNs)
+        vm.close()
+    }
+
+    @Test
+    fun alphaStaysInRangeForBoundaryInputs() {
+        val lastTickNs = 1_000_000_000L
+        val tickIntervalNs = 16_666_667L
+
+        fun alpha(frameNs: Long): Double =
+            ((frameNs - lastTickNs).toDouble() / tickIntervalNs.toDouble()).coerceIn(0.0, 1.0)
+
+        // At the tick boundary → α = 0
+        assertEquals(0.0, alpha(lastTickNs))
+
+        // One full interval later → α = 1
+        assertEquals(1.0, alpha(lastTickNs + tickIntervalNs))
+
+        // Before the tick (e.g. frame arrived slightly early) → clamped to 0
+        assertEquals(0.0, alpha(lastTickNs - 1_000_000L))
+
+        // Two intervals later (tick was delayed) → clamped to 1
+        assertEquals(1.0, alpha(lastTickNs + 2L * tickIntervalNs))
+
+        // Mid-interval → strictly in (0, 1)
+        val midAlpha = alpha(lastTickNs + tickIntervalNs / 2)
+        assertTrue(midAlpha > 0.0 && midAlpha < 1.0, "mid-interval α=$midAlpha not in (0, 1)")
+    }
+}

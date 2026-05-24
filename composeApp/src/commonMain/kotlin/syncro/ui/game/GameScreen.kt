@@ -4,11 +4,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -18,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import syncro.app.game.GameViewModel
+import syncro.app.util.GameLogger
 import syncro.domain.city.City
 import syncro.domain.city.TilePos
 import syncro.domain.city.TileType
@@ -26,8 +30,8 @@ private const val SCROLL_ZOOM_SPEED = 0.1f
 
 @Composable
 fun GameScreen(viewModel: GameViewModel) {
-    val gameState by viewModel.gameState.collectAsState()
-    val city = gameState.city
+    val renderFrame by viewModel.renderFrame.collectAsState()
+    val city = renderFrame.nextSnapshot.city
 
     val density = LocalDensity.current
     val tileSizePx = with(density) { TILE_SIZE_DP.dp.toPx() }
@@ -46,6 +50,35 @@ fun GameScreen(viewModel: GameViewModel) {
     // even after the enclosing composable recomposes (avoids stale-capture from `by` delegation).
     val viewportState = remember(city) { mutableStateOf(ViewportTransform(0f, 0f, 0f)) }
     var viewport by viewportState
+
+    // T023: frame-rate loop — drives recomposition at display refresh rate instead of game-tick rate.
+    var frameNs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        // T025: log once per tick — count frames rendered during each tick's interpolation window,
+        // then report fps when the next tick arrives (renderFrame.lastTickNs advances).
+        var frameCount = 0
+        var lastLoggedTickNs = 0L
+        while (true) {
+            withFrameNanos { nanos ->
+                frameNs = nanos
+                frameCount++
+                val rf = viewModel.renderFrame.value
+                if (rf.lastTickNs != lastLoggedTickNs && lastLoggedTickNs > 0L) {
+                    val fps = frameCount * 1_000_000_000.0 / rf.tickIntervalNs
+                    val logAlpha = ((nanos - rf.lastTickNs).toDouble() / rf.tickIntervalNs.toDouble())
+                        .coerceIn(0.0, 1.0)
+                    GameLogger.log("Render", "fps=${"%.1f".format(fps)} α=${"%.4f".format(logAlpha)}")
+                    frameCount = 0
+                }
+                if (rf.lastTickNs != lastLoggedTickNs) lastLoggedTickNs = rf.lastTickNs
+            }
+        }
+    }
+
+    // T024: interpolation factor in [0, 1] — reserved for future vehicle animation (FR-008, FR-009).
+    // α is intentionally unused inside draw* calls in this branch; the parameter slot is in place.
+    val alpha = ((frameNs - renderFrame.lastTickNs).toDouble() / renderFrame.tickIntervalNs.toDouble())
+        .coerceIn(0.0, 1.0).toFloat()
 
     Canvas(
         modifier = Modifier
@@ -95,12 +128,12 @@ fun GameScreen(viewModel: GameViewModel) {
             for ((pos, type) in city.tiles) {
                 if (type == TileType.BuildingPart || type == TileType.Empty) continue
                 val topLeft = Offset(pos.col * tileSizePx, pos.row * tileSizePx)
-                drawTile(type, topLeft, tileSizePx, alpha = 1f)
+                drawTile(type, topLeft, tileSizePx, alpha = alpha)
             }
 
             for (building in city.buildings.values) {
                 val rect = buildingRects[building.id] ?: continue
-                drawBuilding(rect, building.type, alpha = 1f)
+                drawBuilding(rect, building.type, alpha = alpha)
             }
         }
     }

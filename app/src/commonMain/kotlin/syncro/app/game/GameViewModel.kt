@@ -32,6 +32,16 @@ class GameViewModel(
     private val _gameState = MutableStateFlow(initialSession.toGameState())
     val gameState: StateFlow<GameState> = _gameState.asStateFlow()
 
+    private val _renderFrame = MutableStateFlow(
+        RenderFrame(
+            prevSnapshot = initialSession,
+            nextSnapshot = initialSession,
+            lastTickNs = 0L,
+            tickIntervalNs = 1L,  // sentinel — avoids division-by-zero before first tick
+        )
+    )
+    val renderFrame: StateFlow<RenderFrame> = _renderFrame.asStateFlow()
+
     private val _feedback = MutableSharedFlow<UserFeedback>(extraBufferCapacity = 8)
     val feedback: SharedFlow<UserFeedback> = _feedback.asSharedFlow()
 
@@ -49,7 +59,14 @@ class GameViewModel(
         actions.trySend(action)
     }
 
-    internal fun onTick(session: SessionState) {
+    internal fun onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long) {
+        val prev = _renderFrame.value.nextSnapshot
+        _renderFrame.value = RenderFrame(
+            prevSnapshot = prev,
+            nextSnapshot = session,
+            lastTickNs = tickNs,
+            tickIntervalNs = tickIntervalNs,
+        )
         _gameState.value = session.toGameState()
     }
 

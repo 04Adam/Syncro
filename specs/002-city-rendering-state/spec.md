@@ -84,8 +84,9 @@ start, retrofitting it later would require invasive changes to both the view-mod
 composable layer. The correct loop structure must be established now.
 
 **Independent Test**: Launch the app in a development build. With the city idle and no vehicles,
-observe the frame-time values emitted to stderr via the shared game logger — the developer
-verifies that the values indicate ≥ 60 FPS sustained over the test window. Inspect the
+observe the FPS values emitted to stderr via the shared game logger — one log entry appears per
+simulation tick, reporting the number of frames rendered during that tick's interpolation window.
+The developer verifies that the reported FPS is ≥ 60 sustained over the test window. Inspect the
 view-model: it MUST expose the two most recent session snapshots and the nanosecond timestamp
 of the most recent tick. These fields are present and populated even with an empty vehicle list.
 
@@ -277,8 +278,10 @@ of the most recent tick. These fields are present and populated even with an emp
   measured from process launch to first fully-painted frame on the reference desktop machine.
 - **SC-002**: City rendering achieves ≥ 60 FPS sustained over a 10-second window on the
   reference desktop machine with the hard-coded city and no vehicles active. Verified by the
-  developer by observing per-frame timestamps emitted to stderr via the shared game logger;
-  this criterion is not covered by automated tests.
+  developer by observing FPS values emitted to stderr via the shared game logger — one log
+  entry per simulation tick reports the frame count rendered during that tick's interpolation
+  window, making the output human-readable at the tick cadence (≈ 7 lines/second); this
+  criterion is not covered by automated tests.
 - **SC-003**: Pan and zoom gestures respond within a single display frame (≤ 16 ms at 60 Hz)
   with no perceptible lag between gesture input and viewport movement.
 - **SC-004**: All 9 distinct road/intersection tile types are visually distinguishable without
@@ -307,7 +310,7 @@ of the most recent tick. These fields are present and populated even with an emp
 - Q: For buildings with non-rectangular footprints, what shape outlines the rendered region? → A: Always use the minimum bounding rectangle. The hard-coded city MUST only use rectangular building footprints (1×N, M×1, or M×N blocks) so bounding-rectangle rendering is always exact. Non-rectangular footprints and polygon-union rendering are deferred to future branches.
 - Q: What is the base logical tile size in density-independent units (FR-011)? → A: 64 dp. All zoom-level calculations treat 64 dp as the canonical unscaled tile dimension.
 - Q: What corner radius proportion should be used for rounded shapes (FR-027)? → A: Implementation-defined constant — not a spec concern. The spec mandates rounded corners that scale with tile size; the exact proportion is a named constant in code, freely adjustable without a spec change.
-- Q: How should the ≥60 FPS requirement (SC-002) be verified, and what logging mechanism supports it? → A: Developer-verified only (no automated test). Frame-time is emitted to stderr via a new shared game logger introduced in this branch; the logger is a cross-cutting utility available to all future branches.
+- Q: How should the ≥60 FPS requirement (SC-002) be verified, and what logging mechanism supports it? → A: Developer-verified only (no automated test). One log entry is emitted per simulation tick (not per frame) via the shared game logger, reporting the FPS measured over that tick's interpolation window (frames rendered ÷ tick duration). This produces a readable stream at ≈ 7 lines/second rather than ≈ 60+ lines/second of raw frame timestamps. The logger is a cross-cutting utility available to all future branches.
 - Q: Should `tickIntervalNs` in `RenderFrame` be a fixed constant derived from `NORMAL_TICKS_PER_SEC` or measured dynamically? → A: Dynamically measured. `GameLoop` captures the wall-clock timestamp at each tick and computes `tickIntervalNs = currentTickNs − prevTickNs`. The value is stored in `RenderFrame` and changes whenever `speedMultiplier` alters the tick cadence. No fixed-rate constant may be used for interpolation; doing so would produce incorrect α values whenever the game runs at a speed other than 1×.
 
 ## Assumptions
@@ -340,5 +343,5 @@ of the most recent tick. These fields are present and populated even with an emp
 - Zoom and pan state are lost when the app is closed or the composable leaves the composition;
   session persistence of viewport position is out of scope for this branch.
 - A shared game logger that writes to stderr is introduced in this branch as a cross-cutting
-  utility; frame-time output from the rendering loop is its first consumer. All future branches
+  utility; per-tick FPS output from the rendering loop is its first consumer. All future branches
   may use the same component for diagnostic output.
