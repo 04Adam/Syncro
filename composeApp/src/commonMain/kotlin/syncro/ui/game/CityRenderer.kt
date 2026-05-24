@@ -105,18 +105,17 @@ fun DrawScope.drawTurnSW(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAM
 fun DrawScope.drawIntersectionX(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
     val bandW = tilePx * 0.55f
     val bandOffset = (tilePx - bandW) / 2f
-    // horizontal band
+    // +1f overlaps eliminate sub-pixel seams on E and S edges
     drawRect(
         color = CityPalette.RoadSurface,
         topLeft = Offset(topLeft.x, topLeft.y + bandOffset),
-        size = Size(tilePx, bandW),
+        size = Size(tilePx + 1f, bandW),
         alpha = alpha,
     )
-    // vertical band
     drawRect(
         color = CityPalette.RoadSurface,
         topLeft = Offset(topLeft.x + bandOffset, topLeft.y),
-        size = Size(bandW, tilePx),
+        size = Size(bandW, tilePx + 1f),
         alpha = alpha,
     )
 }
@@ -126,24 +125,24 @@ fun DrawScope.drawIntersectionT(topLeft: Offset, tilePx: Float, missingArm: Card
     val bandOffset = (tilePx - bandW) / 2f
     when (missingArm) {
         CardinalDir.N -> {
-            // has S, E, W — horizontal band + bottom half of vertical
-            drawRect(CityPalette.RoadSurface, Offset(topLeft.x, topLeft.y + bandOffset), Size(tilePx, bandW), alpha = alpha)
-            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y + tilePx / 2f), Size(bandW, tilePx / 2f), alpha = alpha)
+            // has S, E, W — +1f on E (H band width) and S (V band height)
+            drawRect(CityPalette.RoadSurface, Offset(topLeft.x, topLeft.y + bandOffset), Size(tilePx + 1f, bandW), alpha = alpha)
+            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y + tilePx / 2f), Size(bandW, tilePx / 2f + 1f), alpha = alpha)
         }
         CardinalDir.S -> {
-            // has N, E, W — horizontal band + top half of vertical
-            drawRect(CityPalette.RoadSurface, Offset(topLeft.x, topLeft.y + bandOffset), Size(tilePx, bandW), alpha = alpha)
+            // has N, E, W — +1f on E (H band width); top half V stays inside tile, no S seam
+            drawRect(CityPalette.RoadSurface, Offset(topLeft.x, topLeft.y + bandOffset), Size(tilePx + 1f, bandW), alpha = alpha)
             drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y), Size(bandW, tilePx / 2f), alpha = alpha)
         }
         CardinalDir.E -> {
-            // has N, S, W — vertical band + left half of horizontal
-            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y), Size(bandW, tilePx), alpha = alpha)
+            // has N, S, W — +1f on S (V band height); left half H stays inside tile, no E seam
+            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y), Size(bandW, tilePx + 1f), alpha = alpha)
             drawRect(CityPalette.RoadSurface, Offset(topLeft.x, topLeft.y + bandOffset), Size(tilePx / 2f, bandW), alpha = alpha)
         }
         CardinalDir.W -> {
-            // has N, S, E — vertical band + right half of horizontal
-            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y), Size(bandW, tilePx), alpha = alpha)
-            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + tilePx / 2f, topLeft.y + bandOffset), Size(tilePx / 2f, bandW), alpha = alpha)
+            // has N, S, E — +1f on S (V band height) and E (right half H band width)
+            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y), Size(bandW, tilePx + 1f), alpha = alpha)
+            drawRect(CityPalette.RoadSurface, Offset(topLeft.x + tilePx / 2f, topLeft.y + bandOffset), Size(tilePx / 2f + 1f, bandW), alpha = alpha)
         }
     }
 }
@@ -154,9 +153,9 @@ fun DrawScope.drawRoundabout(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_P
     val center = Offset(topLeft.x + tilePx / 2f, topLeft.y + tilePx / 2f)
     val islandRadius = tilePx * 0.2f
 
-    // X-shape road bands
-    drawRect(CityPalette.RoadSurface, Offset(topLeft.x, topLeft.y + bandOffset), Size(tilePx, bandW), alpha = alpha)
-    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y), Size(bandW, tilePx), alpha = alpha)
+    // +1f overlaps on E and S edges eliminate sub-pixel seams
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x, topLeft.y + bandOffset), Size(tilePx + 1f, bandW), alpha = alpha)
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y), Size(bandW, tilePx + 1f), alpha = alpha)
 
     // central island
     drawCircle(
