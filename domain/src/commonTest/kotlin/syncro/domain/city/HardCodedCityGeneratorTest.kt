@@ -90,6 +90,42 @@ class HardCodedCityGeneratorTest {
     }
 
     @Test
+    fun everyBuildingHas1Or2Entrances() {
+        for ((id, building) in city.buildings) {
+            assertTrue(
+                building.entrances.size in 1..2,
+                "Building $id has ${building.entrances.size} entrances, expected 1..2",
+            )
+        }
+    }
+
+    @Test
+    fun allEntrancesAreRoadTilesAdjacentToBuilding() {
+        for ((id, building) in city.buildings) {
+            val adjacent = building.occupiedTiles.flatMap { pos ->
+                listOf(
+                    TilePos(pos.col - 1, pos.row),
+                    TilePos(pos.col + 1, pos.row),
+                    TilePos(pos.col, pos.row - 1),
+                    TilePos(pos.col, pos.row + 1),
+                )
+            }.toSet() - building.occupiedTiles
+
+            for (entrance in building.entrances) {
+                assertTrue(
+                    entrance in adjacent,
+                    "Building $id: entrance $entrance is not adjacent to the building footprint",
+                )
+                val type = city.tiles[entrance]
+                assertTrue(
+                    type != null && type != TileType.BuildingPart && type != TileType.Empty,
+                    "Building $id: entrance $entrance has non-road tile type $type",
+                )
+            }
+        }
+    }
+
+    @Test
     fun everyBuildingHasNonEmptyOccupiedTiles() {
         for ((id, building) in city.buildings) {
             assertTrue(building.occupiedTiles.isNotEmpty(), "Building $id has empty occupiedTiles")

@@ -133,40 +133,88 @@ class HardCodedCityGenerator : CityGenerator {
     // ── Buildings ────────────────────────────────────────────────────────────
 
     private fun buildBuildings(): Map<BuildingId, Building> {
-        fun block(id: String, type: BuildingType, cols: IntRange, rows: IntRange): Pair<BuildingId, Building> {
+        fun block(
+            id: String,
+            type: BuildingType,
+            cols: IntRange,
+            rows: IntRange,
+            vararg entranceTiles: TilePos,
+        ): Pair<BuildingId, Building> {
             val tiles = cols.flatMap { c -> rows.map { r -> TilePos(c, r) } }.toSet()
             return BuildingId(id) to Building(
                 id = BuildingId(id),
                 type = type,
                 parkedVehicleCount = 0,
-                entrances = emptyList(),
+                entrances = entranceTiles.toList(),
                 occupiedTiles = tiles,
             )
         }
         return mapOf(
             // NW block (cols 3–8, rows 3–9); no row-6 road here so spans full height
-            block("b01", BuildingType.Residential,      3..6,   3..9),   // 4×7 = 28
-            block("b02", BuildingType.Office,           7..8,   3..9),   // 2×7 = 14
+            block("b01", BuildingType.Residential,      3..6,   3..9,
+                TilePos(3, 2),   // N: row-2 perimeter
+                TilePos(2, 5),   // W: col-2 perimeter
+            ),
+            block("b02", BuildingType.Office,           7..8,   3..9,
+                TilePos(7, 2),   // N: row-2 perimeter
+                TilePos(9, 5),   // E: col-9 vertical road
+            ),
 
             // Centre-north: split by partial row-6 road (cols 13–17)
-            block("b03", BuildingType.ShoppingMall,     13..17, 3..5),   // 5×3 = 15
-            block("b04", BuildingType.CarDealership,    13..17, 7..9),   // 5×3 = 15
+            block("b03", BuildingType.ShoppingMall,     13..17, 3..5,
+                TilePos(14, 2),  // N: row-2 perimeter
+                TilePos(12, 4),  // W: col-12 vertical road
+            ),
+            block("b04", BuildingType.CarDealership,    13..17, 7..9,
+                TilePos(14, 6),  // N: row-6 partial road
+                TilePos(12, 8),  // W: col-12 vertical road
+            ),
 
             // NE block: no interior roads between col 18 and col 28 in rows 3–9
-            block("b05", BuildingType.MultiLevelGarage, 19..26, 3..9),   // 8×7 = 56
+            block("b05", BuildingType.MultiLevelGarage, 19..26, 3..9,
+                TilePos(19, 2),  // N: row-2 perimeter
+                TilePos(18, 5),  // W: col-18 vertical road
+            ),
 
             // Centre row (rows 11–16, between row 10 and row 17)
-            block("b06", BuildingType.Residential,      3..8,   11..16), // 6×6 = 36
-            block("b07", BuildingType.Office,           10..11, 11..16), // 2×6 = 12
-            block("b08", BuildingType.ShoppingMall,     13..17, 11..16), // 5×6 = 30
-            block("b09", BuildingType.CarDealership,    19..21, 11..16), // 3×6 = 18
-            block("b10", BuildingType.MultiLevelGarage, 23..27, 11..16), // 5×6 = 30
+            block("b06", BuildingType.Residential,      3..8,   11..16,
+                TilePos(3, 10),  // N: row-10 road
+                TilePos(2, 13),  // W: col-2 perimeter
+            ),
+            block("b07", BuildingType.Office,           10..11, 11..16,
+                TilePos(10, 10), // N: row-10 road
+                TilePos(12, 13), // E: col-12 vertical road
+            ),
+            block("b08", BuildingType.ShoppingMall,     13..17, 11..16,
+                TilePos(15, 10), // N: row-10 road
+                TilePos(15, 17), // S: row-17 road
+            ),
+            block("b09", BuildingType.CarDealership,    19..21, 11..16,
+                TilePos(19, 10), // N: row-10 road
+                TilePos(18, 13), // W: col-18 vertical road
+            ),
+            block("b10", BuildingType.MultiLevelGarage, 23..27, 11..16,
+                TilePos(23, 10), // N: row-10 road
+                TilePos(28, 13), // E: col-28 perimeter
+            ),
 
             // Lower row (rows 18–23, between row 17 and bottom perimeter at row 24)
-            block("b11", BuildingType.Residential,      3..8,   18..23), // 6×6 = 36
-            block("b12", BuildingType.Office,           13..17, 18..23), // 5×6 = 30
-            block("b13", BuildingType.ShoppingMall,     23..27, 18..23), // 5×6 = 30
-            block("b14", BuildingType.CarDealership,    19..21, 22..23), // 3×2 =  6
+            block("b11", BuildingType.Residential,      3..8,   18..23,
+                TilePos(3, 17),  // N: row-17 road
+                TilePos(9, 20),  // E: col-9 vertical road
+            ),
+            block("b12", BuildingType.Office,           13..17, 18..23,
+                TilePos(15, 17), // N: row-17 road
+                TilePos(12, 20), // W: col-12 vertical road
+            ),
+            block("b13", BuildingType.ShoppingMall,     23..27, 18..23,
+                TilePos(23, 17), // N: row-17 road
+                TilePos(28, 20), // E: col-28 perimeter
+            ),
+            block("b14", BuildingType.CarDealership,    19..21, 22..23,
+                TilePos(19, 21), // N: row-21 L-spur
+                TilePos(20, 24), // S: row-24 perimeter
+            ),
         )
     }
 

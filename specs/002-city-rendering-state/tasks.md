@@ -63,8 +63,8 @@ branch. `Building.entrances` is now `List<TilePos>` (changed from `List<CellPos>
 `HardCodedCityGenerator` must populate 1–2 road-adjacent entrance tiles per building.
 T030 and T031 touch different files — fully parallelizable.
 
-- [ ] T030 [P] [US1] In `HardCodedCityGenerator`, replace `entrances = emptyList()` with 1–2 `TilePos` values for each building, where each value is a road tile that directly neighbours the building footprint (verified by checking that the tile at that position is a road type, not `BuildingPart` or `Empty`) — in `domain/src/commonMain/kotlin/syncro/domain/city/HardCodedCityGenerator.kt`
-- [ ] T031 [P] [US1] Add entrance assertions to `HardCodedCityGeneratorTest`: for every building in the generated city, assert `entrances.size in 1..2` and that every `TilePos` in `entrances` is present in `city.tiles` as a road tile (any non-`Empty`, non-`BuildingPart` tile type) adjacent to the building footprint — in `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`
+- [X] T030 [P] [US1] In `HardCodedCityGenerator`, replace `entrances = emptyList()` with 1–2 `TilePos` values for each building, where each value is a road tile that directly neighbours the building footprint (verified by checking that the tile at that position is a road type, not `BuildingPart` or `Empty`) — in `domain/src/commonMain/kotlin/syncro/domain/city/HardCodedCityGenerator.kt`
+- [X] T031 [P] [US1] Add entrance assertions to `HardCodedCityGeneratorTest`: for every building in the generated city, assert `entrances.size in 1..2` and that every `TilePos` in `entrances` is present in `city.tiles` as a road tile (any non-`Empty`, non-`BuildingPart` tile type) adjacent to the building footprint — in `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`
 
 **Checkpoint**: `./gradlew :domain:check` passes; every building in the hard-coded city has 1–2 populated entrance tiles.
 
