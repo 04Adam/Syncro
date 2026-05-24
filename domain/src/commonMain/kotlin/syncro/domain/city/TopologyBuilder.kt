@@ -130,6 +130,10 @@ internal class TopologyBuilder(
             "TopologyBuilder invariant violated: entrance and exit cells overlap at $overlapCells"
         }
 
+        val buildingEntrancesMap = buildMap<BuildingId, MutableList<CellPos>> {
+            for ((cell, bid) in entranceMap) getOrPut(bid) { mutableListOf() }.add(cell)
+        }.mapValues { it.value.toList() }
+
         return TopologyGraph(
             nodes = nodes,
             edges = edges,
@@ -137,6 +141,7 @@ internal class TopologyBuilder(
             cellPosIndex = cellPosIndex,
             exitMap = exitMap.mapValues { it.value.toList() },
             entranceMap = entranceMap,
+            buildingEntrancesMap = buildingEntrancesMap,
         )
     }
 

@@ -1,12 +1,14 @@
 package syncro.domain.city
 
 import syncro.domain.simulation.BalanceConfig
+import syncro.domain.simulation.GaussianSpatialMap
 
 data class City internal constructor(
     val tiles: Map<TilePos, TileType>,
-    val topology: TopologyGraph,  // derived from tiles; rebuilt after city growth
+    val topology: TopologyGraph,
     val buildings: Map<BuildingId, Building>,
     val day: Int,
+    val gaussianSpatialMap: GaussianSpatialMap,
 ) {
     companion object {
         fun create(
@@ -19,6 +21,7 @@ data class City internal constructor(
             topology = TopologyBuilder(tiles, buildings, config).build(),
             buildings = buildings,
             day = day,
+            gaussianSpatialMap = GaussianSpatialMap.compute(tiles, config),
         )
     }
 }

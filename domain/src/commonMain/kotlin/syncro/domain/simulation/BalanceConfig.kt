@@ -1,6 +1,7 @@
 package syncro.domain.simulation
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import syncro.domain.city.BuildingType
 
 @Serializable
@@ -40,9 +41,15 @@ data class BalanceConfig(
     val referenceRadiusTiles: Float = 50f,
     val gaussianSigmaToRadiusRatio: Float = 0.4f,
 
-    // Per-building-type weights per DayPhase stored as flat map:
-    // key = "${DayPhase.name}_${BuildingType simple name}"
-    val buildingTypeWeights: Map<String, Float> = defaultBuildingWeights(),
+    // Per-phase departure probability (Bernoulli trial per building per tick)
+    // Rush phases ≥ 3× non-rush; LATE_EVENING and NIGHT = 0.0 (FR-005, FR-006)
+    val departureParamsByPhase: Map<DayPhase, DepartureParameters> = defaultDepartureParams(),
+
+    // Per-phase building-type weights for destination selection
+    // EVENING_RUSH: Residential + MultiLevelGarage combined > Office + ShoppingMall + CarDealership (FR-009)
+    // @Transient: BuildingType sealed interface cannot be used as a JSON map key
+    @Transient
+    val typeWeightsByPhase: Map<DayPhase, Map<BuildingType, Float>> = defaultTypeWeights(),
 
     // Cell counts for road-lane and intersection-path edges (balance tuning without code changes)
     val cellsRoadStraight: Int = 3,
@@ -63,40 +70,73 @@ data class BalanceConfig(
     val costEdgeUpgrade: Int = 100,
 )
 
-fun defaultBuildingWeights(): Map<String, Float> {
-    val phases = listOf("MORNING_RUSH", "MIDDAY", "MIDDAY_RUSH", "EVENING_RUSH", "NIGHT")
-    val types = listOf(
-        BuildingType.Residential::class.simpleName!!,
-        BuildingType.Office::class.simpleName!!,
-        BuildingType.ShoppingMall::class.simpleName!!,
-        BuildingType.MultiLevelGarage::class.simpleName!!,
-        BuildingType.CarDealership::class.simpleName!!,
-    )
-    val weights = mapOf(
-        "MORNING_RUSH" to mapOf(
-            "Residential" to 0.1f, "Office" to 3.0f, "ShoppingMall" to 0.5f,
-            "MultiLevelGarage" to 1.0f, "CarDealership" to 0.1f,
-        ),
-        "MIDDAY" to mapOf(
-            "Residential" to 0.5f, "Office" to 1.0f, "ShoppingMall" to 2.0f,
-            "MultiLevelGarage" to 1.0f, "CarDealership" to 0.3f,
-        ),
-        "MIDDAY_RUSH" to mapOf(
-            "Residential" to 0.3f, "Office" to 0.8f, "ShoppingMall" to 2.5f,
-            "MultiLevelGarage" to 1.2f, "CarDealership" to 0.5f,
-        ),
-        "EVENING_RUSH" to mapOf(
-            "Residential" to 3.0f, "Office" to 0.2f, "ShoppingMall" to 1.0f,
-            "MultiLevelGarage" to 1.0f, "CarDealership" to 0.1f,
-        ),
-        "NIGHT" to mapOf(
-            "Residential" to 1.5f, "Office" to 0.05f, "ShoppingMall" to 0.1f,
-            "MultiLevelGarage" to 0.5f, "CarDealership" to 0.05f,
-        ),
-    )
-    return buildMap {
-        for (phase in phases) for (type in types) {
-            put("${phase}_$type", weights.getValue(phase).getValue(type))
-        }
-    }
-}
+fun defaultDepartureParams(): Map<DayPhase, DepartureParameters> = mapOf(
+    DayPhase.EARLY_MORNING to DepartureParameters(0.05f),
+    DayPhase.MORNING_RUSH  to DepartureParameters(0.25f),
+    DayPhase.MIDDAY        to DepartureParameters(0.08f),
+    DayPhase.MIDDAY_RUSH   to DepartureParameters(0.24f),
+    DayPhase.AFTERNOON     to DepartureParameters(0.08f),
+    DayPhase.EVENING_RUSH  to DepartureParameters(0.24f),
+    DayPhase.LATE_EVENING  to DepartureParameters(0.00f),
+    DayPhase.NIGHT         to DepartureParameters(0.00f),
+)
+
+fun defaultTypeWeights(): Map<DayPhase, Map<BuildingType, Float>> = mapOf(
+    DayPhase.EARLY_MORNING to mapOf(
+        BuildingType.Residential    to 0.2f,
+        BuildingType.Office         to 2.0f,
+        BuildingType.ShoppingMall   to 0.3f,
+        BuildingType.MultiLevelGarage to 0.8f,
+        BuildingType.CarDealership  to 0.1f,
+    ),
+    DayPhase.MORNING_RUSH to mapOf(
+        BuildingType.Residential    to 0.1f,
+        BuildingType.Office         to 3.0f,
+        BuildingType.ShoppingMall   to 0.5f,
+        BuildingType.MultiLevelGarage to 1.0f,
+        BuildingType.CarDealership  to 0.1f,
+    ),
+    DayPhase.MIDDAY to mapOf(
+        BuildingType.Residential    to 0.5f,
+        BuildingType.Office         to 1.0f,
+        BuildingType.ShoppingMall   to 2.0f,
+        BuildingType.MultiLevelGarage to 1.0f,
+        BuildingType.CarDealership  to 0.3f,
+    ),
+    DayPhase.MIDDAY_RUSH to mapOf(
+        BuildingType.Residential    to 0.3f,
+        BuildingType.Office         to 0.8f,
+        BuildingType.ShoppingMall   to 2.5f,
+        BuildingType.MultiLevelGarage to 1.2f,
+        BuildingType.CarDealership  to 0.5f,
+    ),
+    DayPhase.AFTERNOON to mapOf(
+        BuildingType.Residential    to 0.8f,
+        BuildingType.Office         to 0.5f,
+        BuildingType.ShoppingMall   to 1.5f,
+        BuildingType.MultiLevelGarage to 1.0f,
+        BuildingType.CarDealership  to 0.3f,
+    ),
+    // FR-009: Residential (3.0) + MultiLevelGarage (1.0) = 4.0 > Office (0.2) + ShoppingMall (1.0) + CarDealership (0.1) = 1.3
+    DayPhase.EVENING_RUSH to mapOf(
+        BuildingType.Residential    to 3.0f,
+        BuildingType.Office         to 0.2f,
+        BuildingType.ShoppingMall   to 1.0f,
+        BuildingType.MultiLevelGarage to 1.0f,
+        BuildingType.CarDealership  to 0.1f,
+    ),
+    DayPhase.LATE_EVENING to mapOf(
+        BuildingType.Residential    to 2.0f,
+        BuildingType.Office         to 0.05f,
+        BuildingType.ShoppingMall   to 0.2f,
+        BuildingType.MultiLevelGarage to 0.5f,
+        BuildingType.CarDealership  to 0.05f,
+    ),
+    DayPhase.NIGHT to mapOf(
+        BuildingType.Residential    to 1.5f,
+        BuildingType.Office         to 0.05f,
+        BuildingType.ShoppingMall   to 0.1f,
+        BuildingType.MultiLevelGarage to 0.5f,
+        BuildingType.CarDealership  to 0.05f,
+    ),
+)

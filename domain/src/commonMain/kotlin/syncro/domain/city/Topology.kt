@@ -68,6 +68,8 @@ data class TopologyGraph(
     val exitMap: Map<BuildingId, List<CellPos>> = emptyMap(),
     // Each arrival-detection (entrance) cell → its building; disjoint from exitMap values.
     val entranceMap: Map<CellPos, BuildingId> = emptyMap(),
+    // Inverse of entranceMap: per building, all arrival-detection cells.
+    val buildingEntrancesMap: Map<BuildingId, List<CellPos>> = emptyMap(),
 )
 
 fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? = cellPosIndex[pos]
