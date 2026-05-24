@@ -25,7 +25,7 @@ class RealGameClock(
             day = nextDay,
             tick = wrappedTick,
             hourOfDay = newHour,
-            phase = DayPhase.of(newHour),
+            phase = DayPhase.of(newHour.toInt()),
         )
         return _time
     }

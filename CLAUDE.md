@@ -49,6 +49,7 @@ specs/001-core-game-spec/                      # design docs for this feature
 - Constitution Check section required in every PR description
 
 ## Recent Changes
+- 004-day-night-cycle: DayPhase extensions (EARLY_MORNING, AFTERNOON, LATE_EVENING), GameTourPhase sealed class (DaySimulation, NightUpgrade), GaussianSpatialMap for destination weighting, VehicleDestinationSelector with evening-bias, VehicleDepartureScheduler with Bernoulli trials per phase, CityExpansion + City.revealExpansion(), CityGenerator.generateExpansion() default method, NoOpCityExpansionGenerator, DayCycleOrchestrator (phase tracking, midnight force-park, endNight, floor/ceil vehicle distribution across CarDealerships), all in domain/ and app/
 - 003-road-topology-graph: TopologyGraph with multi-target Dijkstra, TileLocation, building entrance/exit maps, corrected turn-tile cell counts, all in domain/ only
 - 002-city-rendering-state: Added Kotlin 2.3, JRE 26 + Compose Multiplatform (latest stable), kotlinx.coroutines
 - 001-core-game-spec: Added Kotlin 2.3, JRE 26 + Compose Multiplatform (latest stable), kotlinx.coroutines,
