@@ -55,51 +55,55 @@ fun DrawScope.drawStraightV(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PA
 }
 
 fun DrawScope.drawTurnNE(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // N and E open — center at NE corner; 180° = N-edge, 90° = E-edge (below corner); sweep -90° CCW
-    val strokeW = tilePx * 0.55f
+    val bandW = tilePx * 0.55f
+    val bandOffset = (tilePx - bandW) / 2f
     val center = Offset(topLeft.x + tilePx, topLeft.y)
-    clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        drawPath(
-            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 180f, -90f, true) },
-            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
-        )
+    // Open edges: N (top, -1f) and E (right, +1f)
+    clipRect(topLeft.x, topLeft.y - 1f, topLeft.x + tilePx + 1f, topLeft.y + tilePx) {
+        drawPath(Path().apply { arcTo(Rect(center, tilePx * 0.5f), 180f, -90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = bandW))
     }
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y - 1f), Size(bandW, 2f), alpha = alpha)
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + tilePx - 1f, topLeft.y + bandOffset), Size(2f, bandW), alpha = alpha)
 }
 
 fun DrawScope.drawTurnNW(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // N and W open — center at NW corner; arc sweeps from 0° (→N edge) to 90° (→W edge)
-    val strokeW = tilePx * 0.55f
+    val bandW = tilePx * 0.55f
+    val bandOffset = (tilePx - bandW) / 2f
     val center = Offset(topLeft.x, topLeft.y)
-    clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        drawPath(
-            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 0f, 90f, true) },
-            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
-        )
+    // Open edges: N (top, -1f) and W (left, -1f)
+    clipRect(topLeft.x - 1f, topLeft.y - 1f, topLeft.x + tilePx, topLeft.y + tilePx) {
+        drawPath(Path().apply { arcTo(Rect(center, tilePx * 0.5f), 0f, 90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = bandW))
     }
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y - 1f), Size(bandW, 2f), alpha = alpha)
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x - 1f, topLeft.y + bandOffset), Size(2f, bandW), alpha = alpha)
 }
 
 fun DrawScope.drawTurnSE(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // S and E open — center at SE corner; arc sweeps from 180° (→S edge) to 270° (→E edge)
-    val strokeW = tilePx * 0.55f
+    val bandW = tilePx * 0.55f
+    val bandOffset = (tilePx - bandW) / 2f
     val center = Offset(topLeft.x + tilePx, topLeft.y + tilePx)
-    clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        drawPath(
-            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 180f, 90f, true) },
-            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
-        )
+    // Open edges: S (bottom, +1f) and E (right, +1f)
+    clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx + 1f, topLeft.y + tilePx + 1f) {
+        drawPath(Path().apply { arcTo(Rect(center, tilePx * 0.5f), 180f, 90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = bandW))
     }
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y + tilePx - 1f), Size(bandW, 2f), alpha = alpha)
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + tilePx - 1f, topLeft.y + bandOffset), Size(2f, bandW), alpha = alpha)
 }
 
 fun DrawScope.drawTurnSW(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
-    // S and W open — center at SW corner; arc sweeps from 270° (→W edge) to 0° (→S edge)
-    val strokeW = tilePx * 0.55f
+    val bandW = tilePx * 0.55f
+    val bandOffset = (tilePx - bandW) / 2f
     val center = Offset(topLeft.x, topLeft.y + tilePx)
-    clipRect(topLeft.x, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx) {
-        drawPath(
-            Path().apply { arcTo(Rect(center, tilePx * 0.5f), 270f, 90f, true) },
-            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = strokeW),
-        )
+    // Open edges: S (bottom, +1f) and W (left, -1f)
+    clipRect(topLeft.x - 1f, topLeft.y, topLeft.x + tilePx, topLeft.y + tilePx + 1f) {
+        drawPath(Path().apply { arcTo(Rect(center, tilePx * 0.5f), 270f, 90f, true) },
+            CityPalette.RoadSurface, alpha = alpha, style = Stroke(width = bandW))
     }
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x + bandOffset, topLeft.y + tilePx - 1f), Size(bandW, 2f), alpha = alpha)
+    drawRect(CityPalette.RoadSurface, Offset(topLeft.x - 1f, topLeft.y + bandOffset), Size(2f, bandW), alpha = alpha)
 }
 
 fun DrawScope.drawIntersectionX(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {
