@@ -460,8 +460,13 @@ counter stays at zero.
 - **UpgradeInventory**: The player's owned upgrades and current upgrade-currency balance.
   Intersection upgrades are keyed by `TilePos`.
 - **Building**: Occupies `BuildingPart` tiles on the grid. Tracks parked-vehicle count and
-  a list of entrance `CellPos`es — road cells where vehicles arrive or depart. Subtypes:
-  Residential, Office, ShoppingMall, MultiLevelGarage, CarDealership.
+  a list of entrance tiles and entrance cells (two distinct concepts):
+  - **Entrance tile** (`TilePos`) — a neighbouring road tile where vehicles arrive or depart;
+    produced by `CityGenerator` and stored directly in `Building.entrances`.
+  - **Entrance cell** (`CellPos`) — the topology-layer cell on the road edge that overlaps
+    that tile; derived from the entrance tile via `TopologyGraph` after city construction,
+    and used as `Vehicle.currentDestination` by the simulation.
+  Subtypes: Residential, Office, ShoppingMall, MultiLevelGarage, CarDealership.
 - **BalanceConfig**: Centralised constants for economy, simulation timing (expressed in
   ticks), spatial Gaussian parameters (in tile units), upgrade costs, NS model physics
   (`vMax`, `dawdlingProbability`), and vehicle growth polynomial (`vehicleCountBase`,
@@ -495,6 +500,12 @@ counter stays at zero.
   intersection.
 
 ## Clarifications
+
+### Session 2026-05-24
+
+- Architecture decision: `Building.entrances` is `List<TilePos>` (not `List<CellPos>`). `CityGenerator` produces entrance tiles as `TilePos` because it runs before the `TopologyGraph` exists. The corresponding `CellPos` entrance cells are derived from those `TilePos` values after `TopologyGraph` construction and used by the simulation as `Vehicle.currentDestination`. These are two canonical terms: **entrance tile** (TilePos, CityGenerator domain) and **entrance cell** (CellPos, simulation domain).
+- Q: Should the spec formally distinguish "entrance tile" (TilePos) from "entrance cell" (CellPos) in the Key Entities glossary? → A: Yes. The Building entry in Key Entities now defines both terms explicitly, and `Vehicle.currentDestination` carries a comment referencing the derivation.
+- Q: Should FR-049's "destination entrance cell" wording be expanded inline to reference the TilePos derivation? → A: No. "Entrance cell" is now a canonical term defined in the glossary; no inline expansion is needed in FR-049.
 
 ### Session 2026-05-23
 
