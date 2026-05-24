@@ -83,8 +83,8 @@ session. `Building.entrances` must be `List<TilePos>` (not `List<CellPos>`) so t
 `CityGenerator` can produce it before the `TopologyGraph` exists. T019 and T020 touch
 different files — fully parallelizable.
 
-- [ ] T019 [P] Change `Building.entrances` from `List<CellPos>` to `List<TilePos>`; replace the comment to read: "neighbouring road tiles where vehicles enter or exit this building; stored as TilePos so CityGenerator can produce them before the topology graph exists. The corresponding CellPos values are derived from these TilePos values after TopologyGraph construction and used by the simulation layer." — `domain/src/commonMain/kotlin/syncro/domain/city/Building.kt`
-- [ ] T020 [P] Update the `currentDestination` comment to read: "entrance cell (CellPos derived from destination building's entrance TilePos via TopologyGraph); vehicle disappears on arrival" — `domain/src/commonMain/kotlin/syncro/domain/vehicle/Vehicle.kt`
+- [X] T019 [P] Change `Building.entrances` from `List<CellPos>` to `List<TilePos>`; replace the comment to read: "neighbouring road tiles where vehicles enter or exit this building; stored as TilePos so CityGenerator can produce them before the topology graph exists. The corresponding CellPos values are derived from these TilePos values after TopologyGraph construction and used by the simulation layer." — `domain/src/commonMain/kotlin/syncro/domain/city/Building.kt`
+- [X] T020 [P] Update the `currentDestination` comment to read: "entrance cell (CellPos derived from destination building's entrance TilePos via TopologyGraph); vehicle disappears on arrival" — `domain/src/commonMain/kotlin/syncro/domain/vehicle/Vehicle.kt`
 
 **Checkpoint**: `./gradlew :domain:check` compiles with zero errors; `Building.entrances` is
 `List<TilePos>` and `Vehicle.currentDestination` comment references TilePos derivation.

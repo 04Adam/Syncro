@@ -12,9 +12,11 @@ data class Building(
     val id: BuildingId,
     val type: BuildingType,
     val parkedVehicleCount: Int,
-    // road cells where vehicles enter or exit; a vehicle arriving at any entrance cell
-    // is considered to have reached this building and disappears on the next tick
-    val entrances: List<CellPos>,
+    // neighbouring road tiles where vehicles enter or exit this building;
+    // stored as TilePos so CityGenerator can produce them before the topology graph exists.
+    // The corresponding CellPos values are derived from these TilePos values after
+    // TopologyGraph construction and used by the simulation layer.
+    val entrances: List<TilePos>,
 ) {
     init {
         require(parkedVehicleCount >= 0) { "parkedVehicleCount must be non-negative" }
