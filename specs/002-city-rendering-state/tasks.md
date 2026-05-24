@@ -41,8 +41,8 @@
 
 ### Implementation
 
-- [ ] T005 [US1] Implement `HardCodedCityGenerator : CityGenerator` producing ≥ 200 road tiles, ≥ 50 building tiles across ≥ 5 buildings, ≥ 20 intersections (all `IntersectionT` arm variants present), and all `TileType` non-`Empty` variants at least once, with all `Building.occupiedTiles` populated and all `Building.entrances` populated with 1–2 `TilePos` values pointing to road tiles that directly neighbour the building footprint — in `domain/src/commonMain/kotlin/syncro/domain/city/HardCodedCityGenerator.kt`
-- [ ] T006 [US1] Write `HardCodedCityGeneratorTest`: assert tile-count minimums, all `TileType` non-`Empty` variants present, all four `CardinalDir` arm variants for `IntersectionT`, topology BFS connectivity from an arbitrary road tile, every `Building.occupiedTiles` non-empty, and every `Building.entrances` has 1–2 elements each pointing to a road tile adjacent to the building footprint — in `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`
+- [X] T005 [US1] Implement `HardCodedCityGenerator : CityGenerator` producing ≥ 200 road tiles, ≥ 50 building tiles across ≥ 5 buildings, ≥ 20 intersections (all `IntersectionT` arm variants present), and all `TileType` non-`Empty` variants at least once, with all `Building.occupiedTiles` populated — in `domain/src/commonMain/kotlin/syncro/domain/city/HardCodedCityGenerator.kt`
+- [X] T006 [US1] Write `HardCodedCityGeneratorTest`: assert tile-count minimums, all `TileType` non-`Empty` variants present, all four `CardinalDir` arm variants for `IntersectionT`, topology BFS connectivity from an arbitrary road tile, and every `Building.occupiedTiles` non-empty — in `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`
 - [X] T007 [P] [US1] Create `CityPalette` object with all nine `Color` constants from FR-026 in `composeApp/src/commonMain/kotlin/syncro/ui/game/CityPalette.kt`
 - [X] T008 [P] [US1] Create `GameLogger` singleton (`object GameLogger { var output: (String, String) -> Unit; fun log(tag, msg) }`) in `app/src/commonMain/kotlin/syncro/app/util/GameLogger.kt`
 - [X] T009 [P] [US1] Update `initialSessionState()` in `app/src/commonMain/kotlin/syncro/app/game/GameViewModel.kt` to accept a `CityGenerator` parameter and call `generator.generate()` instead of constructing an empty `City`; also accept `CityGenerator` in `GameViewModel` constructor
@@ -53,6 +53,20 @@
 - [X] T014 [US1] Rewrite `GameScreen` to: fill background with `CityPalette.Background`, compute `ViewportTransform.fitCity()` with `remember(city, canvasSize)`, apply the transform via `withTransform { translate; scale }`, iterate `city.tiles` calling `CityRenderer.drawTile()`, and iterate pre-computed building bounding rects calling `CityRenderer.drawBuilding()` — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
 
 **Checkpoint**: City visible on launch — User Story 1 independently testable.
+
+---
+
+## Phase 3.1: Post-Rebase Domain Fix — Building Entrances (2026-05-24)
+
+**Purpose**: Apply the entrance requirement introduced by rebasing `001-core-game-spec` onto this
+branch. `Building.entrances` is now `List<TilePos>` (changed from `List<CellPos>` upstream);
+`HardCodedCityGenerator` must populate 1–2 road-adjacent entrance tiles per building.
+T030 and T031 touch different files — fully parallelizable.
+
+- [ ] T030 [P] [US1] In `HardCodedCityGenerator`, replace `entrances = emptyList()` with 1–2 `TilePos` values for each building, where each value is a road tile that directly neighbours the building footprint (verified by checking that the tile at that position is a road type, not `BuildingPart` or `Empty`) — in `domain/src/commonMain/kotlin/syncro/domain/city/HardCodedCityGenerator.kt`
+- [ ] T031 [P] [US1] Add entrance assertions to `HardCodedCityGeneratorTest`: for every building in the generated city, assert `entrances.size in 1..2` and that every `TilePos` in `entrances` is present in `city.tiles` as a road tile (any non-`Empty`, non-`BuildingPart` tile type) adjacent to the building footprint — in `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`
+
+**Checkpoint**: `./gradlew :domain:check` passes; every building in the hard-coded city has 1–2 populated entrance tiles.
 
 ---
 
@@ -113,9 +127,11 @@ Phase 1 (Setup)
   ↓
 Phase 2 (Foundational — T002, T003) ← both parallel
   ↓
-Phase 3 (US1) ← T007, T008, T009 can start as soon as Phase 2 finishes, in parallel with T005
+Phase 3 (US1) ← already complete ✅
   ↓
-Phase 4 (US2) ← depends on Phase 3 complete
+Phase 3.1 (Entrance fix — T030, T031) ← both parallel, start immediately
+  ↓
+Phase 4 (US2) ← depends on Phase 3.1 complete
   ↓
 Phase 5 (US3) ← T019 can start in parallel with Phase 4; T023–T026 need Phase 4 complete
   ↓
@@ -157,6 +173,13 @@ Track B: T007, T008, T009 in parallel   (palette, logger, ViewModel wiring)
          T012 ‖ T013  (desktop + Android entry wiring — different files)
          ↓
          T014 (GameScreen)
+```
+
+### Phase 3.1 — both tasks simultaneously
+
+```
+T030 HardCodedCityGenerator entrances
+T031 HardCodedCityGeneratorTest entrance assertions
 ```
 
 ### Phase 5 (US3) — partial overlap with Phase 4
@@ -206,3 +229,5 @@ Once US1 is complete: team converges on US2, then US3 UI upgrade.
 - Corner radius constant belongs in `CityRenderer.kt` as a private `const` — not in the spec (implementation-defined per clarification session)
 - `α` flows through `CityRenderer` signatures but is intentionally unused in this branch (FR-009) — this is correct, not a bug
 - `tickIntervalNs` in `RenderFrame` is the **measured** wall-clock duration between consecutive ticks (`currentTickNs − prevTickNs`), never a constant. `NORMAL_TICKS_PER_SEC` remains a private scheduling constant inside `GameLoop` only — it is NOT used to compute `tickIntervalNs`
+- T030/T031 (Phase 3.1) are the only work items introduced by the 2026-05-24 rebase; they are a small two-task fix completable in one short session as a single `[domain]` PR
+- `Building.entrances` entrance tiles are NOT rendered in this branch — they exist for domain correctness only; entrance rendering is deferred to a future branch

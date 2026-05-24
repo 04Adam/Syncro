@@ -51,7 +51,6 @@ specs/001-core-game-spec/                      # design docs for this feature
 ## Recent Changes
 - 002-city-rendering-state: Added Kotlin 2.3, JRE 26 + Compose Multiplatform (latest stable), kotlinx.coroutines
 - 001-core-game-spec: Added Kotlin 2.3, JRE 26 + Compose Multiplatform (latest stable), kotlinx.coroutines,
-- 001-core-game-spec: Skeleton branch — domain data structures, topology graph, NS simulation model, signal automation tier (ManualControl → FixedTime → InductiveLoop → Camera), roundabout single-phase model
 
 <!-- MANUAL ADDITIONS START -->
 <!-- MANUAL ADDITIONS END -->

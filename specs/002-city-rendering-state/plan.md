@@ -30,7 +30,7 @@ The city is visible within 1 second of cold start with no player interaction req
 
 | Layer | This branch adds | Imports allowed |
 |-------|-----------------|-----------------|
-| `domain` | `CityGenerator` interface, `HardCodedCityGenerator`, `Building.occupiedTiles` | Pure Kotlin only |
+| `domain` | `CityGenerator` interface, `HardCodedCityGenerator`, `Building.occupiedTiles`, `Building.entrances` | Pure Kotlin only |
 | `app` | `RenderFrame`, `GameViewModel` extension, `GameLoop` tick timestamp, `GameLogger` | `domain` + coroutines |
 | `ui` | `CityPalette`, `ViewportTransform`, `CityRenderer`, full `GameScreen` | `app` via StateFlow |
 
@@ -68,6 +68,7 @@ Stub-first: `CityGenerator` interface ships in PR-1 before `HardCodedCityGenerat
   - Tile count minimums (FR-002), all `TileType` variants present (FR-004)
   - Topology full connectivity — all road tiles reachable from each other (FR-003)
   - Every `Building.occupiedTiles` non-empty and consistent with tile map
+  - Every `Building.entrances` has 1–2 elements, each a road `TilePos` adjacent to the building footprint
   - `RenderFrame` populated after first tick; `α` clamped to `[0.0, 1.0]`
   - `tickIntervalNs` equals `currentTickNs − prevTickNs` (dynamically measured, not a constant)
 
@@ -140,7 +141,7 @@ composeApp/src/androidMain/kotlin/syncro/
 **Scope**: `domain` module only.
 
 Changes:
-- `Building`: add `val occupiedTiles: Set<TilePos>` constructor parameter; add `init { require(occupiedTiles.isNotEmpty()) }`.
+- `Building`: add `val occupiedTiles: Set<TilePos>` constructor parameter; add `init { require(occupiedTiles.isNotEmpty()) }`. `entrances: List<TilePos>` was also changed from `List<CellPos>` (rebased from `001-core-game-spec`).
 - `CityGenerator`: new `interface` with `fun generate(): City`.
 
 No implementation yet — this is the stub that unblocks PR-3 (app layer) in parallel with PR-2.
@@ -153,7 +154,9 @@ Tests: simple `Building` constructor tests (occupiedTiles non-empty invariant).
 
 Changes:
 - `HardCodedCityGenerator`: `class HardCodedCityGenerator : CityGenerator` returning a hand-crafted
-  `City` meeting all FR-002/003/004 criteria (see `data-model.md` for the design).
+  `City` meeting all FR-002/003/004 criteria (see `data-model.md` for the design). Each `Building`
+  MUST have `entrances` populated with 1–2 `TilePos` values pointing to road tiles that directly
+  neighbour the building footprint. Entrance rendering is deferred to a future branch.
 
 Tests (`HardCodedCityGeneratorTest`):
 - Road tile count ≥ 200
@@ -163,6 +166,7 @@ Tests (`HardCodedCityGeneratorTest`):
 - All `IntersectionT` `missingArm` variants (`N`, `S`, `E`, `W`) present
 - Every road tile reachable from every other road tile via `TopologyGraph` (BFS/DFS)
 - Every `Building.occupiedTiles` non-empty; each `TilePos` maps to `BuildingPart` in `city.tiles`
+- Every `Building.entrances` has 1–2 elements; each element is a road tile adjacent to the building footprint
 
 ### PR-3 `[app]` — RenderFrame + ViewModel + GameLogger
 
