@@ -99,8 +99,9 @@ admission points.
 When a vehicle cannot advance on a given tick — blocked by another vehicle or a fully occupied
 downstream cell — it transitions to a gridlocked state with velocity 0. Every
 subsequent tick, the simulation attempts NS progression for gridlocked vehicles exactly as for
-Moving vehicles. If 60% or more of all active vehicles remain stationary for 10 or more
-consecutive in-game seconds, the game-over condition from spec 001 FR-011 is triggered.
+Moving vehicles. If 60% or more of all active vehicles remain stationary for
+`BalanceConfig.gridlockVehicleThresholdTicks` or more consecutive ticks, the game-over condition from
+spec 001 FR-011 is triggered.
 
 **Why this priority**: Gridlock is the primary game-over condition. Correct tracking of
 stationary vehicles and retry logic is essential for fair game-over detection and for allowing
@@ -113,15 +114,15 @@ duration. Then unblock the cell and confirm the vehicle resumes movement on the 
 
 **Acceptance Scenarios**:
 
-1. **Given** a vehicle blocked at an intersection (downstream cell occupied), **When** 10
-   consecutive in-game seconds pass with the vehicle stationary, **Then** it is counted toward
-   the global gridlock threshold for the game-over check.
+1. **Given** a vehicle blocked at an intersection (downstream cell occupied), **When**
+   `BalanceConfig.gridlockVehicleThresholdTicks` consecutive ticks pass with the vehicle stationary,
+   **Then** it is counted toward the global gridlock threshold for the game-over check.
 2. **Given** a gridlocked vehicle, **When** the blocking condition resolves (cell ahead
    becomes free or signal turns green), **Then** the vehicle's velocity is restored by NS
    acceleration rules on the same tick and it is no longer classified as gridlocked.
-3. **Given** ≥ 60% of all active vehicles have been stationary for ≥ 10 in-game seconds,
-   **When** the tick completes, **Then** the game-over condition is raised as defined in
-   spec 001 FR-011.
+3. **Given** ≥ 60% of all active vehicles have been stationary for ≥
+   `BalanceConfig.gridlockVehicleThresholdTicks` consecutive ticks, **When** the tick completes,
+   **Then** the game-over condition is raised as defined in spec 001 FR-011.
 
 ---
 
@@ -243,8 +244,17 @@ disappear instantaneously without an animation.
 - **FR-001**: Each Moving vehicle MUST carry a velocity field — an integer in the range 1–5
   inclusive. A gridlocked vehicle is represented as `VehicleState.Moving(velocity = 0)`.
   Spec 004 introduced `VehicleState.Gridlocked` as a separate sealed variant; spec 005 MUST
-  remove it and replace all usages in domain/ and app/ with `Moving(velocity = 0, ...)`.
+  remove it exhaustively — every file in domain/ and app/ that pattern-matches on or
+  constructs `VehicleState.Gridlocked` MUST be migrated to `Moving(velocity = 0, ...)` in
+  this branch. No caller may reference `VehicleState.Gridlocked` after this branch merges.
   Gridlock is a runtime classification, not a distinct type.
+- **FR-001a**: `VehicleState.Moving` MUST carry a `remainingRoute: List<EdgeId>` field,
+  populated from `DepartureDecision.route` when the vehicle transitions from Parked to Moving.
+  `remainingRoute[0]` MUST equal `position.edgeId` at all times (invariant). When a vehicle
+  advances past a topology node from edge E1 to edge E2, the engine MUST produce a new Moving
+  state with `remainingRoute = remainingRoute.drop(1)`, making E2 the new head.
+  `remainingRoute` MUST be non-empty for all Moving vehicles; a vehicle whose
+  `remainingRoute.size == 1` is on its final route edge (approaching its destination).
 - **FR-002**: The domain simulation engine MUST advance all Moving vehicles simultaneously
   on each tick using the four-step Nagel–Schreckenberg progression:
   1. **Acceleration**: if `velocity < vMax` (from BalanceConfig) and `gap > velocity`,
@@ -301,11 +311,23 @@ disappear instantaneously without an animation.
   `position: CellPos` and `velocity: Int`). `VehicleMovementEngine` MUST increment this
   counter by 1 when the vehicle does not advance, and reset it to 0 when the vehicle advances
   at least one cell. The simulation MUST trigger the game-over condition when ≥ 60% of all
-  active vehicles have a `stationaryTicks` value corresponding to ≥ 10 consecutive in-game
-  seconds, per spec 001 FR-011.
+  active vehicles have `stationaryTicks ≥ BalanceConfig.gridlockVehicleThresholdTicks`, per spec 001
+  FR-011. `BalanceConfig.gridlockVehicleThresholdTicks: Int` (already present, default 300)
+  is the per-vehicle threshold; no new BalanceConfig field is required.
 - **FR-015**: A gridlocked vehicle MUST be retried on every subsequent tick with full NS
   progression. As soon as the vehicle advances at least one cell, it is no longer classified
   as gridlocked and its `stationaryTicks` counter resets to 0.
+
+**Game Loop Integration**
+
+- **FR-035**: Within each game-loop iteration, the app layer MUST call
+  `DayCycleOrchestrator.onTick()` — which produces `vehiclesToCreate` and `vehiclesToPark` —
+  and apply the resulting state changes to `SessionState` BEFORE calling
+  `VehicleMovementEngine.tick()`. This ordering guarantees that vehicles added as new
+  departures on tick N participate in the same tick's NS pass with their initial velocity of 1,
+  as required by FR-013. No vehicle that is parked or created during the orchestrator step may
+  influence the cell-occupancy state seen by `VehicleMovementEngine` until after that pass
+  completes.
 
 **Rendering Architecture**
 
@@ -414,13 +436,14 @@ disappear instantaneously without an animation.
 
 ### Key Entities
 
-- **Moving vehicle state fields**: Position and velocity are already nested in
-  `VehicleState.Moving(position: CellPos, velocity: Int)` within the `Vehicle` domain object
-  in `SessionState`. Spec 005 adds `stationaryTicks: Int = 0` to `VehicleState.Moving` (count
-  of consecutive ticks the vehicle did not advance). The sealed `VehicleState.Gridlocked`
-  variant introduced in spec 004 is removed by this branch; its semantics are subsumed by
-  `Moving(velocity = 0, stationaryTicks = N)`. `vMax` and `dawdlingProbability` are sourced
-  from `BalanceConfig` (spec 001 FR-003a).
+- **Moving vehicle state fields**: `VehicleState.Moving` currently carries
+  `position: CellPos` and `velocity: Int`. Spec 005 adds three fields:
+  `stationaryTicks: Int = 0` (consecutive ticks without advancement),
+  `remainingRoute: List<EdgeId>` (non-empty; head is always the current edge, consumed on
+  each node crossing), and no other additions. The sealed `VehicleState.Gridlocked` variant
+  from spec 004 is removed; its semantics are subsumed by `Moving(velocity = 0, ...)`.
+  `vMax`, `dawdlingProbability`, `gridlockVehicleThresholdTicks`, and
+  `gridlockCityThresholdPercent` are sourced from the existing `BalanceConfig` fields.
 - **VehicleMovementEngine**: Domain component performing the full NS tick. Accepts the current
   `SessionState`, the `TopologyGraph`, and `Random`; returns the next `SessionState`. Stateless
   between calls. Intersection admission in this branch is cell-occupancy only; TODO comments
@@ -507,6 +530,12 @@ disappear instantaneously without an animation.
   system and tile-size constants that the `LaneGeometry` and renderer build on.
 
 ## Clarifications
+
+### Session 2026-05-25
+
+- Q: Should spec 005 add an explicit mandatory ordering constraint for the app-layer game loop (DayCycleOrchestrator before VehicleMovementEngine)? → A: Yes — DayCycleOrchestrator.onTick() MUST complete before VehicleMovementEngine.tick() within each game-loop iteration to guarantee FR-013's same-tick departure participation. Added as FR-035.
+- Q: How should VehicleMovementEngine determine the stationaryTicks threshold for the gridlock game-over check? → A: Gridlock timeout is specified directly in ticks (not derived from seconds). The existing `BalanceConfig.gridlockVehicleThresholdTicks: Int` (default 300) is the per-vehicle threshold; no new field is needed. FR-014 and all User Story 3 acceptance scenarios updated accordingly.
+- Q: How broad is the VehicleState.Gridlocked removal — exhaustive across all domain/ and app/, or scoped to movement-engine paths only? → A: Exhaustive — VehicleState.Gridlocked MUST be removed from all domain/ and app/ files in this branch; all callers migrate to Moving(velocity = 0). FR-001 updated.
 
 ### Session 2026-05-24
 
