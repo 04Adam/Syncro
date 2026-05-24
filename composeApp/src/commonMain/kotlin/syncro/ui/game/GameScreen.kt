@@ -59,20 +59,27 @@ fun GameScreen(viewModel: GameViewModel) {
                 val scrollY = pointer.scrollDelta.y
                 if (scrollY == 0f) return@onPointerEvent
                 val mousePos = pointer.position
-                val zoomFactor = (1f - scrollY * SCROLL_ZOOM_SPEED).coerceAtLeast(0.1f)
+                val rawZoom = (1f - scrollY * SCROLL_ZOOM_SPEED).coerceAtLeast(0.1f)
                 val old = viewportState.value
-                val newOffsetX = mousePos.x * (1f - zoomFactor) + old.offsetX * zoomFactor
-                val newOffsetY = mousePos.y * (1f - zoomFactor) + old.offsetY * zoomFactor
-                viewportState.value = ViewportTransform(newOffsetX, newOffsetY, old.scale * zoomFactor)
+                // Clamp scale first, then derive offset from the *effective* zoom so the
+                // camera never drifts when scale is already at its minimum or maximum.
+                val scaleClamped = ViewportTransform(old.offsetX, old.offsetY, old.scale * rawZoom)
+                    .clamp(canvasSize, cityTileBounds, tileSizePx)
+                val effectiveZoom = scaleClamped.scale / old.scale
+                val newOffsetX = mousePos.x * (1f - effectiveZoom) + old.offsetX * effectiveZoom
+                val newOffsetY = mousePos.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom
+                viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
                     .clamp(canvasSize, cityTileBounds, tileSizePx)
             }
             .pointerInput(city) {
                 detectTransformGestures { centroid, pan, zoom, _ ->
                     val old = viewportState.value
-                    val newScale = old.scale * zoom
-                    val newOffsetX = centroid.x * (1f - zoom) + old.offsetX * zoom + pan.x
-                    val newOffsetY = centroid.y * (1f - zoom) + old.offsetY * zoom + pan.y
-                    viewportState.value = ViewportTransform(newOffsetX, newOffsetY, newScale)
+                    val scaleClamped = ViewportTransform(old.offsetX, old.offsetY, old.scale * zoom)
+                        .clamp(canvasSize, cityTileBounds, tileSizePx)
+                    val effectiveZoom = scaleClamped.scale / old.scale
+                    val newOffsetX = centroid.x * (1f - effectiveZoom) + old.offsetX * effectiveZoom + pan.x
+                    val newOffsetY = centroid.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom + pan.y
+                    viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
                         .clamp(canvasSize, cityTileBounds, tileSizePx)
                 }
             },
