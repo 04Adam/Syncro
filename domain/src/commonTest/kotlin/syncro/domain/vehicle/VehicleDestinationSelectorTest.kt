@@ -108,6 +108,31 @@ class VehicleDestinationSelectorTest {
     }
 
     @Test
+    fun `EVENING_RUSH bias — Residential and MultiLevelGarage collectively exceed 50 percent`() {
+        val residentialDstId = BuildingId("residential-dst")
+        val eveningBuildings = buildings + (residentialDstId to building(residentialDstId, BuildingType.Residential, 20, 19))
+        val eveningWeights = config.typeWeightsByPhase.getValue(DayPhase.EVENING_RUSH)
+        val selector = VehicleDestinationSelector(NoOpCapturingLogger(), Random(99))
+        var homewardCount = 0
+
+        repeat(1000) {
+            val chosen = selector.select(vehicleId, originId, DayPhase.EVENING_RUSH, eveningBuildings, eveningWeights, gaussianMap)
+            if (chosen == residentialDstId || chosen == garageId) homewardCount++
+        }
+
+        assertTrue(
+            homewardCount > 500,
+            "Expected Residential+MultiLevelGarage > 50% during EVENING_RUSH, got $homewardCount/1000",
+        )
+    }
+
+    @Test
+    fun `LATE_EVENING departure probability is exactly 0_0f in BalanceConfig`() {
+        val p = config.departureParamsByPhase.getValue(DayPhase.LATE_EVENING).departureProbabilityPerBuilding
+        assertEquals(0.0f, p)
+    }
+
+    @Test
     fun `no-candidate city returns null and logs DestinationSelectionFailed`() {
         val singleTiles    = mapOf(TilePos(0, 0) to TileType.StraightH)
         val singleBuildings = mapOf(originId to building(originId, BuildingType.Residential, 0, 0))
