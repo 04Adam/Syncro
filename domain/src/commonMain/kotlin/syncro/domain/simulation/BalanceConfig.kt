@@ -44,6 +44,14 @@ data class BalanceConfig(
     // key = "${DayPhase.name}_${BuildingType simple name}"
     val buildingTypeWeights: Map<String, Float> = defaultBuildingWeights(),
 
+    // Cell counts for road-lane and intersection-path edges (balance tuning without code changes)
+    val cellsRoadStraight: Int = 3,
+    val cellsRoadTurnOuter: Int = 4,
+    val cellsRoadTurnInner: Int = 3,
+    val cellsInternalStraight: Int = 3,
+    val cellsInternalRight: Int = 3,
+    val cellsInternalLeft: Int = 4,
+
     // Upgrade costs (in currency units)
     val costFixedTimeSignal: Int = 50,
     val costInductiveLoop: Int = 150,

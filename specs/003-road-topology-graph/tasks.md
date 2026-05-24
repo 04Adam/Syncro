@@ -24,7 +24,7 @@ description: "Task list for Road Topology Graph feature implementation"
 
 **Purpose**: Confirm baseline — no new files, just verify the starting point is clean.
 
-- [ ] T001 Verify `./gradlew :domain:check` passes on the current branch before any changes
+- [X] T001 Verify `./gradlew :domain:check` passes on the current branch before any changes
 
 ---
 
@@ -34,9 +34,9 @@ description: "Task list for Road Topology Graph feature implementation"
 
 **⚠️ CRITICAL**: User stories US1, US2, US3 cannot begin until T002–T004 are complete.
 
-- [ ] T002 [P] Add 6 cell-count constants (`cellsRoadStraight`, `cellsRoadTurnOuter`, `cellsRoadTurnInner`, `cellsInternalStraight`, `cellsInternalRight`, `cellsInternalLeft`) with defaults 3/4/3/3/3/4 to `domain/src/commonMain/kotlin/syncro/domain/simulation/BalanceConfig.kt`
-- [ ] T003 [P] Promote `isIntersectionTile()`, `isRoadTile()`, `connectedArms()`, `roadExitDir(entryArm: CardinalDir)`, and `roadCells(entryArm: CardinalDir, config: BalanceConfig)` from private helpers in `HardCodedCityGenerator` to public extension functions on `TileType` in `domain/src/commonMain/kotlin/syncro/domain/city/TileType.kt`; `isIntersectionTile()` returns true only for `IntersectionX`, `IntersectionT`, `Roundabout`; turn tiles return false
-- [ ] T004 [P] Promote `CardinalDir.opposite()`, `CardinalDir.rotate90CW()`, `CardinalDir.rotate90CCW()`, and `TilePos.step(dir: CardinalDir)` from private helpers in `HardCodedCityGenerator` to public extension functions in `domain/src/commonMain/kotlin/syncro/domain/city/TileType.kt` (CardinalDir) and `domain/src/commonMain/kotlin/syncro/domain/city/TilePos.kt` (TilePos.step)
+- [X] T002 [P] Add 6 cell-count constants (`cellsRoadStraight`, `cellsRoadTurnOuter`, `cellsRoadTurnInner`, `cellsInternalStraight`, `cellsInternalRight`, `cellsInternalLeft`) with defaults 3/4/3/3/3/4 to `domain/src/commonMain/kotlin/syncro/domain/simulation/BalanceConfig.kt`
+- [X] T003 [P] Promote `isIntersectionTile()`, `isRoadTile()`, `connectedArms()`, `roadExitDir(entryArm: CardinalDir)`, and `roadCells(entryArm: CardinalDir, config: BalanceConfig)` from private helpers in `HardCodedCityGenerator` to public extension functions on `TileType` in `domain/src/commonMain/kotlin/syncro/domain/city/TileType.kt`; `isIntersectionTile()` returns true only for `IntersectionX`, `IntersectionT`, `Roundabout`; turn tiles return false
+- [X] T004 [P] Promote `CardinalDir.opposite()`, `CardinalDir.rotate90CW()`, `CardinalDir.rotate90CCW()`, and `TilePos.step(dir: CardinalDir)` from private helpers in `HardCodedCityGenerator` to public extension functions in `domain/src/commonMain/kotlin/syncro/domain/city/TileType.kt` (CardinalDir) and `domain/src/commonMain/kotlin/syncro/domain/city/TilePos.kt` (TilePos.step)
 
 **Checkpoint**: Foundation ready — user story implementation can now begin
 

@@ -1,5 +1,7 @@
 package syncro.domain.city
 
+import syncro.domain.simulation.BalanceConfig
+
 enum class CardinalDir { N, S, E, W }
 
 sealed interface TileType {
@@ -15,4 +17,82 @@ sealed interface TileType {
     data object BuildingPart : TileType  // visual only; no topology contribution
     data object Empty : TileType
     // TODO: river and other non-road blocked tiles
+}
+
+fun CardinalDir.opposite(): CardinalDir = when (this) {
+    CardinalDir.N -> CardinalDir.S
+    CardinalDir.S -> CardinalDir.N
+    CardinalDir.E -> CardinalDir.W
+    CardinalDir.W -> CardinalDir.E
+}
+
+fun CardinalDir.rotate90CW(): CardinalDir = when (this) {
+    CardinalDir.N -> CardinalDir.E
+    CardinalDir.E -> CardinalDir.S
+    CardinalDir.S -> CardinalDir.W
+    CardinalDir.W -> CardinalDir.N
+}
+
+fun CardinalDir.rotate90CCW(): CardinalDir = when (this) {
+    CardinalDir.N -> CardinalDir.W
+    CardinalDir.W -> CardinalDir.S
+    CardinalDir.S -> CardinalDir.E
+    CardinalDir.E -> CardinalDir.N
+}
+
+fun TileType.isIntersectionTile(): Boolean = when (this) {
+    is TileType.IntersectionT,
+    TileType.IntersectionX,
+    TileType.Roundabout -> true
+    TileType.TurnNE,
+    TileType.TurnNW,
+    TileType.TurnSE,
+    TileType.TurnSW,
+    TileType.StraightH,
+    TileType.StraightV,
+    TileType.BuildingPart,
+    TileType.Empty -> false
+}
+
+fun TileType.isRoadTile(): Boolean = when (this) {
+    TileType.StraightH,
+    TileType.StraightV,
+    TileType.TurnNE,
+    TileType.TurnNW,
+    TileType.TurnSE,
+    TileType.TurnSW -> true
+    is TileType.IntersectionT,
+    TileType.IntersectionX,
+    TileType.Roundabout,
+    TileType.BuildingPart,
+    TileType.Empty -> false
+}
+
+// Returns connected arms for intersection tiles only; empty for all other tile types.
+fun TileType.connectedArms(): Set<CardinalDir> = when (this) {
+    is TileType.IntersectionT -> CardinalDir.entries.filter { it != missingArm }.toSet()
+    TileType.IntersectionX,
+    TileType.Roundabout -> setOf(CardinalDir.N, CardinalDir.S, CardinalDir.E, CardinalDir.W)
+    else -> emptySet()
+}
+
+// Exit direction for a road tile given the arm the vehicle entered from.
+fun TileType.roadExitDir(entryArm: CardinalDir): CardinalDir = when (this) {
+    TileType.StraightH, TileType.StraightV -> entryArm.opposite()
+    TileType.TurnNE -> if (entryArm == CardinalDir.N) CardinalDir.E else CardinalDir.N
+    TileType.TurnNW -> if (entryArm == CardinalDir.N) CardinalDir.W else CardinalDir.N
+    TileType.TurnSE -> if (entryArm == CardinalDir.S) CardinalDir.E else CardinalDir.S
+    TileType.TurnSW -> if (entryArm == CardinalDir.S) CardinalDir.W else CardinalDir.S
+    else -> error("roadExitDir called on non-road tile: $this")
+}
+
+// NS cell count for a road tile: straight tiles use cellsRoadStraight; turn tiles use
+// cellsRoadTurnOuter (left/outer arc) or cellsRoadTurnInner (right/inner arc).
+fun TileType.roadCells(entryArm: CardinalDir, config: BalanceConfig): Int = when (this) {
+    TileType.StraightH, TileType.StraightV -> config.cellsRoadStraight
+    TileType.TurnNE -> if (entryArm == CardinalDir.N) config.cellsRoadTurnOuter else config.cellsRoadTurnInner
+    TileType.TurnNW -> if (entryArm == CardinalDir.N) config.cellsRoadTurnInner else config.cellsRoadTurnOuter
+    TileType.TurnSE -> if (entryArm == CardinalDir.S) config.cellsRoadTurnInner else config.cellsRoadTurnOuter
+    TileType.TurnSW -> if (entryArm == CardinalDir.S) config.cellsRoadTurnOuter else config.cellsRoadTurnInner
+    else -> error("roadCells called on non-road tile: $this")
 }

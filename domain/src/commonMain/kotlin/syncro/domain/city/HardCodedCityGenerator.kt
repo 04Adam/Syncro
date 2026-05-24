@@ -4,6 +4,7 @@ import syncro.domain.city.CardinalDir.E
 import syncro.domain.city.CardinalDir.N
 import syncro.domain.city.CardinalDir.S
 import syncro.domain.city.CardinalDir.W
+import syncro.domain.simulation.BalanceConfig
 import syncro.domain.traffic.SignalPhase
 import syncro.domain.traffic.SignalTier
 
@@ -220,12 +221,12 @@ class HardCodedCityGenerator : CityGenerator {
 
     // ── Topology ─────────────────────────────────────────────────────────────
 
-    private fun buildTopology(tiles: Map<TilePos, TileType>): TopologyGraph {
+    private fun buildTopology(tiles: Map<TilePos, TileType>, config: BalanceConfig = BalanceConfig()): TopologyGraph {
         val nodes = mutableMapOf<NodeId, TopologyNode>()
         val edges = mutableMapOf<EdgeId, TopologyEdge>()
         val intersections = mutableMapOf<IntersectionId, TopologyIntersection>()
 
-        val intersectionTiles = tiles.entries.filter { (_, t) -> t.isIntersectionType() }
+        val intersectionTiles = tiles.entries.filter { (_, t) -> t.isIntersectionTile() }
 
         for ((pos, type) in intersectionTiles) {
             val iid = IntersectionId(pos)
@@ -270,20 +271,14 @@ class HardCodedCityGenerator : CityGenerator {
             val intersection = intersections[IntersectionId(pos)]!!
             for (arm in type.connectedArms()) {
                 var current = pos.step(arm)
-                var direction = arm  // direction of travel; changes at turn tiles
+                var direction = arm
                 var cellCount = 0
                 while (tiles[current]?.isRoadTile() == true) {
                     val tile = tiles[current]!!
                     val entryArm = direction.opposite()
-                    if (tile == TileType.StraightH || tile == TileType.StraightV) {
-                        cellCount += 3
-                        current = current.step(direction)
-                    } else {
-                        // Turn tile: follow the road around the corner.
-                        cellCount += tile.turnCellCount(entryArm)
-                        direction = tile.connectedArms().first { it != entryArm }
-                        current = current.step(direction)
-                    }
+                    cellCount += tile.roadCells(entryArm, config)
+                    direction = tile.roadExitDir(entryArm)
+                    current = current.step(direction)
                 }
                 if (current in intersectionPosSet) {
                     val inputArm = direction.opposite()
@@ -315,69 +310,5 @@ class HardCodedCityGenerator : CityGenerator {
 
     private fun vRoad(t: MutableMap<TilePos, TileType>, col: Int, rows: IntRange, skip: Set<Int> = emptySet()) {
         for (row in rows) if (row !in skip) t[TilePos(col, row)] = TileType.StraightV
-    }
-
-    private fun TileType.isIntersectionType(): Boolean = when (this) {
-        is TileType.IntersectionT,
-        TileType.IntersectionX,
-        TileType.Roundabout -> true
-        TileType.TurnNE,
-        TileType.TurnNW,
-        TileType.TurnSE,
-        TileType.TurnSW,
-        TileType.StraightH,
-        TileType.StraightV,
-        TileType.BuildingPart,
-        TileType.Empty -> false
-    }
-
-    // Turn tiles are road tiles: the tracer follows them around corners.
-    private fun TileType.isRoadTile(): Boolean = when (this) {
-        TileType.StraightH,
-        TileType.StraightV,
-        TileType.TurnNE,
-        TileType.TurnNW,
-        TileType.TurnSE,
-        TileType.TurnSW -> true
-        is TileType.IntersectionT,
-        TileType.IntersectionX,
-        TileType.Roundabout,
-        TileType.BuildingPart,
-        TileType.Empty -> false
-    }
-
-    // Cells a turn tile contributes to a directed road-lane edge.
-    // A right turn (inner arc) has 3 cells; a left turn (outer arc) has 4 cells.
-    private fun TileType.turnCellCount(entryArm: CardinalDir): Int = when (this) {
-        TileType.TurnNE -> if (entryArm == CardinalDir.N) 4 else 3  // N-entry = southbound turning east = left
-        TileType.TurnNW -> if (entryArm == CardinalDir.N) 3 else 4  // N-entry = southbound turning west = right
-        TileType.TurnSE -> if (entryArm == CardinalDir.S) 3 else 4  // S-entry = northbound turning east = right
-        TileType.TurnSW -> if (entryArm == CardinalDir.S) 4 else 3  // S-entry = northbound turning west = left
-        else -> 3
-    }
-
-    private fun TileType.connectedArms(): Set<CardinalDir> = when (this) {
-        is TileType.IntersectionT -> CardinalDir.entries.filter { it != missingArm }.toSet()
-        TileType.IntersectionX,
-        TileType.Roundabout -> setOf(N, S, E, W)
-        TileType.TurnNE -> setOf(N, E)
-        TileType.TurnNW -> setOf(N, W)
-        TileType.TurnSE -> setOf(S, E)
-        TileType.TurnSW -> setOf(S, W)
-        TileType.StraightH,
-        TileType.StraightV,
-        TileType.BuildingPart,
-        TileType.Empty -> emptySet()
-    }
-
-    private fun TilePos.step(dir: CardinalDir): TilePos = when (dir) {
-        N -> TilePos(col, row - 1)
-        S -> TilePos(col, row + 1)
-        E -> TilePos(col + 1, row)
-        W -> TilePos(col - 1, row)
-    }
-
-    private fun CardinalDir.opposite(): CardinalDir = when (this) {
-        N -> S; S -> N; E -> W; W -> E
     }
 }
