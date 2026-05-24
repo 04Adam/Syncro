@@ -73,7 +73,7 @@ description: "Task list for Road Topology Graph feature implementation"
 
 ### Tests for User Story 2 ⚠️ Write first — must FAIL before implementation
 
-- [ ] T012 [P] [US2] Add FR-006, FR-007, SC-002, SC-005 tests to `domain/src/commonTest/kotlin/syncro/domain/city/TopologyGraphTest.kt`: assert `exitMap[bid].size == 2 × building.entrances.size` for all buildings; assert exit/entrance cell disjointness; assert `cellPosToTileLocation` returns non-null for every road-lane cell; assert `progression ∈ (0.0, 1.0]`; assert null returned for unknown `EdgeId`; assert concurrent reads from multiple coroutines produce consistent results (SC-002)
+- [X] T012 [P] [US2] Add FR-006, FR-007, SC-002, SC-005 tests to `domain/src/commonTest/kotlin/syncro/domain/city/TopologyGraphTest.kt`: assert `exitMap[bid].size == 2 × building.entrances.size` for all buildings; assert exit/entrance cell disjointness; assert `cellPosToTileLocation` returns non-null for every road-lane cell; assert `progression ∈ (0.0, 1.0]`; assert null returned for unknown `EdgeId`; assert concurrent reads from multiple coroutines produce consistent results (SC-002)
 
 ### Implementation for User Story 2
 

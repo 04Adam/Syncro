@@ -41,10 +41,33 @@ data class TopologyIntersection(
     val phaseElapsedTicks: Int = 0,
 )
 
+// Rendering position within a tile for a vehicle occupying a specific road-lane cell.
+// progression ∈ (0.0, 1.0]: values near 0 = tile entry, 1.0 = tile exit.
+data class TileLocation(
+    val tilePos: TilePos,
+    val edgeId: EdgeId,
+    val progression: Float,
+) {
+    init {
+        require(progression > 0f && progression <= 1f) {
+            "progression must be in (0.0, 1.0], got $progression"
+        }
+    }
+}
+
 // The full topology graph derived from the tile grid.
 // Rebuilt whenever the tile grid changes (city growth, accident resolution, etc.).
 data class TopologyGraph(
     val nodes: Map<NodeId, TopologyNode>,
     val edges: Map<EdgeId, TopologyEdge>,
     val intersections: Map<IntersectionId, TopologyIntersection>,
+    // Road-lane cell → tile position and progression within that tile (O(1) lookup).
+    // Internal path cells are absent; querying them returns null.
+    val cellPosIndex: Map<CellPos, TileLocation> = emptyMap(),
+    // Per building: all spawn (exit) cells across all entrance tiles, 2 per entrance tile.
+    val exitMap: Map<BuildingId, List<CellPos>> = emptyMap(),
+    // Each arrival-detection (entrance) cell → its building; disjoint from exitMap values.
+    val entranceMap: Map<CellPos, BuildingId> = emptyMap(),
 )
+
+fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? = cellPosIndex[pos]

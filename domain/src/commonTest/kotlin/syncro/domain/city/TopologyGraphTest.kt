@@ -1,5 +1,8 @@
 package syncro.domain.city
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runTest
 import syncro.domain.simulation.BalanceConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -163,6 +166,99 @@ class TopologyGraphTest {
                 (to to from) in directedPairs,
                 "No reverse road-lane edge from ${to.tilePos} back to ${from.tilePos}",
             )
+        }
+    }
+
+    // ── US2 tests (FR-006, FR-007, SC-002, SC-005) ───────────────────────────
+    // These tests are written first and must FAIL before T013–T017 are implemented.
+
+    // FR-006: exitMap has exactly 2 cells per entrance tile per building
+
+    @Test
+    fun exitMapSizeIsTwiceEntranceTileCountPerBuilding() {
+        for ((id, building) in city.buildings) {
+            val exitCells = assertNotNull(
+                topology.exitMap[id],
+                "Building ${id.value} has no entry in exitMap",
+            )
+            assertEquals(
+                2 * building.entrances.size,
+                exitCells.size,
+                "Building ${id.value}: exitMap must have 2×${building.entrances.size} cells",
+            )
+        }
+    }
+
+    // FR-006: entranceMap has exactly 2 entries per entrance tile per building
+
+    @Test
+    fun entranceMapHasTwoEntriesPerBuildingEntranceTile() {
+        for ((id, building) in city.buildings) {
+            val count = topology.entranceMap.values.count { it == id }
+            assertEquals(
+                2 * building.entrances.size,
+                count,
+                "Building ${id.value}: entranceMap must have 2×${building.entrances.size} entries",
+            )
+        }
+    }
+
+    // FR-007: exit cells and entrance cells are disjoint
+
+    @Test
+    fun exitAndEntranceCellsAreDisjoint() {
+        val allExitCells = topology.exitMap.values.flatten().toSet()
+        val allEntranceCells = topology.entranceMap.keys.toSet()
+        val overlap = allExitCells intersect allEntranceCells
+        assertTrue(overlap.isEmpty(), "Exit and entrance cells must be disjoint; overlap=$overlap")
+    }
+
+    // FR-007: cellPosToTileLocation returns non-null with valid progression for every road-lane cell
+
+    @Test
+    fun cellPosToTileLocationReturnsNonNullWithValidProgressionForAllRoadLaneCells() {
+        val roadEdges = topology.edges.values.filter { !it.isIntersectionPath }
+        assertTrue(roadEdges.isNotEmpty(), "Expected road-lane edges")
+        for (edge in roadEdges) {
+            for (cell in 0 until edge.cellCount) {
+                val pos = CellPos(edge.id, cell)
+                val location = assertNotNull(
+                    topology.cellPosToTileLocation(pos),
+                    "cellPosToTileLocation must return non-null for $pos",
+                )
+                assertTrue(
+                    location.progression > 0f && location.progression <= 1f,
+                    "progression=${location.progression} for $pos, expected ∈ (0.0, 1.0]",
+                )
+            }
+        }
+    }
+
+    // SC-005: unknown EdgeId returns null
+
+    @Test
+    fun cellPosToTileLocationReturnsNullForUnknownEdgeId() {
+        val unknown = CellPos(EdgeId("nonexistent_road_edge"), 0)
+        assertNull(topology.cellPosToTileLocation(unknown), "Unknown EdgeId must return null")
+    }
+
+    // SC-002: concurrent reads from multiple coroutines return consistent results
+
+    @Test
+    fun concurrentCellPosLookupsAreConsistent() = runTest {
+        val roadEdges = topology.edges.values.filter { !it.isIntersectionPath }.toList()
+        val allResults = List(8) {
+            async {
+                roadEdges.map { edge ->
+                    (0 until edge.cellCount).map { cell ->
+                        topology.cellPosToTileLocation(CellPos(edge.id, cell))
+                    }
+                }
+            }
+        }.awaitAll()
+        val reference = allResults.first()
+        for (result in allResults.drop(1)) {
+            assertEquals(reference, result, "All coroutines must read identical results from immutable topology")
         }
     }
 }
