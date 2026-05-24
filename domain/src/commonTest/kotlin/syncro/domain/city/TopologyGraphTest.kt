@@ -1,5 +1,6 @@
 package syncro.domain.city
 
+import syncro.domain.simulation.BalanceConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -91,6 +92,56 @@ class TopologyGraphTest {
             assertEquals(6, intersection.internalPaths.size, "IntersectionT at $pos must have 6 internal paths")
             assertNull(intersection.inputs[missingArm], "IntersectionT at $pos must not have $missingArm input")
             assertNull(intersection.outputs[missingArm], "IntersectionT at $pos must not have $missingArm output")
+        }
+    }
+
+    // FR-004: All 6 cell-count constants are sourced from BalanceConfig
+
+    @Test
+    fun internalPathCellCountsRespectBalanceConfig() {
+        // Use out-of-range values so any hardcoded fallback would be caught
+        val customConfig = BalanceConfig(
+            cellsInternalStraight = 5,
+            cellsInternalRight = 6,
+            cellsInternalLeft = 7,
+        )
+        val customTopology = TopologyBuilder(city.tiles, city.buildings, customConfig).build()
+        val internalPaths = customTopology.edges.values.filter { it.isIntersectionPath }
+        assertTrue(internalPaths.isNotEmpty(), "Expected internal path edges")
+        for (edge in internalPaths) {
+            assertTrue(
+                edge.cellCount in setOf(5, 6, 7),
+                "Internal path ${edge.id.value} has cellCount=${edge.cellCount}, expected ∈ {5,6,7}",
+            )
+        }
+    }
+
+    // FR-005: No app/ui types used; internal path cellCount ∈ {3, 4} with default config
+
+    @Test
+    fun topologyTypesAreInDomainPackage() {
+        listOf(
+            TopologyGraph::class,
+            TopologyEdge::class,
+            TopologyNode::class,
+            TopologyIntersection::class,
+        ).forEach { kClass ->
+            assertTrue(
+                kClass.qualifiedName?.startsWith("syncro.domain") == true,
+                "${kClass.simpleName} must be in syncro.domain package",
+            )
+        }
+    }
+
+    @Test
+    fun internalPathEdgeCellCountsAreWithinAllowedRange() {
+        val internalPaths = topology.edges.values.filter { it.isIntersectionPath }
+        assertTrue(internalPaths.isNotEmpty(), "Expected internal path edges")
+        for (edge in internalPaths) {
+            assertTrue(
+                edge.cellCount in 3..4,
+                "Internal path ${edge.id.value} has cellCount=${edge.cellCount}, expected ∈ {3,4}",
+            )
         }
     }
 

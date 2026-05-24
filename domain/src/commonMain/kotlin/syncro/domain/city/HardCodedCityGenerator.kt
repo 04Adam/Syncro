@@ -4,9 +4,6 @@ import syncro.domain.city.CardinalDir.E
 import syncro.domain.city.CardinalDir.N
 import syncro.domain.city.CardinalDir.S
 import syncro.domain.city.CardinalDir.W
-import syncro.domain.simulation.BalanceConfig
-import syncro.domain.traffic.SignalPhase
-import syncro.domain.traffic.SignalTier
 
 /**
  * City layout (30 cols × 26 rows, 0-indexed):
@@ -27,9 +24,8 @@ class HardCodedCityGenerator : CityGenerator {
             .flatMap { it.occupiedTiles }
             .associateWith { TileType.BuildingPart }
         val allTiles = roadTiles + buildingTiles
-        return City(
+        return City.create(
             tiles = allTiles,
-            topology = buildTopology(allTiles),
             buildings = buildings,
             day = 1,
         )
@@ -217,89 +213,6 @@ class HardCodedCityGenerator : CityGenerator {
                 TilePos(20, 24), // S: row-24 perimeter
             ),
         )
-    }
-
-    // ── Topology ─────────────────────────────────────────────────────────────
-
-    private fun buildTopology(tiles: Map<TilePos, TileType>, config: BalanceConfig = BalanceConfig()): TopologyGraph {
-        val nodes = mutableMapOf<NodeId, TopologyNode>()
-        val edges = mutableMapOf<EdgeId, TopologyEdge>()
-        val intersections = mutableMapOf<IntersectionId, TopologyIntersection>()
-
-        val intersectionTiles = tiles.entries.filter { (_, t) -> t.isIntersectionTile() }
-
-        for ((pos, type) in intersectionTiles) {
-            val iid = IntersectionId(pos)
-            val arms = type.connectedArms()
-            val inputs = mutableMapOf<CardinalDir, NodeId>()
-            val outputs = mutableMapOf<CardinalDir, NodeId>()
-
-            for (arm in arms) {
-                val inId  = NodeId("${pos.col}_${pos.row}_${arm.name}_in")
-                val outId = NodeId("${pos.col}_${pos.row}_${arm.name}_out")
-                inputs[arm]  = inId
-                outputs[arm] = outId
-                nodes[inId]  = TopologyNode(inId,  iid, arm, isInput = true)
-                nodes[outId] = TopologyNode(outId, iid, arm, isInput = false)
-            }
-
-            val internalPaths = mutableSetOf<EdgeId>()
-            for (fromArm in arms) {
-                for (toArm in arms) {
-                    if (fromArm != toArm) {
-                        val eid = EdgeId("${pos.col}_${pos.row}_${fromArm.name}_${toArm.name}")
-                        edges[eid] = TopologyEdge(eid, inputs[fromArm]!!, outputs[toArm]!!, 1, true)
-                        internalPaths.add(eid)
-                    }
-                }
-            }
-
-            intersections[iid] = TopologyIntersection(
-                id = iid,
-                inputs = inputs,
-                outputs = outputs,
-                internalPaths = internalPaths,
-                phases = listOf(SignalPhase("${pos.col}_${pos.row}_p0", internalPaths, 70)),
-                conflicts = emptySet(),
-                signalTier = SignalTier.ManualControl,
-                automations = emptySet(),
-            )
-        }
-
-        val intersectionPosSet = intersectionTiles.map { it.key }.toSet()
-        for ((pos, type) in intersectionTiles) {
-            val intersection = intersections[IntersectionId(pos)]!!
-            for (arm in type.connectedArms()) {
-                var current = pos.step(arm)
-                var direction = arm
-                var cellCount = 0
-                while (tiles[current]?.isRoadTile() == true) {
-                    val tile = tiles[current]!!
-                    val entryArm = direction.opposite()
-                    cellCount += tile.roadCells(entryArm, config)
-                    direction = tile.roadExitDir(entryArm)
-                    current = current.step(direction)
-                }
-                if (current in intersectionPosSet) {
-                    val inputArm = direction.opposite()
-                    val target = intersections[IntersectionId(current)]!!
-                    if (inputArm in target.inputs) {
-                        val eid = EdgeId("road_${pos.col}_${pos.row}_${arm.name}_${current.col}_${current.row}")
-                        if (eid !in edges) {
-                            edges[eid] = TopologyEdge(
-                                id = eid,
-                                from = intersection.outputs[arm]!!,
-                                to = target.inputs[inputArm]!!,
-                                cellCount = cellCount,
-                                isIntersectionPath = false,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        return TopologyGraph(nodes, edges, intersections)
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
