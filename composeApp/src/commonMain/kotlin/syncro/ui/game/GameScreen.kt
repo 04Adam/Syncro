@@ -1,6 +1,7 @@
 package syncro.ui.game
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -8,11 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import syncro.app.game.GameViewModel
@@ -20,6 +25,9 @@ import syncro.domain.city.City
 import syncro.domain.city.TilePos
 import syncro.domain.city.TileType
 
+private const val SCROLL_ZOOM_SPEED = 0.1f
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun GameScreen(viewModel: GameViewModel) {
     val gameState by viewModel.gameState.collectAsState()
@@ -35,15 +43,49 @@ fun GameScreen(viewModel: GameViewModel) {
     }
 
     var canvasSize by remember { mutableStateOf(Size.Zero) }
-
     val cityTileBounds = remember(city) { city.tileBounds(tileSizePx) }
 
-    val viewport = remember(city, canvasSize) {
-        ViewportTransform.fitCity(cityTileBounds, canvasSize)
-    }
+    // Viewport state persists across recompositions; scale=0 is the "not yet initialised" sentinel.
+    // Holding the MutableState explicitly lets the pointerInput lambda always access the live object
+    // even after the enclosing composable recomposes (avoids stale-capture from `by` delegation).
+    val viewportState = remember(city) { mutableStateOf(ViewportTransform(0f, 0f, 0f)) }
+    var viewport by viewportState
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPointerEvent(PointerEventType.Scroll) { event ->
+                val pointer = event.changes.firstOrNull() ?: return@onPointerEvent
+                val scrollY = pointer.scrollDelta.y
+                if (scrollY == 0f) return@onPointerEvent
+                val mousePos = pointer.position
+                val zoomFactor = (1f - scrollY * SCROLL_ZOOM_SPEED).coerceAtLeast(0.1f)
+                val old = viewportState.value
+                val newOffsetX = mousePos.x * (1f - zoomFactor) + old.offsetX * zoomFactor
+                val newOffsetY = mousePos.y * (1f - zoomFactor) + old.offsetY * zoomFactor
+                viewportState.value = ViewportTransform(newOffsetX, newOffsetY, old.scale * zoomFactor)
+                    .clamp(canvasSize, cityTileBounds, tileSizePx)
+            }
+            .pointerInput(city) {
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    val old = viewportState.value
+                    val newScale = old.scale * zoom
+                    val newOffsetX = centroid.x * (1f - zoom) + old.offsetX * zoom + pan.x
+                    val newOffsetY = centroid.y * (1f - zoom) + old.offsetY * zoom + pan.y
+                    viewportState.value = ViewportTransform(newOffsetX, newOffsetY, newScale)
+                        .clamp(canvasSize, cityTileBounds, tileSizePx)
+                }
+            },
+    ) {
         canvasSize = size
+
+        // Initialise viewport on first valid canvas size (scale=0 sentinel)
+        if (viewport.scale == 0f) {
+            if (size.width > 0f && size.height > 0f) {
+                viewportState.value = ViewportTransform.fitCity(cityTileBounds, size)
+            }
+            return@Canvas
+        }
 
         drawRect(color = CityPalette.Background)
 

@@ -64,10 +64,10 @@
 
 ### Implementation
 
-- [ ] T015 [US2] Add `clamp(viewportSize, cityTileBounds)` method to `ViewportTransform` enforcing: `scale` ∈ `[minScale, maxScale]` (FR-023), pan overlap ≥ 10 % of city bounds in both axes (FR-024) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/ViewportTransform.kt`
-- [ ] T016 [US2] Add pan + pinch gesture handling to `GameScreen` via `Modifier.pointerInput(Unit) { detectTransformGestures { centroid, pan, zoom, _ -> ... } }` updating a `mutableStateOf(ViewportTransform)` with clamping — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
-- [ ] T017 [US2] Add desktop scroll-wheel zoom to `GameScreen` via `Modifier.onPointerEvent(PointerEventType.Scroll)` zooming centred on the current pointer position with clamping — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
-- [ ] T018 [US2] Wire the mutable `ViewportTransform` state into the canvas `withTransform` block so pan/zoom changes immediately repaint the city tiles — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [X] T015 [US2] Add `clamp(viewportSize, cityTileBounds)` method to `ViewportTransform` enforcing: `scale` ∈ `[minScale, maxScale]` (FR-023), pan overlap ≥ 10 % of city bounds in both axes (FR-024) — in `composeApp/src/commonMain/kotlin/syncro/ui/game/ViewportTransform.kt`
+- [X] T016 [US2] Add pan + pinch gesture handling to `GameScreen` via `Modifier.pointerInput(Unit) { detectTransformGestures { centroid, pan, zoom, _ -> ... } }` updating a `mutableStateOf(ViewportTransform)` with clamping — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [X] T017 [US2] Add desktop scroll-wheel zoom to `GameScreen` via `Modifier.onPointerEvent(PointerEventType.Scroll)` zooming centred on the current pointer position with clamping — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
+- [X] T018 [US2] Wire the mutable `ViewportTransform` state into the canvas `withTransform` block so pan/zoom changes immediately repaint the city tiles — in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt`
 
 **Checkpoint**: Pan and zoom fully functional — User Story 2 independently testable on top of US1.
 
