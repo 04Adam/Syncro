@@ -97,41 +97,46 @@ and verify it returns a `TileLocation` with progression strictly within (0.0, 1.
 
 ### User Story 3 — Shortest-Path Route Between Two Positions (Priority: P3)
 
-When a vehicle needs to plan a journey from its current `CellPos` to a destination `CellPos`,
-the simulation queries the topology graph for the shortest path by total cell count. The
-returned path is an ordered sequence of topology edges that the vehicle follows from source
-to destination. If no path exists (isolated subgraph), the method communicates that clearly.
+When a vehicle is about to be spawned, its spawn `CellPos` and destination `BuildingId` are
+fixed. The simulation queries the topology graph for the shortest path from the spawn cell to
+the nearest entry cell of the destination building. Because a building may have multiple entry
+cells (2 per entrance tile), the method accepts a list of candidate destinations and returns
+the path to whichever entry cell is reachable with the lowest total cell count. This is
+implemented as a single multi-target Dijkstra pass that terminates as soon as the first
+destination cell is settled — no separate pass is required per candidate. If no path exists
+(isolated subgraph), the method communicates that clearly.
 
 **Why this priority**: Route computation is the core of vehicle simulation (FR-008 in spec 001).
 It must be correct and fast enough for many concurrent routing requests — one per vehicle
-navigating the city.
+spawned per tick.
 
-**Independent Test**: Using the hard-coded city's topology graph (which is fully connected per
-FR-003 in spec 002), select pairs of entrance cells from different buildings and call the
-shortest-path method for each pair. Verify via unit tests that: (a) every pair of entrance
-cells in the fully-connected hard-coded city yields a non-null path; (b) the path starts
-at or near the source cell and ends at the destination cell; (c) the total cell count along
-the returned path is less than or equal to the total cell count of any alternative route
-between the same endpoints (verified for a manually computed known-shortest route in the
-hard-coded city).
+**Independent Test**: Using the hard-coded city's topology graph, for each building select its
+full list of entry cells from the entrance map and call `shortestPath(spawnCell, entryCells)`
+for a spawn cell on a different building's exit. Verify via unit tests that: (a) every call
+in the fully-connected hard-coded city yields a non-null path; (b) the path ends at one of the
+provided destination cells; (c) the total cell count is ≤ the cell count of any alternative
+route to any of those destinations (verified for a manually computed known-shortest route);
+(d) 200 sequential calls complete within one simulation tick budget (~130 ms on the reference
+development machine).
 
 **Acceptance Scenarios**:
 
-1. **Given** a source `CellPos` and a destination `CellPos` on the same edge, **When** the
-   shortest-path method is called, **Then** the result contains only that edge (or the
-   minimal sub-path within it), with total cell count equal to the difference in cell indices.
-2. **Given** a source and destination on different edges in a fully-connected topology,
-   **When** the shortest-path method is called, **Then** the result is an ordered sequence
-   of edges forming a valid traversal from source to destination.
-3. **Given** two disconnected subgraphs (hypothetical topology with no route between them),
-   **When** the shortest-path method is called across the disconnection, **Then** the method
-   returns a sentinel value indicating no path exists (null or equivalent).
-4. **Given** source and destination are the same `CellPos`, **When** the shortest-path
-   method is called, **Then** an empty list is returned — zero edges to traverse — and no
-   error is raised.
-5. **Given** multiple concurrent callers each invoking the shortest-path method with
-   different source/destination pairs, **When** all queries complete, **Then** each caller
-   receives a correct, consistent result with no interference between callers.
+1. **Given** a source `CellPos` and a single-element destinations list containing a cell on the
+   same edge, **When** `shortestPath` is called, **Then** the result contains only that edge
+   (or the minimal sub-path within it), with total cell count equal to the difference in cell
+   indices.
+2. **Given** a source and a destinations list where all candidates are on different edges in a
+   fully-connected topology, **When** `shortestPath` is called, **Then** the result is an
+   ordered sequence of edges forming a valid traversal from source to the nearest destination.
+3. **Given** two disconnected subgraphs (hypothetical topology) and all destination cells in
+   the unreachable subgraph, **When** `shortestPath` is called, **Then** the method returns
+   null.
+4. **Given** the source `CellPos` is itself present in the destinations list, **When**
+   `shortestPath` is called, **Then** an empty list is returned — zero edges to traverse — and
+   no error is raised.
+5. **Given** multiple concurrent callers each invoking `shortestPath` with different source and
+   destination lists, **When** all queries complete, **Then** each caller receives a correct,
+   consistent result with no interference between callers.
 
 ---
 
@@ -148,7 +153,13 @@ hard-coded city).
   the edge weight equals the cell count of that segment.)
 - What happens when the shortest-path source is on an internal intersection path (not a road
   lane)? (The source cell is treated as the starting point; the path continues from the exit
-  port of that internal path edge onward.)
+  port of that internal path edge onward.) By caller contract this will not occur in practice —
+  the source is always a spawn cell on a road-lane edge — but the algorithm handles it correctly
+  regardless.
+- What happens when a cell in `destinations` is an internal intersection path cell? (The
+  algorithm is agnostic and terminates correctly at that cell if it is settled first. By caller
+  contract destinations are always road-lane entry cells from the building entrance map; no
+  runtime check is required.)
 - What happens when the city is replaced (e.g., after nightly growth in a future branch)?
   (A new `TopologyGraph` is constructed from scratch from the new `City`; the old graph object
   is no longer referenced and is eligible for garbage collection. No incremental update of an
@@ -180,11 +191,17 @@ hard-coded city).
   `StraightV`, `TurnNE`, `TurnNW`, `TurnSE`, `TurnSW`). Each road corridor between two
   intersection ports MUST be represented as exactly two directed edges (one per direction of
   travel).
-- **FR-004**: The cell count of each edge MUST be derived from the tile types that edge spans,
-  as specified in spec 001 (FR-057): straight road tile = 3 cells per lane; turn tile outer
-  lane = 4 cells; turn tile inner lane = 3 cells. These counts MUST be determined at
-  construction time solely from `TileType` values; no runtime configuration or override is in
-  scope for this branch.
+- **FR-004**: The cell count of each edge MUST be derived from the tile type and path geometry
+  of that edge, using constants from `BalanceConfig`. The canonical counts are:
+  - Road-lane edges: straight tile = 3 cells per lane; turn tile outer arc = 4 cells; turn
+    tile inner arc = 3 cells (from spec 001 FR-057).
+  - Internal intersection path edges: straight-through path = 3 cells; right-turn path = 3
+    cells (equivalent to a turn inner arc); left-turn path = 4 cells (equivalent to a turn
+    outer arc).
+  All six constants MUST be stored in `BalanceConfig` (not embedded as magic numbers in
+  construction logic). These counts MUST be determined at construction time solely from
+  `TileType` and path direction; no runtime configuration or per-edge override is in scope
+  for this branch.
 - **FR-005**: All topology construction logic MUST reside in the `domain` module. No app-layer,
   UI-layer, or platform-specific code may participate in construction. `CityGenerator`
   implementations MUST be limited to producing tile grids and building registries; the
@@ -227,16 +244,22 @@ hard-coded city).
 
 **Shortest-Path Computation**
 
-- **FR-008**: `TopologyGraph` MUST expose a method that accepts a source `CellPos` and a
-  destination `CellPos` and returns the shortest path between them. Shortest path is defined
-  as minimising total cell count across all traversed edges. The returned value MUST be an
-  ordered `List<EdgeId>` — the caller traverses each referenced edge's cells in sequence to
-  follow the full path. If no path exists, the method MUST return null.
-- **FR-009**: The shortest-path algorithm MUST be Dijkstra's algorithm operating on the
-  topology graph with per-edge weights equal to each edge's cell count. No heuristic
-  (A*) is required for this branch.
-- **FR-010**: For a source and destination on the same edge, the shortest-path method MUST
-  return a path that reflects traversal within that single edge without unnecessary detours.
+- **FR-008**: `TopologyGraph` MUST expose a method `shortestPath(from: CellPos, destinations:
+  List<CellPos>): List<EdgeId>?` that finds the shortest path from `from` to the nearest cell
+  in `destinations` by total cell count. The returned value is an ordered `List<EdgeId>` — the
+  caller traverses each referenced edge's cells in sequence to follow the full path, ending at
+  the winning destination cell. If no destination is reachable, the method MUST return null.
+  If `from` is itself in `destinations`, the method MUST return an empty list immediately.
+  By caller contract `destinations` will always be road-lane cells (sourced from the building
+  entrance map); the algorithm is agnostic to cell type and MUST NOT enforce this at runtime.
+- **FR-009**: The shortest-path algorithm MUST be multi-target Dijkstra: a single forward pass
+  from `from` with per-edge weights equal to each edge's cell count, terminating as soon as
+  any cell in `destinations` is settled. This guarantees correctness (the first settled
+  destination is the nearest) and avoids running a separate pass per destination. No heuristic
+  (A*) is in scope for this branch.
+- **FR-010**: For a source and a destinations list where one destination is on the same edge as
+  the source, the method MUST return a path that reflects traversal within that single edge
+  without unnecessary detours.
 - **FR-011**: The shortest-path method MUST be deterministic: identical inputs always produce
   identical outputs. No random tie-breaking is permitted.
 
@@ -262,8 +285,9 @@ hard-coded city).
   `CellPos → TileLocation` index for rendering; an exit map (`BuildingId → List<CellPos>`)
   of vehicle spawn cells per building; an entrance map (`CellPos → BuildingId`) for vehicle
   arrival detection. Exposes three public capabilities: building exit/entrance lookup,
-  `cellPosToTileLocation`, and shortest-path computation. All public methods are thread-safe
-  by virtue of immutability.
+  `cellPosToTileLocation`, and `shortestPath(from: CellPos, destinations: List<CellPos>):
+  List<EdgeId>?` (multi-target Dijkstra). All public methods are thread-safe by virtue of
+  immutability.
 - **TopologyNode**: Represents one directional port of an intersection tile — either an input
   port (vehicles arriving from a road lane) or an output port (vehicles departing to a road
   lane). Identified by the intersection's `TilePos` and the cardinal direction of the
@@ -303,6 +327,10 @@ hard-coded city).
   tile count) exit cells and the entrance map contains 2 × (entrance tile count) entrance
   cells; no cell appears in both maps. Both invariants are verified by a unit test iterating
   all road-lane edges and all building entrance tiles.
+- **SC-006**: `shortestPath` MUST sustain ≥ 200 sequential route calculations per simulation
+  tick (~130 ms) on the hard-coded city topology on a reference development machine, verified
+  by a unit test that executes 200 calls with varied source cells and building destination
+  lists and asserts total elapsed time ≤ 130 ms.
 
 ## Assumptions
 
@@ -315,14 +343,19 @@ hard-coded city).
   from the new `City`; incremental graph updates are out of scope for this branch.
 - Internal intersection path edges encode only the fixed structural paths determined by tile
   type and rotation; signal phases (which paths are green at any moment) are a concern of
-  the simulation layer, not the topology graph.
+  the simulation layer, not the topology graph. `TopologyIntersection` (spec 001 key entity
+  owning phase set, conflict matrix, and automation tier) is explicitly out of scope for this
+  branch; it will be introduced in a future signal-management branch.
 - Roundabouts are modelled as described in spec 001: one signal phase with all internal paths
   simultaneously active; no conflict matrix. This is reflected in the topology edges produced
   during construction but does not affect shortest-path computation.
+- The shortest-path algorithm is Dijkstra (not A*). Spec 001 FR-008 prescribes A*, but A* is deferred to a future routing-optimisation branch that will introduce spatial coordinates on topology nodes to enable an admissible heuristic. Dijkstra produces correct results without a heuristic and is the correct baseline for this branch.
 - The Dijkstra implementation uses edge cell count as edge weight. Per-edge weight overrides
   (e.g., for speed-limit road upgrades from spec 001 FR-037) are deferred to a future branch.
-- The shortest-path method takes `CellPos` arguments. When routing a vehicle to a building,
-  callers select a destination cell from the exit map (`BuildingId → List<CellPos>`); no
+- The shortest-path method signature is `shortestPath(from: CellPos, destinations:
+  List<CellPos>)`. When routing a vehicle to a building, callers pass all entry cells of the
+  destination building as `destinations` (retrieved from the entrance map keyed by `BuildingId`
+  in the simulation layer — the precise selection logic is deferred to a future branch). No
   public `TilePos`-to-`CellPos` conversion method is needed or provided.
 - Orchestration of concurrent shortest-path computation (e.g., dispatching many vehicle route
   calculations in parallel) is out of scope for this branch; only the thread-safety of the
@@ -340,5 +373,10 @@ hard-coded city).
 - Q: What should `cellPosToTileLocation` return, and is it needed publicly? → A: Yes, it remains public. It returns a `TileLocation` — containing `TilePos`, a lane identifier, and a Float progression factor (0.0–1.0) — so the rendering layer can compute smooth vehicle positions within a tile without additional graph queries.
 - Architecture decision: `TopologyGraph` derivation is owned by `City` initialization, not by any `CityGenerator` implementation. `CityGenerator.generate()` (spec 002 FR-001) returns a `City`, but generators supply only the tile grid and building registry; `City` always derives its `TopologyGraph` from those inputs during initialization using fixed domain logic. This ensures topology is consistent and deterministic regardless of which generator produced the city layout, and no generator can provide, substitute, or bypass topology construction.
 - Q: What type is the lane identifier in `TileLocation`? → A: `EdgeId` of the road-lane edge. It uniquely identifies the directed lane through the tile and lets the rendering layer look up the edge's full geometry. Since `CellPos` already carries `EdgeId`, `TileLocation` is self-contained without requiring the caller to retain the original `CellPos`.
-- Q: What should `shortestPath(from, to)` return when `from == to`? → A: An empty list `[]`. The vehicle is already at its destination; zero edges need to be traversed. Returning a single-element list would force callers to special-case the trivial path and could cause a vehicle to re-traverse its current edge.
+- Q: What should `shortestPath(from, destinations)` return when `from` is in `destinations`? → A: An empty list `[]`. The vehicle is already at its destination; zero edges need to be traversed. Returning a single-element list would force callers to special-case the trivial path and could cause a vehicle to re-traverse its current edge.
 - Q: Which cells on a road-lane edge's entrance tile become entrance/exit cells in the topology maps? → A: For each directed lane through a straight entrance tile, the **first cell** in the direction of travel is the entrance cell (stored in `CellPos → BuildingId`; marks vehicle arrival) and the **last cell** in the direction of travel is the exit cell (stored in `BuildingId → List<CellPos>`; marks vehicle spawn point). A straight tile with 3 cells per directed lane yields 2 entrance cells and 2 exit cells per entrance tile (one of each per lane direction). No cell may appear in both maps.
+- Q: Spec 001 FR-008 requires A*; spec 003 FR-009 mandates Dijkstra — how is this resolved? → A: Dijkstra is intentional for this branch as a correct, heuristic-free baseline. At query time the topology graph exposes no tile-position coordinates on nodes, so no admissible heuristic is available. A* is deferred to a future routing-optimisation branch that will introduce spatial coordinates on nodes. Spec 001 FR-008 is updated to note this deferral; spec 003 FR-009 stands as written.
+- Q: Should `TopologyIntersection` (spec 001 key entity owning phase set, conflict matrix, automation tier) be constructed in this branch? → A: No. `TopologyIntersection` is out of scope for branch 003. This branch constructs only `TopologyNode` (port nodes) and `TopologyEdge` (road-lane and internal path edges) inside `TopologyGraph`. Phase sets, conflict matrices, and automation tiers are signal-management concerns deferred to a future branch; they are not required for routing or position resolution.
+- Q: What are the cell counts for internal intersection path edges (not specified in spec 001 FR-057)? → A: Straight-through internal paths = 3 cells; right-turn internal paths = 3 cells (equivalent to a turn tile inner arc); left-turn internal paths = 4 cells (equivalent to a turn tile outer arc). All six cell-count constants — road straight, road turn inner, road turn outer, internal straight, internal turn right, internal turn left — MUST be stored in `BalanceConfig` rather than scattered as magic numbers in construction logic.
+- Q: What is the `shortestPath` call signature and performance target? → A: `shortestPath(from: CellPos, destinations: List<CellPos>): List<EdgeId>?` — multi-target Dijkstra from one source to the nearest of any destination in the list, using a single forward pass that terminates when the first destination is settled. Callers supply all entry cells of the destination building as the list. The method MUST sustain ≥ 200 sequential calls per simulation tick (~130 ms) on the hard-coded city scale.
+- Q: Must `destinations` in `shortestPath` be road-lane cells only, and does the algorithm enforce this? → A: By caller contract, destinations will always be road-lane cells (sourced from the building entrance map). The algorithm is agnostic to cell type — it terminates at the first settled destination regardless of whether that cell belongs to a road-lane edge or an internal intersection path. No runtime enforcement or distinction is required.

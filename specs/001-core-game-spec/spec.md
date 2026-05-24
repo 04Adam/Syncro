@@ -264,7 +264,10 @@ counter stays at zero.
   greater than zero. This conservation rule ensures no vehicle appears from a building it
   never entered.
 - **FR-008**: Vehicles MUST compute routes using the A* pathfinding algorithm on the topology
-  graph; edge weight is proportional to cell count.
+  graph; edge weight is proportional to cell count. *(A* deferred: branch 003 implements
+  Dijkstra as the correct heuristic-free baseline; A* with a spatial heuristic is planned for
+  a future routing-optimisation branch once tile-position coordinates are exposed on topology
+  nodes.)*
 - **FR-009**: Vehicles MAY only enter an intersection path if that path is in the current
   phase's `greenPaths` and no conflicting path is occupied (conflict matrix rule). Vehicles
   that cannot advance remain in their current cell (Nagel–Schreckenberg blocking).
@@ -352,9 +355,12 @@ counter stays at zero.
   normal simulation speed. The total tick count for one in-game day (`BalanceConfig.
   ticksPerInGameDay`) MUST be calibrated to satisfy this constraint at the configured
   normal tick rate.
-- **FR-057**: NS cell counts per tile MUST be: straight road = 3 cells per lane; turn tile
-  = 4 cells on the outer lane, 3 cells on the inner lane. These values are hard-coded at
-  topology-graph derivation time and MUST be derivable from `TileType` alone.
+- **FR-057**: NS cell counts MUST be derived from `TileType` and path direction at
+  topology-graph derivation time. Road-lane edges: straight tile = 3 cells per lane; turn tile
+  outer arc = 4 cells; turn tile inner arc = 3 cells. Internal intersection path edges:
+  straight-through = 3 cells; right-turn = 3 cells (inner arc equivalent); left-turn = 4 cells
+  (outer arc equivalent). All six constants MUST be stored in `BalanceConfig` so they can be
+  tuned without modifying construction logic.
 - **FR-058**: The rendering layer MUST produce smooth vehicle animation at ≥ 60 frames per
   second by interpolating between consecutive simulation state snapshots. The architecture
   MUST support display refresh rates above 60 Hz without changes to the simulation or
