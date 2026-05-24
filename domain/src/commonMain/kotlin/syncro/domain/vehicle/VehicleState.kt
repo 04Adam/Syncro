@@ -12,7 +12,7 @@ sealed interface VehicleState {
     // Vehicle occupies a discrete cell on a topology edge.
     // A vehicle whose position does not change for BalanceConfig.gridlockVehicleThresholdTicks
     // consecutive ticks transitions to Gridlocked.
-    data class Moving(val position: CellPos) : VehicleState
+    data class Moving(val position: CellPos, val velocity: Int = 1) : VehicleState
 
     data object Gridlocked : VehicleState
 }
