@@ -2,6 +2,7 @@ package syncro.domain.city
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class HardCodedCityGeneratorTest {
@@ -123,6 +124,51 @@ class HardCodedCityGeneratorTest {
                 )
             }
         }
+    }
+
+    // ── Cell-count assertions (FR-003, FR-004) ───────────────────────────────
+
+    @Test
+    fun roadLaneEdgesCellCountAtLeastOne() {
+        val roadEdges = city.topology.edges.values.filter { !it.isIntersectionPath }
+        assertTrue(roadEdges.isNotEmpty(), "Expected at least one road-lane edge in topology")
+        for (edge in roadEdges) {
+            assertTrue(
+                edge.cellCount >= 1,
+                "Road-lane edge ${edge.id.value} has cellCount=${edge.cellCount}, expected ≥ 1",
+            )
+        }
+    }
+
+    @Test
+    fun knownStraightSegmentCellCountIsNTimes3() {
+        // Row 2: IntersectionT(N) at (9,2) → IntersectionT(N) at (12,2)
+        // Two StraightH tiles at cols 10 and 11 → 2×3 = 6 cells
+        val edge = assertNotNull(
+            city.topology.edges[EdgeId("road_9_2_E_12_2")],
+            "Expected road edge road_9_2_E_12_2",
+        )
+        assertEquals(6, edge.cellCount, "2-tile straight segment must have 6 cells (2×3)")
+    }
+
+    @Test
+    fun knownTurnTileEdgesCarryCorrectArcCellCounts() {
+        // TurnSW corner at (28,2) sits between IntersectionT(E) at (28,10) and IntersectionT(N) at (18,2).
+        // Vehicle heading north enters TurnSW from S arm → outer arc → 4 cells
+        //   road_28_10_N_18_2: 7×StraightV(21) + TurnSW_outer(4) + 9×StraightH(27) = 52
+        val outerArcEdge = assertNotNull(
+            city.topology.edges[EdgeId("road_28_10_N_18_2")],
+            "Expected road edge road_28_10_N_18_2",
+        )
+        assertEquals(52, outerArcEdge.cellCount, "Outer-arc turn edge must have 52 cells (7×3 + 4 + 9×3)")
+
+        // Vehicle heading east enters TurnSW from W arm → inner arc → 3 cells
+        //   road_18_2_E_28_10: 9×StraightH(27) + TurnSW_inner(3) + 7×StraightV(21) = 51
+        val innerArcEdge = assertNotNull(
+            city.topology.edges[EdgeId("road_18_2_E_28_10")],
+            "Expected road edge road_18_2_E_28_10",
+        )
+        assertEquals(51, innerArcEdge.cellCount, "Inner-arc turn edge must have 51 cells (9×3 + 3 + 7×3)")
     }
 
     @Test

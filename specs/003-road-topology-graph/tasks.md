@@ -50,8 +50,8 @@ description: "Task list for Road Topology Graph feature implementation"
 
 ### Tests for User Story 1 ⚠️ Write first — must FAIL before implementation
 
-- [ ] T005 [P] [US1] Add cell-count assertions to `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`: verify each road-lane edge has `cellCount ≥ 1`; verify a known straight segment of N tiles carries `N×3` cells; verify known turn edges carry 3 or 4 cells per arc direction
-- [ ] T006 [P] [US1] Create `domain/src/commonTest/kotlin/syncro/domain/city/TopologyGraphTest.kt` with FR-001/FR-002/FR-003 construction tests: assert `TopologyGraph` is derived from `City` (not from `HardCodedCityGenerator` directly), assert `IntersectionX` node and internal-path counts, assert `IntersectionT` node and internal-path counts, assert two directed road-lane edges exist for every connected intersection pair
+- [X] T005 [P] [US1] Add cell-count assertions to `domain/src/commonTest/kotlin/syncro/domain/city/HardCodedCityGeneratorTest.kt`: verify each road-lane edge has `cellCount ≥ 1`; verify a known straight segment of N tiles carries `N×3` cells; verify known turn edges carry 3 or 4 cells per arc direction
+- [X] T006 [P] [US1] Create `domain/src/commonTest/kotlin/syncro/domain/city/TopologyGraphTest.kt` with FR-001/FR-002/FR-003 construction tests: assert `TopologyGraph` is derived from `City` (not from `HardCodedCityGenerator` directly), assert `IntersectionX` node and internal-path counts, assert `IntersectionT` node and internal-path counts, assert two directed road-lane edges exist for every connected intersection pair
 
 ### Implementation for User Story 1
 
