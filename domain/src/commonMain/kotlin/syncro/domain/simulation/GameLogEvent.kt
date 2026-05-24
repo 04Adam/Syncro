@@ -32,4 +32,7 @@ sealed class GameLogEvent {
         val reason: DepartureAbortReason,
         val dayPhase: DayPhase,
     ) : GameLogEvent()
+
+    data object NoDealershipBuildingsWarning : GameLogEvent()
+    data object NoResidentialBuildingsWarning : GameLogEvent()
 }
