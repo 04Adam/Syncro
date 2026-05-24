@@ -10,6 +10,12 @@ data class City internal constructor(
     val day: Int,
     val gaussianSpatialMap: GaussianSpatialMap,
 ) {
+    fun revealExpansion(expansion: CityExpansion, config: BalanceConfig = BalanceConfig()): City {
+        val newTiles     = tiles + expansion.newTiles
+        val newBuildings = buildings + expansion.newBuildings.associateBy { it.id }
+        return create(newTiles, newBuildings, day, config)
+    }
+
     companion object {
         fun create(
             tiles: Map<TilePos, TileType>,
