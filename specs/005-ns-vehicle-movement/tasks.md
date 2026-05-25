@@ -82,15 +82,15 @@ the same tick → exactly one proceeds; (c) TODO comments exist at every admissi
 
 ### Tests for User Story 2
 
-- [ ] T015 [P] [US2] Write intersection admission test — vehicle at last cell of approach edge: unblocked when internal-path head is free; stays when occupied (gap = 0) in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
-- [ ] T016 [P] [US2] Write output-node conflict test — two vehicles target same downstream cell same tick; assert exactly one advances and the other waits with velocity = 0 (FR-006) in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
-- [ ] T017 [P] [US2] Write roundabout blocking test — vehicles on roundabout ring edges block each other via NS cell-occupancy identically to straight edges in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
+- [X] T015 [P] [US2] Write intersection admission test — vehicle at last cell of approach edge: unblocked when internal-path head is free; stays when occupied (gap = 0) in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
+- [X] T016 [P] [US2] Write output-node conflict test — two vehicles target same downstream cell same tick; assert exactly one advances and the other waits with velocity = 0 (FR-006) in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
+- [X] T017 [P] [US2] Write roundabout blocking test — vehicles on roundabout ring edges block each other via NS cell-occupancy identically to straight edges in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
 
 ### Implementation for User Story 2
 
-- [ ] T018 [US2] Extend gap computation in `VehicleMovementEngineImpl.kt` to handle `TopologyEdge.isIntersectionPath == true` edges: admission via NS cell-occupancy of first internal-path cell only; insert `// TODO: signal-phase check (signalisation branch)` and `// TODO: conflict-matrix check (signalisation branch)` at the admission decision point (FR-004)
-- [ ] T019 [US2] Extend cross-edge traversal in `VehicleMovementEngineImpl.kt` to follow internal-path edges within an intersection using `TopologyIntersection.internalPaths` and `topology.edges`; gap computation continues through internal paths to the output node
-- [ ] T020 [US2] Implement output-node conflict resolution in `VehicleMovementEngineImpl.kt` — when two or more vehicles from different internal paths would advance to the same downstream cell in the same tick, select one by deterministic round-robin on `VehicleId.value` (ascending); non-selected vehicles remain with `velocity = 0` (FR-006)
+- [X] T018 [US2] Extend gap computation in `VehicleMovementEngineImpl.kt` to handle `TopologyEdge.isIntersectionPath == true` edges: admission via NS cell-occupancy of first internal-path cell only; insert `// TODO: signal-phase check (signalisation branch)` and `// TODO: conflict-matrix check (signalisation branch)` at the admission decision point (FR-004)
+- [X] T019 [US2] Extend cross-edge traversal in `VehicleMovementEngineImpl.kt` to follow internal-path edges within an intersection using `TopologyIntersection.internalPaths` and `topology.edges`; gap computation continues through internal paths to the output node
+- [X] T020 [US2] Implement output-node conflict resolution in `VehicleMovementEngineImpl.kt` — when two or more vehicles from different internal paths would advance to the same downstream cell in the same tick, select one by deterministic round-robin on `VehicleId.value` (ascending); non-selected vehicles remain with `velocity = 0` (FR-006)
 
 **Checkpoint**: X-intersection independent test scenario passes all assertions.
 

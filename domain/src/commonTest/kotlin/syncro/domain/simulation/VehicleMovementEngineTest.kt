@@ -3,6 +3,7 @@ package syncro.domain.simulation
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -185,7 +186,204 @@ class VehicleMovementEngineTest {
         )
     }
 
+    // ── T015: intersection admission (FR-004) ─────────────────────────────────
+
+    @Test
+    fun intersectionAdmissionProceedsWhenInternalPathHeadIsFree() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = singleInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+
+        val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0))
+
+        val state = result.vehicles.single().state as VehicleState.Moving
+        assertEquals(fix.internalId, state.position.edgeId, "Vehicle should enter internal path when head is free")
+    }
+
+    @Test
+    fun intersectionAdmissionBlockedWhenInternalPathHeadIsOccupied() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = singleInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+
+        val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        val blocker = movingVehicle("v2", CellPos(fix.internalId, 0), velocity = 1, route = listOf(fix.internalId, fix.exitId))
+        val result = engine.tick(sessionWith(listOf(v1, blocker), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
+        assertEquals(fix.approachId, v1After.position.edgeId, "V1 should remain on approach when internal-path head is occupied")
+        assertEquals(0, v1After.velocity, "V1 velocity should be 0 when blocked at intersection admission")
+    }
+
+    // ── T016: output-node conflict — exactly one vehicle advances (FR-006) ───
+
+    @Test
+    fun outputNodeConflictExactlyOneVehicleAdvancesWhenTwoTargetSameCell() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = dualInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+
+        // Both vehicles at last cell of their respective internal paths (cellCount=3, cell=2).
+        // With v=1 each advances 2 cells → exit_E cell 1; conflict on the same target cell.
+        val v1 = movingVehicle("v1", CellPos(fix.internal1Id, 2), velocity = 1, route = listOf(fix.internal1Id, fix.exitId))
+        val v2 = movingVehicle("v2", CellPos(fix.internal2Id, 2), velocity = 1, route = listOf(fix.internal2Id, fix.exitId))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val onExit = result.vehicles.filter { (it.state as VehicleState.Moving).position.edgeId == fix.exitId }
+        val notOnExit = result.vehicles.filter { (it.state as VehicleState.Moving).position.edgeId != fix.exitId }
+        assertEquals(1, onExit.size, "Exactly one vehicle should advance to the exit edge")
+        assertEquals(1, notOnExit.size, "Exactly one vehicle should remain on its internal path")
+        assertEquals(0, (notOnExit.single().state as VehicleState.Moving).velocity, "Losing vehicle must have velocity = 0")
+    }
+
+    // ── T017: roundabout ring edges block via cell-occupancy identically to road edges ──
+
+    @Test
+    fun roundaboutRingEdgesBlockViaOccupancyIdenticallyToRoadEdges() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = roundaboutRingTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+
+        // V2 directly ahead of V1 (gap = 0) on the roundabout ring (isIntersectionPath = true).
+        val v1 = movingVehicle("v1", CellPos(fix.ringId, 2), velocity = 2, route = listOf(fix.ringId, fix.exitId))
+        val v2 = movingVehicle("v2", CellPos(fix.ringId, 3), velocity = 2, route = listOf(fix.ringId, fix.exitId))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
+        val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
+
+        assertEquals(fix.ringId, v1After.position.edgeId, "V1 should remain on ring edge when blocked")
+        assertEquals(2, v1After.position.cell, "V1 should not advance when gap = 0")
+        assertEquals(0, v1After.velocity, "V1 velocity should be 0 when blocked by V2")
+        assertNotEquals(CellPos(fix.ringId, 3), v2After.position, "V2 should advance from its initial cell")
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private data class IntersectionTopologyFixture(
+        val graph: TopologyGraph,
+        val approachId: EdgeId,
+        val internalId: EdgeId,
+        val exitId: EdgeId,
+    )
+
+    /** approach (5 cells) → internal path (3 cells, isIntersectionPath=true) → exit (5 cells). */
+    private fun singleInternalPathTopology(): IntersectionTopologyFixture {
+        val approachId = EdgeId("approach")
+        val internalId = EdgeId("internal")
+        val exitId = EdgeId("exit")
+        val intId = IntersectionId(TilePos(5, 0))
+
+        val srcOut = TopologyNode(NodeId("src_out"), IntersectionId(TilePos(0, 0)), CardinalDir.E, isInput = false)
+        val intInW = TopologyNode(NodeId("int_in_W"), intId, CardinalDir.W, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E"), intId, CardinalDir.E, isInput = false)
+        val dstIn = TopologyNode(NodeId("dst_in"), IntersectionId(TilePos(10, 0)), CardinalDir.W, isInput = true)
+
+        val approach = TopologyEdge(approachId, srcOut.id, intInW.id, 5, isIntersectionPath = false)
+        val internal = TopologyEdge(internalId, intInW.id, intOutE.id, 3, isIntersectionPath = true)
+        val exit = TopologyEdge(exitId, intOutE.id, dstIn.id, 5, isIntersectionPath = false)
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs = mapOf(CardinalDir.W to intInW.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id),
+            internalPaths = setOf(internalId),
+            phases = listOf(SignalPhase("p0", setOf(internalId), 70)),
+            conflicts = emptySet(),
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        return IntersectionTopologyFixture(
+            TopologyGraph(
+                nodes = mapOf(srcOut.id to srcOut, intInW.id to intInW, intOutE.id to intOutE, dstIn.id to dstIn),
+                edges = mapOf(approachId to approach, internalId to internal, exitId to exit),
+                intersections = mapOf(intId to intersection),
+            ),
+            approachId, internalId, exitId,
+        )
+    }
+
+    private data class DualApproachFixture(
+        val graph: TopologyGraph,
+        val internal1Id: EdgeId,
+        val internal2Id: EdgeId,
+        val exitId: EdgeId,
+    )
+
+    /**
+     * Two internal paths (W→E and N→E) from the same intersection, both exiting to one road edge.
+     * Supports the output-node conflict test: both paths lead to the same exit cells.
+     */
+    private fun dualInternalPathTopology(): DualApproachFixture {
+        val int1Id = EdgeId("internal_WE")
+        val int2Id = EdgeId("internal_NE")
+        val exitId = EdgeId("exit_E")
+        val intId = IntersectionId(TilePos(5, 5))
+
+        val intInW = TopologyNode(NodeId("int_in_W"), intId, CardinalDir.W, isInput = true)
+        val intInN = TopologyNode(NodeId("int_in_N"), intId, CardinalDir.N, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E"), intId, CardinalDir.E, isInput = false)
+        val dstE = TopologyNode(NodeId("dst_E"), IntersectionId(TilePos(10, 5)), CardinalDir.W, isInput = true)
+
+        val internal1 = TopologyEdge(int1Id, intInW.id, intOutE.id, 3, isIntersectionPath = true)
+        val internal2 = TopologyEdge(int2Id, intInN.id, intOutE.id, 3, isIntersectionPath = true)
+        val exit = TopologyEdge(exitId, intOutE.id, dstE.id, 5, isIntersectionPath = false)
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id),
+            internalPaths = setOf(int1Id, int2Id),
+            phases = listOf(SignalPhase("p0", setOf(int1Id, int2Id), 70)),
+            conflicts = emptySet(),
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        return DualApproachFixture(
+            TopologyGraph(
+                nodes = mapOf(intInW.id to intInW, intInN.id to intInN, intOutE.id to intOutE, dstE.id to dstE),
+                edges = mapOf(int1Id to internal1, int2Id to internal2, exitId to exit),
+                intersections = mapOf(intId to intersection),
+            ),
+            int1Id, int2Id, exitId,
+        )
+    }
+
+    private data class RoundaboutFixture(val graph: TopologyGraph, val ringId: EdgeId, val exitId: EdgeId)
+
+    /** Roundabout ring segment (isIntersectionPath=true, 6 cells) followed by an exit road edge. */
+    private fun roundaboutRingTopology(): RoundaboutFixture {
+        val ringId = EdgeId("ring")
+        val exitId = EdgeId("exit")
+        val intId = IntersectionId(TilePos(5, 5))
+
+        val intInW = TopologyNode(NodeId("int_in_W"), intId, CardinalDir.W, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E"), intId, CardinalDir.E, isInput = false)
+        val dstIn = TopologyNode(NodeId("dst_in"), IntersectionId(TilePos(10, 5)), CardinalDir.W, isInput = true)
+
+        val ring = TopologyEdge(ringId, intInW.id, intOutE.id, 6, isIntersectionPath = true)
+        val exit = TopologyEdge(exitId, intOutE.id, dstIn.id, 5, isIntersectionPath = false)
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs = mapOf(CardinalDir.W to intInW.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id),
+            internalPaths = setOf(ringId),
+            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            conflicts = emptySet(),
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        return RoundaboutFixture(
+            TopologyGraph(
+                nodes = mapOf(intInW.id to intInW, intOutE.id to intOutE, dstIn.id to dstIn),
+                edges = mapOf(ringId to ring, exitId to exit),
+                intersections = mapOf(intId to intersection),
+            ),
+            ringId, exitId,
+        )
+    }
 
     /** Synthetic topology with one road-lane edge bracketed by two stub intersections. */
     private fun singleEdgeTopology(edgeId: EdgeId, cellCount: Int): TopologyGraph {

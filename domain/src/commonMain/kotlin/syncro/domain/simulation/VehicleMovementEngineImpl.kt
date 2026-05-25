@@ -3,7 +3,6 @@ package syncro.domain.simulation
 import kotlin.random.Random
 import syncro.domain.city.CellPos
 import syncro.domain.city.EdgeId
-import syncro.domain.city.TopologyEdge
 import syncro.domain.city.TopologyGraph
 import syncro.domain.city.VehicleId
 import syncro.domain.persistence.SessionState
@@ -18,8 +17,7 @@ class VehicleMovementEngineImpl(
 
     override fun tick(state: SessionState, topology: TopologyGraph, random: Random): SessionState {
         // FR-012 (pre-pass): park any Moving vehicle whose current position is its destination
-        // entrance cell. This gives the vehicle one tick visible as Moving at the entrance before
-        // it is removed from traffic occupancy, matching the two-step arrival contract.
+        // entrance cell. One tick visible as Moving at the entrance before removal from occupancy.
         val stateAfterArrivals = parkArrivals(state, topology)
 
         val movingVehicles = stateAfterArrivals.vehicles.filter { it.state is VehicleState.Moving }
@@ -69,17 +67,13 @@ class VehicleMovementEngineImpl(
     ): MoveIntent {
         val moving = vehicle.state as VehicleState.Moving
 
-        // FR-003: cross-edge gap with optional destination-entrance cap on the final edge.
-        // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
-        // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
-        //       an already-accepted greenway in the same tick.
-        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology.edges)
+        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology)
 
         var v = moving.velocity
         if (v < vMaxInt && gap > v) v++                                       // 1. Acceleration
         if (gap <= v) v = gap                                                 // 2. Braking
         if (v > 0 && random.nextFloat() < config.dawdlingProbability) v -= 1  // 3. Dawdling
-        val target = advancePosition(moving.position, moving.remainingRoute, v, topology.edges) // 4. Movement
+        val target = advancePosition(moving.position, moving.remainingRoute, v, topology)  // 4. Movement
         return MoveIntent(target, v)
     }
 
@@ -126,12 +120,15 @@ class VehicleMovementEngineImpl(
             ),
         )
 
-    /** Walk forward along [remainingRoute] counting unoccupied cells. */
+    /**
+     * Walk forward along [remainingRoute] counting unoccupied cells (T019: uses full topology
+     * so intersection path edges are identified via [TopologyEdge.isIntersectionPath]).
+     */
     private fun computeGap(
         moving: VehicleState.Moving,
         destination: CellPos,
         occupancy: Set<CellPos>,
-        edges: Map<EdgeId, TopologyEdge>,
+        topology: TopologyGraph,
     ): Int {
         val route = moving.remainingRoute
         val horizon = vMaxInt + 1  // beyond vMax+1 the gap value no longer affects NS decisions
@@ -143,15 +140,22 @@ class VehicleMovementEngineImpl(
             // Cross to next edge if we've stepped off the current one.
             while (true) {
                 val edgeId = route.getOrNull(edgeIdx) ?: return gap
-                val edge = edges[edgeId] ?: return gap
+                val edge = topology.edges[edgeId] ?: return gap
                 if (cell < edge.cellCount) break
                 edgeIdx++
                 cell = 0
             }
             val edgeId = route[edgeIdx]
+            val edge = topology.edges[edgeId]!!
             val pos = CellPos(edgeId, cell)
             // FR-003: destination entrance cell caps gap on the final route edge.
             if (edgeIdx == route.size - 1 && pos == destination) return gap + 1
+            // FR-004: intersection admission decision point — cell 0 of each internal path.
+            if (edge.isIntersectionPath && cell == 0) {
+                // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
+                // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
+                //       an already-accepted greenway in the same tick.
+            }
             if (pos in occupancy) return gap
             gap++
             cell++
@@ -164,14 +168,14 @@ class VehicleMovementEngineImpl(
         start: CellPos,
         route: List<EdgeId>,
         distance: Int,
-        edges: Map<EdgeId, TopologyEdge>,
+        topology: TopologyGraph,
     ): CellPos {
         if (distance == 0) return start
         var edgeIdx = 0
         var cell = start.cell + distance
         while (true) {
             val edgeId = route[edgeIdx]
-            val edge = edges[edgeId]
+            val edge = topology.edges[edgeId]
                 ?: error("VehicleMovementEngine: route references missing edge $edgeId")
             if (cell < edge.cellCount) return CellPos(edgeId, cell)
             cell -= edge.cellCount
