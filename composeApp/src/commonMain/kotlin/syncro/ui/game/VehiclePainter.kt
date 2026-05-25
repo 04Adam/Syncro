@@ -1,0 +1,190 @@
+package syncro.ui.game
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import syncro.domain.city.TopologyGraph
+import syncro.domain.vehicle.VehicleState
+
+// Interpolated rendering frame for a single vehicle: world-space position in tile units
+// and screen-convention heading in radians (0 = +X, +π/2 = +Y).
+internal data class InterpolatedFrame(val x: Float, val y: Float, val heading: Float)
+
+// Renders an interpolated frame for one Moving→Moving vehicle transition.
+//
+// Phase 6 only handles vehicles that are Moving in both snapshots:
+//   - same-edge: cubic Hermite between the prev and next cell positions (FR-017)
+//   - cross-edge: split at t_cross = remainingCellsOnE1 / tickVelocity and apply Hermite
+//                 to each sub-segment (FR-017a)
+//
+// Phase 7 (T041, T042) extends this with arrival (next == null) and departure
+// (prev == null) animations.
+fun DrawScope.drawVehicle(
+    prevState: VehicleState.Moving?,
+    nextState: VehicleState.Moving?,
+    t: Float,
+    topology: TopologyGraph,
+    geometry: GeometryCache,
+    tileSizePx: Float,
+) {
+    if (prevState == null || nextState == null) return
+    val frame = interpolateVehicle(prevState, nextState, t, topology, geometry) ?: return
+    drawVehicleRect(frame, tileSizePx)
+}
+
+internal fun interpolateVehicle(
+    prev: VehicleState.Moving,
+    next: VehicleState.Moving,
+    t: Float,
+    topology: TopologyGraph,
+    geometry: GeometryCache,
+): InterpolatedFrame? {
+    val tc = t.coerceIn(0f, 1f)
+    if (prev.position.edgeId == next.position.edgeId) {
+        val edge = topology.edges[prev.position.edgeId] ?: return null
+        val geom = geometry.laneByEdge[edge.id] ?: return null
+        return sameEdgeHermite(
+            geom = geom,
+            prevCell = prev.position.cell,
+            nextCell = next.position.cell,
+            cellCount = edge.cellCount,
+            prevVelocity = prev.velocity,
+            nextVelocity = next.velocity,
+            t = tc,
+        )
+    }
+    val edgeFrom = topology.edges[prev.position.edgeId] ?: return null
+    val edgeTo = topology.edges[next.position.edgeId] ?: return null
+    val geomFrom = geometry.laneByEdge[edgeFrom.id] ?: return null
+    val geomTo = geometry.laneByEdge[edgeTo.id] ?: return null
+    return crossEdgeHermite(
+        geomFrom = geomFrom,
+        geomTo = geomTo,
+        prevCell = prev.position.cell,
+        nextCell = next.position.cell,
+        cellCountFrom = edgeFrom.cellCount,
+        cellCountTo = edgeTo.cellCount,
+        prevVelocity = prev.velocity,
+        nextVelocity = next.velocity,
+        t = tc,
+    )
+}
+
+internal fun sameEdgeHermite(
+    geom: LaneGeometry,
+    prevCell: Int,
+    nextCell: Int,
+    cellCount: Int,
+    prevVelocity: Int,
+    nextVelocity: Int,
+    t: Float,
+): InterpolatedFrame {
+    val progPrev = (prevCell + 0.5f) / cellCount
+    val progNext = (nextCell + 0.5f) / cellCount
+    val p0 = geom.interpolate(progPrev)
+    val p1 = geom.interpolate(progNext)
+    return hermitePoint(
+        x0 = p0.x, y0 = p0.y, h0 = p0.heading, v0 = prevVelocity,
+        x1 = p1.x, y1 = p1.y, h1 = p1.heading, v1 = nextVelocity,
+        t = t,
+    )
+}
+
+internal fun crossEdgeHermite(
+    geomFrom: LaneGeometry,
+    geomTo: LaneGeometry,
+    prevCell: Int,
+    nextCell: Int,
+    cellCountFrom: Int,
+    cellCountTo: Int,
+    prevVelocity: Int,
+    nextVelocity: Int,
+    t: Float,
+): InterpolatedFrame {
+    // remainingCellsOnE1 counts cells from `prevCell` (inclusive) to the end of E1.
+    // tickVelocity equals the NS cells moved this tick, derivable from cell positions.
+    val remainingCellsOnE1 = cellCountFrom - prevCell
+    val tickVelocity = remainingCellsOnE1 + nextCell
+    if (tickVelocity <= 0) {
+        val p = geomFrom.interpolate((prevCell + 0.5f) / cellCountFrom)
+        return InterpolatedFrame(p.x, p.y, p.heading)
+    }
+    val tCross = remainingCellsOnE1.toFloat() / tickVelocity.toFloat()
+    return if (t <= tCross) {
+        val tLocal = if (tCross <= 0f) 0f else t / tCross
+        val progPrev = (prevCell + 0.5f) / cellCountFrom
+        val p0 = geomFrom.interpolate(progPrev)
+        val pEnd = geomFrom.interpolate(1f)
+        hermitePoint(
+            x0 = p0.x, y0 = p0.y, h0 = p0.heading, v0 = prevVelocity,
+            x1 = pEnd.x, y1 = pEnd.y, h1 = pEnd.heading, v1 = tickVelocity,
+            t = tLocal,
+        )
+    } else {
+        val tLocal = if (tCross >= 1f) 1f else (t - tCross) / (1f - tCross)
+        val pStart = geomTo.interpolate(0f)
+        val progNext = (nextCell + 0.5f) / cellCountTo
+        val p1 = geomTo.interpolate(progNext)
+        hermitePoint(
+            x0 = pStart.x, y0 = pStart.y, h0 = pStart.heading, v0 = tickVelocity,
+            x1 = p1.x, y1 = p1.y, h1 = p1.heading, v1 = nextVelocity,
+            t = tLocal,
+        )
+    }
+}
+
+private fun hermitePoint(
+    x0: Float, y0: Float, h0: Float, v0: Int,
+    x1: Float, y1: Float, h1: Float, v1: Int,
+    t: Float,
+): InterpolatedFrame {
+    val scale = VehicleRenderConfig.VELOCITY_TO_TANGENT_SCALE
+    val m0 = v0 * scale
+    val m1 = v1 * scale
+    val t0x = m0 * cos(h0)
+    val t0y = m0 * sin(h0)
+    val t1x = m1 * cos(h1)
+    val t1y = m1 * sin(h1)
+
+    val t2 = t * t
+    val t3 = t2 * t
+    val h00 = 2f * t3 - 3f * t2 + 1f
+    val h10 = t3 - 2f * t2 + t
+    val h01 = -2f * t3 + 3f * t2
+    val h11 = t3 - t2
+    val x = h00 * x0 + h10 * t0x + h01 * x1 + h11 * t1x
+    val y = h00 * y0 + h10 * t0y + h01 * y1 + h11 * t1y
+
+    val dh00 = 6f * t2 - 6f * t
+    val dh10 = 3f * t2 - 4f * t + 1f
+    val dh01 = -6f * t2 + 6f * t
+    val dh11 = 3f * t2 - 2f * t
+    val dx = dh00 * x0 + dh10 * t0x + dh01 * x1 + dh11 * t1x
+    val dy = dh00 * y0 + dh10 * t0y + dh01 * y1 + dh11 * t1y
+
+    val heading = if (dx * dx + dy * dy < 1e-8f) lerpAngle(h0, h1, t) else atan2(dy, dx)
+    return InterpolatedFrame(x, y, heading)
+}
+
+// Phase 6 placeholder visual — a flat rounded rect. Phase 7 (T037–T040) layers the
+// drop shadow, headlights, and configurable colour on top of this base.
+private fun DrawScope.drawVehicleRect(frame: InterpolatedFrame, tileSizePx: Float) {
+    val length = VehicleRenderConfig.SCALE_TILES * tileSizePx
+    val width = length * 0.5f
+    val xPx = frame.x * tileSizePx
+    val yPx = frame.y * tileSizePx
+    val degrees = (frame.heading * (180.0 / PI)).toFloat()
+    rotate(degrees = degrees, pivot = Offset(xPx, yPx)) {
+        drawRect(
+            color = Color(0xFF4A90E2),
+            topLeft = Offset(xPx - length / 2f, yPx - width / 2f),
+            size = Size(length, width),
+        )
+    }
+}
