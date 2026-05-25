@@ -34,7 +34,7 @@ class VehicleDestinationSelectorTest {
     private val vehicleId      = VehicleId("v1")
 
     private fun building(id: BuildingId, type: BuildingType, col: Int, row: Int) =
-        Building(id, type, 0, emptyList(), setOf(TilePos(col, row)))
+        Building(id, type, emptyList(), setOf(TilePos(col, row)))
 
     // Buildings: origin near center; central Office near center; peripheral Office at far corner
     private val buildings = mapOf(

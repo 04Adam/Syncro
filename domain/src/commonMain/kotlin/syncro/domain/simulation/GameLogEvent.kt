@@ -19,6 +19,11 @@ sealed class GameLogEvent {
         val reason: SelectionFailureReason,
     ) : GameLogEvent()
 
+    data class DestinationReached(
+        val vehicleId: VehicleId,
+        val destinationBuildingId: BuildingId,
+    ) : GameLogEvent()
+
     data class DeparturePlanned(
         val vehicleId: VehicleId,
         val sourceBuildingId: BuildingId,
@@ -35,4 +40,11 @@ sealed class GameLogEvent {
 
     data object NoDealershipBuildingsWarning : GameLogEvent()
     data object NoResidentialBuildingsWarning : GameLogEvent()
+
+    data class DayPhaseChange(
+        val oldDayPhase: DayPhase,
+        val newDayPhase: DayPhase,
+    ) : GameLogEvent()
+
+    data class Message(val message: String) : GameLogEvent()
 }

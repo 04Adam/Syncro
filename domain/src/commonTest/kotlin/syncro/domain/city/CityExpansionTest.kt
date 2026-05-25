@@ -24,7 +24,6 @@ class CityExpansionTest {
             Building(
                 id                = newBuildingId,
                 type              = BuildingType.Office,
-                parkedVehicleCount = 0,
                 entrances         = listOf(entranceTile),
                 occupiedTiles     = setOf(newTilePos),
             )

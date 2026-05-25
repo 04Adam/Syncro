@@ -1,19 +1,41 @@
 package syncro.app.game
 
-import kotlinx.coroutines.test.runTest
-import syncro.domain.city.HardCodedCityGenerator
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.runTest
+import syncro.domain.city.HardCodedCityGenerator
+import syncro.domain.simulation.NoOpGameLogger
+import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.vehicle.VehicleDepartureScheduler
+import syncro.domain.vehicle.VehicleDestinationSelector
 
 class RenderFrameTest {
 
-    private val initialSession = initialSessionState(HardCodedCityGenerator())
-    private val engine = SimulationEngineImpl(RealGameClock(initialSession.time, initialSession.config))
+    private val cityGenerator = HardCodedCityGenerator()
+    private val initialSession = initialSessionState(cityGenerator)
+
+    private fun engine(scope: CoroutineScope): SimulationEngineImpl {
+        val config = initialSession.config
+        return SimulationEngineImpl(
+            clock = RealGameClock(initialSession.time, config),
+            orchestrator = DayCycleOrchestrator(cityGenerator, NoOpGameLogger, scope, config),
+            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
+            topology = initialSession.city.topology,
+            random = Random(0),
+            departureScheduler = VehicleDepartureScheduler(
+                destinationSelector = VehicleDestinationSelector(NoOpGameLogger, Random(0)),
+                logger = NoOpGameLogger,
+                random = Random(0),
+            ),
+        )
+    }
 
     @Test
     fun renderFrameInitialisedWithSentinel() = runTest {
-        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
         val frame = vm.renderFrame.value
         assertEquals(initialSession, frame.prevSnapshot)
         assertEquals(initialSession, frame.nextSnapshot)
@@ -24,7 +46,7 @@ class RenderFrameTest {
 
     @Test
     fun onTickUpdatesPrevAndNextSnapshot() = runTest {
-        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
         val session2 = initialSession.copy(isPaused = true)
         vm.onTick(session2, tickNs = 1_000_000L, tickIntervalNs = 16_666_667L)
         val frame = vm.renderFrame.value
@@ -35,7 +57,7 @@ class RenderFrameTest {
 
     @Test
     fun prevSnapshotEqualsPreviousNextSnapshot() = runTest {
-        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
         val session2 = initialSession.copy(isPaused = true)
         val session3 = initialSession.copy(isPaused = false)
         vm.onTick(session2, tickNs = 1_000_000L, tickIntervalNs = 16_666_667L)
@@ -48,7 +70,7 @@ class RenderFrameTest {
 
     @Test
     fun lastTickNsReflectsPassedTimestamp() = runTest {
-        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
         vm.onTick(initialSession, tickNs = 42_000_000L, tickIntervalNs = 16_666_667L)
         assertEquals(42_000_000L, vm.renderFrame.value.lastTickNs)
         vm.close()
@@ -56,7 +78,7 @@ class RenderFrameTest {
 
     @Test
     fun tickIntervalNsStoredDynamically() = runTest {
-        val vm = GameViewModel(engine, HardCodedCityGenerator(), initialSession, this)
+        val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
         vm.onTick(initialSession, tickNs = 100L, tickIntervalNs = 55_000_000L)
         assertEquals(55_000_000L, vm.renderFrame.value.tickIntervalNs)
         vm.close()

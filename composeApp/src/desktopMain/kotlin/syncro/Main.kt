@@ -2,10 +2,12 @@ package syncro
 
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import syncro.app.game.DayCycleOrchestrator
 import syncro.app.game.GameLoop
 import syncro.app.game.GameViewModel
 import syncro.app.game.RealGameClock
@@ -14,6 +16,9 @@ import syncro.app.game.initialSessionState
 import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
+import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.vehicle.VehicleDepartureScheduler
+import syncro.domain.vehicle.VehicleDestinationSelector
 import syncro.ui.game.GameScreen
 
 fun main() {
@@ -23,7 +28,25 @@ fun main() {
     val cityGenerator = HardCodedCityGenerator()
     val initialSession = initialSessionState(cityGenerator, config)
     val clock = RealGameClock(startTime = initialSession.time, config = config)
-    val engine = SimulationEngineImpl(clock = clock)
+    val orchestrator = DayCycleOrchestrator(
+        cityGenerator = cityGenerator,
+        logger = StderrGameLogger,
+        scope = scope,
+        config = config,
+    )
+    val random = Random(initialSession.randomSeed)
+    val engine = SimulationEngineImpl(
+        clock = clock,
+        orchestrator = orchestrator,
+        movementEngine = VehicleMovementEngineImpl(config, StderrGameLogger),
+        topology = initialSession.city.topology,
+        random = random,
+        departureScheduler = VehicleDepartureScheduler(
+            destinationSelector = VehicleDestinationSelector(StderrGameLogger, random),
+            logger = StderrGameLogger,
+            random = random,
+        ),
+    )
     val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope)
     val gameLoop = GameLoop(engine = engine, viewModel = viewModel)
     gameLoop.start(scope = scope, initialSession = initialSession)

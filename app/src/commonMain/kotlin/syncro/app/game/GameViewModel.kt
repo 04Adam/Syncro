@@ -1,5 +1,6 @@
 package syncro.app.game
 
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -29,6 +30,11 @@ class GameViewModel(
     initialSession: SessionState,
     private val scope: CoroutineScope,
 ) {
+    // Shared epoch for interpolation: GameLoop records lastTickNs relative to this mark,
+    // and GameScreen computes frameNs against the same mark so their difference is always
+    // a proper sub-tick duration rather than an arbitrary offset between two different clocks.
+    val epochMark: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow()
+
     private val _gameState = MutableStateFlow(initialSession.toGameState())
     val gameState: StateFlow<GameState> = _gameState.asStateFlow()
 

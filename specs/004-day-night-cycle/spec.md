@@ -91,8 +91,8 @@ CellPos, destinationBuildingId, and non-empty route; (c) each decision produces 
    produced and a `DepartureAborted` event is logged with reason `NO_ROUTE`.
 5. **Given** the current DayPhase is LATE_EVENING (`departureProbabilityPerBuilding` = 0.0),
    **When** the scheduler ticks, **Then** no building produces a `DepartureDecision` regardless
-   of parked vehicle count.
-6. **Given** a building has zero parked vehicles, **When** the scheduler evaluates it,
+   of how many vehicles are parked.
+6. **Given** a building has no vehicles in `parkedVehiclesByBuilding`, **When** the scheduler evaluates it,
    **Then** it is skipped entirely — no Bernoulli trial is performed and no event is logged.
 
 ---
@@ -518,7 +518,7 @@ first subsequent tick processes as EARLY_MORNING normally.
   for a departing vehicle, given its origin, the current day phase, the building registry,
   `GaussianSpatialMap`, a `Random` instance, and a `GameLogger`. Returns `BuildingId?`.
 - **VehicleDepartureScheduler**: A stateless domain component invoked once per simulation
-  tick. Takes the current `DayPhase`, all buildings with their parked vehicle counts, the
+  tick. Takes the current `DayPhase`, all buildings, the parked-vehicles-by-building map, the
   `TopologyGraph` (for exit cells and shortest path), a `VehicleDestinationSelector`,
   `Random`, and `GameLogger` as inputs. Produces zero or more `DepartureDecision` objects
   (one per building that passes its Bernoulli trial and completes all three planning steps).

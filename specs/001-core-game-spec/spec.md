@@ -465,7 +465,7 @@ counter stays at zero.
   feeds the HUD graph.
 - **UpgradeInventory**: The player's owned upgrades and current upgrade-currency balance.
   Intersection upgrades are keyed by `TilePos`.
-- **Building**: Occupies `BuildingPart` tiles on the grid. Tracks parked-vehicle count and
+- **Building**: Occupies `BuildingPart` tiles on the grid. Carries
   a list of entrance tiles and entrance cells (two distinct concepts):
   - **Entrance tile** (`TilePos`) — a neighbouring road tile where vehicles arrive or depart;
     produced by `CityGenerator` and stored directly in `Building.entrances`.

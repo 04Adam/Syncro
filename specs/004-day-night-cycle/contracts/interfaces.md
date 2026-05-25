@@ -81,7 +81,7 @@ fun schedule(
 
 **Invariants**:
 - At most one `DepartureDecision` per building per call.
-- Buildings with `parkedVehicleCount == 0` are skipped — no event logged, no trial performed.
+- Buildings absent from `parkedVehiclesByBuilding` (or with an empty list) are skipped — no event logged, no trial performed.
 - If `departureParams.departureProbabilityPerBuilding == 0.0`, no building produces a decision.
 - Logs exactly one event per building whose Bernoulli trial fires: either `DeparturePlanned` or `DepartureAborted`.
 - Holds no mutable state — output depends only on arguments.

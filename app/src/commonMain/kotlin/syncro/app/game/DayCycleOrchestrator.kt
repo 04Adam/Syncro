@@ -67,6 +67,7 @@ class DayCycleOrchestrator(
                 OrchestratorResult(upgraded, vehiclesToPark, emptyList())
             }
             newPhase != currentPhase -> {
+                logger.log(GameLogEvent.DayPhaseChange(currentPhase, newPhase))
                 currentPhase = newPhase
                 val updated = GameTourPhase.DaySimulation(newPhase)
                 _tourPhase.value = updated

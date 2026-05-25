@@ -32,7 +32,7 @@ class VehicleDepartureScheduler(
         val decisions = mutableListOf<DepartureDecision>()
 
         for ((buildingId, building) in buildings) {
-            if (building.parkedVehicleCount == 0) continue
+            if (parkedVehiclesByBuilding[buildingId].isNullOrEmpty()) continue
 
             if (random.nextFloat() >= departureParams.departureProbabilityPerBuilding) continue
 

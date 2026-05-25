@@ -12,12 +12,10 @@
 data class Building(
     val id: BuildingId,
     val type: BuildingType,
-    val parkedVehicleCount: Int,
     val entrances: List<CellPos>,
     val occupiedTiles: Set<TilePos>,        // NEW — all BuildingPart tile positions
 ) {
     init {
-        require(parkedVehicleCount >= 0) { "parkedVehicleCount must be non-negative" }
         require(occupiedTiles.isNotEmpty()) { "occupiedTiles must not be empty" }
     }
 }

@@ -351,7 +351,7 @@ class VehicleDepartureScheduler(
     fun schedule(
         dayPhase: DayPhase,
         departureParams: DepartureParameters,
-        buildings: Map<BuildingId, Building>,          // includes parkedVehicleCount
+        buildings: Map<BuildingId, Building>,
         parkedVehiclesByBuilding: Map<BuildingId, List<Vehicle>>,
         topology: TopologyGraph,
         typeWeights: Map<BuildingType, Float>,
@@ -361,7 +361,7 @@ class VehicleDepartureScheduler(
 }
 ```
 
-For each building with `parkedVehicleCount > 0`: run one Bernoulli trial with `p = departureParams.departureProbabilityPerBuilding`. On success, execute three-step plan (exit cell → destination → route). Produces at most one `DepartureDecision` per building per call. Holds no mutable state.
+For each building that has at least one entry in `parkedVehiclesByBuilding`: run one Bernoulli trial with `p = departureParams.departureProbabilityPerBuilding`. On success, execute three-step plan (exit cell → destination → route). Produces at most one `DepartureDecision` per building per call. Holds no mutable state.
 
 ---
 
@@ -462,7 +462,7 @@ City
   └── gaussianSpatialMap: GaussianSpatialMap  [NEW]
 
 VehicleDepartureScheduler (stateless, per-tick)
-  ├── reads: buildings (parkedVehicleCount), topology, gaussianMap, typeWeights
+  ├── reads: buildings (type/entrances), parkedVehiclesByBuilding, topology, gaussianMap, typeWeights
   ├── uses: VehicleDestinationSelector → BuildingId?
   └── produces: List<DepartureDecision>
 
