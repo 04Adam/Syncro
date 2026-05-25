@@ -1,13 +1,14 @@
 package syncro.ui.game
 
-// Tunable rendering constants for vehicles. Phase 7 extends this object with the
-// full visual-style set (shadow, headlights, colour) per FR-028 — for Phase 6 only
-// the Hermite tangent scale and a placeholder draw scale are needed.
-object VehicleRenderConfig {
-    // Scales NS velocity (cells/tick) into Hermite tangent magnitude (tile units / tick).
-    // Default 1.0 = neutral starting point per Decision 6 in research.md.
-    const val VELOCITY_TO_TANGENT_SCALE: Float = 1.0f
+import androidx.compose.ui.graphics.Color
 
-    // Vehicle visual length expressed as a fraction of tile size.
-    const val SCALE_TILES: Float = 0.40f
+object VehicleRenderConfig {
+    const val ASPECT_RATIO = 2.0f
+    const val CORNER_RADIUS_FRACTION = 0.2f
+    const val SHADOW_OFFSET_FRACTION = 0.08f
+    const val SHADOW_OPACITY = 0.35f
+    const val HEADLIGHT_RADIUS_FRACTION = 0.10f
+    const val SCALE_TILES = 0.40f
+    val DEFAULT_COLOR = Color(0xFF4A90E2.toInt())
+    const val VELOCITY_TO_TANGENT_SCALE = 1.0f
 }

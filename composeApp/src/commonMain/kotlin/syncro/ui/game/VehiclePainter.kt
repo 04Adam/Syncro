@@ -1,5 +1,6 @@
 package syncro.ui.game
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -172,19 +173,45 @@ private fun hermitePoint(
     return InterpolatedFrame(x, y, heading)
 }
 
-// Phase 6 placeholder visual — a flat rounded rect. Phase 7 (T037–T040) layers the
-// drop shadow, headlights, and configurable colour on top of this base.
 private fun DrawScope.drawVehicleRect(frame: InterpolatedFrame, tileSizePx: Float) {
     val length = VehicleRenderConfig.SCALE_TILES * tileSizePx
-    val width = length * 0.5f
+    val width = length / VehicleRenderConfig.ASPECT_RATIO
+    val cornerRadius = CornerRadius(width * VehicleRenderConfig.CORNER_RADIUS_FRACTION)
+    val shadowOffset = width * VehicleRenderConfig.SHADOW_OFFSET_FRACTION
+    val headlightRadius = width * VehicleRenderConfig.HEADLIGHT_RADIUS_FRACTION
     val xPx = frame.x * tileSizePx
     val yPx = frame.y * tileSizePx
     val degrees = (frame.heading * (180.0 / PI)).toFloat()
+    val bodyTopLeft = Offset(xPx - length / 2f, yPx - width / 2f)
+    val bodySize = Size(length, width)
+
     rotate(degrees = degrees, pivot = Offset(xPx, yPx)) {
-        drawRect(
-            color = Color(0xFF4A90E2),
-            topLeft = Offset(xPx - length / 2f, yPx - width / 2f),
-            size = Size(length, width),
+        // Drop shadow drawn before body (FR-026)
+        drawRoundRect(
+            color = Color.Black.copy(alpha = VehicleRenderConfig.SHADOW_OPACITY),
+            topLeft = Offset(bodyTopLeft.x + shadowOffset, bodyTopLeft.y + shadowOffset),
+            size = bodySize,
+            cornerRadius = cornerRadius,
+        )
+        // Vehicle body with rounded corners, 2:1 aspect ratio (FR-025)
+        drawRoundRect(
+            color = VehicleRenderConfig.DEFAULT_COLOR,
+            topLeft = bodyTopLeft,
+            size = bodySize,
+            cornerRadius = cornerRadius,
+        )
+        // Two headlight circles on the leading face (FR-027)
+        val headlightX = xPx + length / 2f - headlightRadius * 1.5f
+        val headlightSpread = width / 4f
+        drawCircle(
+            color = Color.White.copy(alpha = 0.9f),
+            radius = headlightRadius,
+            center = Offset(headlightX, yPx - headlightSpread),
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.9f),
+            radius = headlightRadius,
+            center = Offset(headlightX, yPx + headlightSpread),
         )
     }
 }

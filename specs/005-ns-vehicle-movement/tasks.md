@@ -164,10 +164,10 @@ animation finishes before the next tick. No vehicle appears or disappears instan
 
 ### Implementation for User Story 5
 
-- [ ] T037 [US5] Define `VehicleRenderConfig` constants object: `ASPECT_RATIO = 2.0f`, `CORNER_RADIUS_FRACTION`, `SHADOW_OFFSET_FRACTION`, `SHADOW_OPACITY`, `HEADLIGHT_RADIUS_FRACTION`, `SCALE_TILES`, `DEFAULT_COLOR`, `VELOCITY_TO_TANGENT_SCALE = 1.0f` in `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` (FR-028)
-- [ ] T038 [P] [US5] Implement vehicle rectangle drawing — filled rect, 2:1 aspect ratio, rounded corners, rotated to heading angle, centred on interpolated position in `VehiclePainter.kt` (FR-025)
-- [ ] T039 [P] [US5] Add drop shadow — offset filled rect at `SHADOW_OPACITY`, drawn before vehicle rect in `VehiclePainter.kt` (FR-026)
-- [ ] T040 [P] [US5] Add headlight circles — two small filled circles on the leading face, symmetrically placed relative to width axis in `VehiclePainter.kt` (FR-027)
+- [X] T037 [US5] Define `VehicleRenderConfig` constants object: `ASPECT_RATIO = 2.0f`, `CORNER_RADIUS_FRACTION`, `SHADOW_OFFSET_FRACTION`, `SHADOW_OPACITY`, `HEADLIGHT_RADIUS_FRACTION`, `SCALE_TILES`, `DEFAULT_COLOR`, `VELOCITY_TO_TANGENT_SCALE = 1.0f` in `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` (FR-028)
+- [X] T038 [P] [US5] Implement vehicle rectangle drawing — filled rect, 2:1 aspect ratio, rounded corners, rotated to heading angle, centred on interpolated position in `VehiclePainter.kt` (FR-025)
+- [X] T039 [P] [US5] Add drop shadow — offset filled rect at `SHADOW_OPACITY`, drawn before vehicle rect in `VehiclePainter.kt` (FR-026)
+- [X] T040 [P] [US5] Add headlight circles — two small filled circles on the leading face, symmetrically placed relative to width axis in `VehiclePainter.kt` (FR-027)
 - [ ] T041 [US5] Implement arrival animation in `VehiclePainter.kt` — vehicle in snapshot N-1 but absent in N: simultaneously rotate 90° toward `BuildingSideDirection` and fade opacity from 1.0 → 0.0 linearly over `t ∈ [0, 1]` (FR-029, FR-031)
 - [ ] T042 [US5] Implement departure animation in `VehiclePainter.kt` — vehicle absent in snapshot N-1 but present in N: simultaneously rotate 90° away from `BuildingSideDirection` and fade opacity from 0.0 → 1.0 linearly over `t ∈ [0, 1]` (FR-030, FR-031)
 - [ ] T043 [US5] Wire `VehicleLayer` into the main game Compose canvas alongside existing city tile rendering in `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt` (or the equivalent root game composable)
