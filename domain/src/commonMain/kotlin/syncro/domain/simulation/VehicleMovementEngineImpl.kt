@@ -1,0 +1,186 @@
+package syncro.domain.simulation
+
+import kotlin.random.Random
+import syncro.domain.city.CellPos
+import syncro.domain.city.EdgeId
+import syncro.domain.city.TopologyEdge
+import syncro.domain.city.TopologyGraph
+import syncro.domain.city.VehicleId
+import syncro.domain.persistence.SessionState
+import syncro.domain.vehicle.Vehicle
+import syncro.domain.vehicle.VehicleState
+
+class VehicleMovementEngineImpl(
+    private val config: BalanceConfig,
+) : VehicleMovementEngine {
+
+    private val vMaxInt: Int = config.vMax.toInt()
+
+    override fun tick(state: SessionState, topology: TopologyGraph, random: Random): SessionState {
+        // FR-012 (pre-pass): park any Moving vehicle whose current position is its destination
+        // entrance cell. This gives the vehicle one tick visible as Moving at the entrance before
+        // it is removed from traffic occupancy, matching the two-step arrival contract.
+        val stateAfterArrivals = parkArrivals(state, topology)
+
+        val movingVehicles = stateAfterArrivals.vehicles.filter { it.state is VehicleState.Moving }
+        if (movingVehicles.isEmpty()) return stateAfterArrivals
+
+        // FR-007: cell occupancy snapshot from tick N-1; every NS decision reads only this map.
+        val occupancy = HashSet<CellPos>(movingVehicles.size * 2)
+        for (v in movingVehicles) occupancy += (v.state as VehicleState.Moving).position
+
+        // Compute each vehicle's intended outcome (gap → NS rules → tentative new position).
+        val intents = HashMap<VehicleId, MoveIntent>(movingVehicles.size * 2)
+        for (v in movingVehicles) {
+            intents[v.id] = computeIntent(v, occupancy, topology, random)
+        }
+
+        // FR-006: output-node conflict resolution — when ≥ 2 vehicles target the same new CellPos,
+        // the lowest VehicleId.value proceeds; the rest stay put with velocity = 0.
+        val winners = resolveConflicts(intents)
+
+        val updated = stateAfterArrivals.vehicles.map { v ->
+            val intent = intents[v.id] ?: return@map v
+            val moving = v.state as VehicleState.Moving
+            if (v.id in winners) applyMove(v, moving, intent) else loseConflict(v, moving)
+        }
+        return stateAfterArrivals.copy(vehicles = updated)
+    }
+
+    /** Park any Moving vehicle already sitting on its destination entrance cell. */
+    private fun parkArrivals(state: SessionState, topology: TopologyGraph): SessionState {
+        var changed = false
+        val updated = state.vehicles.map { v ->
+            val moving = v.state as? VehicleState.Moving ?: return@map v
+            if (moving.position != v.currentDestination) return@map v
+            val buildingId = topology.entranceMap[moving.position] ?: return@map v
+            changed = true
+            v.copy(state = VehicleState.Parked(buildingId, dwellRemainingTicks = 0))
+        }
+        return if (changed) state.copy(vehicles = updated) else state
+    }
+
+    /** Apply the four NS steps from FR-002 and pick the vehicle's tentative destination cell. */
+    private fun computeIntent(
+        vehicle: Vehicle,
+        occupancy: Set<CellPos>,
+        topology: TopologyGraph,
+        random: Random,
+    ): MoveIntent {
+        val moving = vehicle.state as VehicleState.Moving
+
+        // FR-003: cross-edge gap with optional destination-entrance cap on the final edge.
+        // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
+        // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
+        //       an already-accepted greenway in the same tick.
+        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology.edges)
+
+        var v = moving.velocity
+        if (v < vMaxInt && gap > v) v++                                       // 1. Acceleration
+        if (gap <= v) v = gap                                                 // 2. Braking
+        if (v > 0 && random.nextFloat() < config.dawdlingProbability) v -= 1  // 3. Dawdling
+        val target = advancePosition(moving.position, moving.remainingRoute, v, topology.edges) // 4. Movement
+        return MoveIntent(target, v)
+    }
+
+    private fun resolveConflicts(intents: Map<VehicleId, MoveIntent>): Set<VehicleId> {
+        val byCell = HashMap<CellPos, MutableList<VehicleId>>(intents.size)
+        for ((id, intent) in intents) {
+            byCell.getOrPut(intent.targetPos) { mutableListOf() }.add(id)
+        }
+        val winners = HashSet<VehicleId>(intents.size)
+        for ((_, ids) in byCell) {
+            winners += if (ids.size == 1) ids[0] else ids.minBy { it.value }
+        }
+        return winners
+    }
+
+    private fun applyMove(
+        vehicle: Vehicle,
+        moving: VehicleState.Moving,
+        intent: MoveIntent,
+    ): Vehicle {
+        val advanced = intent.targetPos != moving.position
+
+        // FR-001a: drop consumed edges from the head as topology nodes are crossed.
+        val newRoute = if (intent.targetPos.edgeId == moving.remainingRoute.first()) {
+            moving.remainingRoute
+        } else {
+            moving.remainingRoute.dropWhile { it != intent.targetPos.edgeId }
+        }
+        return vehicle.copy(
+            state = VehicleState.Moving(
+                position = intent.targetPos,
+                velocity = intent.velocity,
+                stationaryTicks = if (advanced) 0 else moving.stationaryTicks + 1,
+                remainingRoute = newRoute,
+            ),
+        )
+    }
+
+    private fun loseConflict(vehicle: Vehicle, moving: VehicleState.Moving): Vehicle =
+        vehicle.copy(
+            state = moving.copy(
+                velocity = 0,
+                stationaryTicks = moving.stationaryTicks + 1,
+            ),
+        )
+
+    /** Walk forward along [remainingRoute] counting unoccupied cells. */
+    private fun computeGap(
+        moving: VehicleState.Moving,
+        destination: CellPos,
+        occupancy: Set<CellPos>,
+        edges: Map<EdgeId, TopologyEdge>,
+    ): Int {
+        val route = moving.remainingRoute
+        val horizon = vMaxInt + 1  // beyond vMax+1 the gap value no longer affects NS decisions
+        var gap = 0
+        var edgeIdx = 0
+        var cell = moving.position.cell + 1
+
+        while (gap < horizon) {
+            // Cross to next edge if we've stepped off the current one.
+            while (true) {
+                val edgeId = route.getOrNull(edgeIdx) ?: return gap
+                val edge = edges[edgeId] ?: return gap
+                if (cell < edge.cellCount) break
+                edgeIdx++
+                cell = 0
+            }
+            val edgeId = route[edgeIdx]
+            val pos = CellPos(edgeId, cell)
+            // FR-003: destination entrance cell caps gap on the final route edge.
+            if (edgeIdx == route.size - 1 && pos == destination) return gap + 1
+            if (pos in occupancy) return gap
+            gap++
+            cell++
+        }
+        return gap
+    }
+
+    /** Advance [distance] cells forward from [start] along [route], crossing edges as needed. */
+    private fun advancePosition(
+        start: CellPos,
+        route: List<EdgeId>,
+        distance: Int,
+        edges: Map<EdgeId, TopologyEdge>,
+    ): CellPos {
+        if (distance == 0) return start
+        var edgeIdx = 0
+        var cell = start.cell + distance
+        while (true) {
+            val edgeId = route[edgeIdx]
+            val edge = edges[edgeId]
+                ?: error("VehicleMovementEngine: route references missing edge $edgeId")
+            if (cell < edge.cellCount) return CellPos(edgeId, cell)
+            cell -= edge.cellCount
+            edgeIdx++
+            check(edgeIdx < route.size) {
+                "VehicleMovementEngine: vehicle ran off end of route at edge ${edge.id}"
+            }
+        }
+    }
+
+    private data class MoveIntent(val targetPos: CellPos, val velocity: Int)
+}

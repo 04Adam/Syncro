@@ -54,18 +54,18 @@ share a cell; lead vehicle reaches the far end in the predicted tick.
 
 > Write these tests **first** and confirm they **fail** before implementing T009–T014.
 
-- [ ] T006 [P] [US1] Write deterministic 20-tick straight-corridor test: fixed seed, 6 vehicles, assert exact cell-position sequences per FR-033 in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
-- [ ] T007 [P] [US1] Write cell-exclusivity invariant test: assert no two vehicles occupy the same cell after every tick across 50 varied seeds per FR-032 in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
-- [ ] T008 [P] [US1] Write arrival deceleration test: vehicle on final route edge gaps to entrance cell, arrives without overshoot, transitions to `Parked` on the correct tick in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
+- [X] T006 [P] [US1] Write deterministic 20-tick straight-corridor test: fixed seed, 6 vehicles, assert exact cell-position sequences per FR-033 in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
+- [X] T007 [P] [US1] Write cell-exclusivity invariant test: assert no two vehicles occupy the same cell after every tick across 50 varied seeds per FR-032 in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
+- [X] T008 [P] [US1] Write arrival deceleration test: vehicle on final route edge gaps to entrance cell, arrives without overshoot, transitions to `Parked` on the correct tick in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
 
 ### Implementation for User Story 1
 
-- [ ] T009 [US1] Define `VehicleMovementEngine` interface (`fun tick(state, topology, random): SessionState`) in `domain/src/commonMain/kotlin/syncro/domain/simulation/VehicleMovementEngine.kt`
-- [ ] T010 [US1] Implement cross-edge gap computation in `VehicleMovementEngineImpl` — look ahead along `remainingRoute` edges using `topology.cellPosIndex`; terminate at first occupied cell, blocked node boundary, or destination entrance cell (FR-003) in `domain/src/commonMain/kotlin/syncro/domain/simulation/VehicleMovementEngineImpl.kt`
-- [ ] T011 [US1] Implement NS four-step pass (acceleration capped by `BalanceConfig.vMax`, braking to gap, dawdling with `dawdlingProbability`, advance) in `VehicleMovementEngineImpl.kt` (FR-002)
-- [ ] T012 [US1] Implement atomic simultaneous-pass guarantee — collect all new positions from tick N-1 state before mutating; no vehicle's tick-N position depends on another vehicle's tick-N move (FR-007) in `VehicleMovementEngineImpl.kt`
-- [ ] T013 [US1] Implement vehicle advance across edges — update `position` and drop consumed head from `remainingRoute` when crossing a topology node in `VehicleMovementEngineImpl.kt` (FR-001a, FR-005)
-- [ ] T014 [US1] Implement arrival detection — after each advance check `topology.entranceMap`; transition vehicle to `Parked(buildingId, dwellRemainingTicks = 0)` and remove it from topology occupancy when position matches entrance cell (FR-012) in `VehicleMovementEngineImpl.kt`
+- [X] T009 [US1] Define `VehicleMovementEngine` interface (`fun tick(state, topology, random): SessionState`) in `domain/src/commonMain/kotlin/syncro/domain/simulation/VehicleMovementEngine.kt`
+- [X] T010 [US1] Implement cross-edge gap computation in `VehicleMovementEngineImpl` — look ahead along `remainingRoute` edges using `topology.cellPosIndex`; terminate at first occupied cell, blocked node boundary, or destination entrance cell (FR-003) in `domain/src/commonMain/kotlin/syncro/domain/simulation/VehicleMovementEngineImpl.kt`
+- [X] T011 [US1] Implement NS four-step pass (acceleration capped by `BalanceConfig.vMax`, braking to gap, dawdling with `dawdlingProbability`, advance) in `VehicleMovementEngineImpl.kt` (FR-002)
+- [X] T012 [US1] Implement atomic simultaneous-pass guarantee — collect all new positions from tick N-1 state before mutating; no vehicle's tick-N position depends on another vehicle's tick-N move (FR-007) in `VehicleMovementEngineImpl.kt`
+- [X] T013 [US1] Implement vehicle advance across edges — update `position` and drop consumed head from `remainingRoute` when crossing a topology node in `VehicleMovementEngineImpl.kt` (FR-001a, FR-005)
+- [X] T014 [US1] Implement arrival detection — after each advance check `topology.entranceMap`; transition vehicle to `Parked(buildingId, dwellRemainingTicks = 0)` and remove it from topology occupancy when position matches entrance cell (FR-012) in `VehicleMovementEngineImpl.kt`
 
 **Checkpoint**: `./gradlew :domain:check` passes. T006 deterministic test produces exact expected sequences.
 
