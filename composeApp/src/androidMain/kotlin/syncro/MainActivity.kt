@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
+import kotlin.random.Random
+import syncro.app.game.DayCycleOrchestrator
 import syncro.app.game.GameLoop
 import syncro.app.game.GameViewModel
 import syncro.app.game.RealGameClock
@@ -12,6 +14,8 @@ import syncro.app.game.initialSessionState
 import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
+import syncro.domain.simulation.NoOpGameLogger
+import syncro.domain.simulation.VehicleMovementEngineImpl
 import syncro.ui.game.GameScreen
 
 class MainActivity : ComponentActivity() {
@@ -27,7 +31,19 @@ class MainActivity : ComponentActivity() {
         val cityGenerator = HardCodedCityGenerator()
         val initialSession = initialSessionState(cityGenerator, config)
         val clock = RealGameClock(startTime = initialSession.time, config = config)
-        val engine = SimulationEngineImpl(clock = clock)
+        val orchestrator = DayCycleOrchestrator(
+            cityGenerator = cityGenerator,
+            logger = NoOpGameLogger,
+            scope = lifecycleScope,
+            config = config,
+        )
+        val engine = SimulationEngineImpl(
+            clock = clock,
+            orchestrator = orchestrator,
+            movementEngine = VehicleMovementEngineImpl(config),
+            topology = initialSession.city.topology,
+            random = Random(initialSession.randomSeed),
+        )
         viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope)
         gameLoop = GameLoop(engine = engine, viewModel = viewModel)
         gameLoop.start(scope = lifecycleScope, initialSession = initialSession)

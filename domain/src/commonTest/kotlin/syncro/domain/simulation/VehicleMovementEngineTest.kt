@@ -186,6 +186,36 @@ class VehicleMovementEngineTest {
         )
     }
 
+    // ── T021: stationaryTicks lifecycle (FR-014, FR-015) ─────────────────────
+
+    @Test
+    fun stationaryTicksIncrementsEachBlockedTickAndResetsOnFirstAdvance() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val edgeId = EdgeId("blocked_edge")
+        val topology = singleEdgeTopology(edgeId, cellCount = 100)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+
+        val blocker = movingVehicle("blocker", CellPos(edgeId, 10), velocity = 0, route = listOf(edgeId))
+        var blocked = movingVehicle("blocked", CellPos(edgeId, 9), velocity = 3, route = listOf(edgeId))
+
+        // Fresh blocker each iteration keeps it at cell 10, maintaining gap = 0 for blocked.
+        repeat(5) { tick ->
+            val result = engine.tick(sessionWith(listOf(blocked, blocker), config), topology, Random(0))
+            blocked = result.vehicles.first { it.id.value == "blocked" }
+            val ms = blocked.state as VehicleState.Moving
+            assertEquals(tick + 1, ms.stationaryTicks, "stationaryTicks after ${tick + 1} blocked ticks")
+            assertEquals(0, ms.velocity, "velocity must be 0 when blocked at tick ${tick + 1}")
+            assertEquals(CellPos(edgeId, 9), ms.position, "position must not change when blocked")
+        }
+
+        // Remove the blocker — vehicle must resume and reset stationaryTicks on the first advance.
+        val result = engine.tick(sessionWith(listOf(blocked), config), topology, Random(0))
+        val unblocked = result.vehicles.single().state as VehicleState.Moving
+        assertTrue(unblocked.position.cell > 9, "position must advance after unblocking")
+        assertEquals(0, unblocked.stationaryTicks, "stationaryTicks must reset to 0 on first advance")
+        assertTrue(unblocked.velocity > 0, "velocity must be positive after unblocking")
+    }
+
     // ── T015: intersection admission (FR-004) ─────────────────────────────────
 
     @Test

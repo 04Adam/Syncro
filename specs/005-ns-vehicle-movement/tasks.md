@@ -109,15 +109,15 @@ every tick and `velocity = 0` persists. Unblock → vehicle resumes next tick an
 
 ### Tests for User Story 3
 
-- [ ] T021 [P] [US3] Write stationaryTicks lifecycle test — vehicle blocked N ticks then unblocked; assert counter increments per blocked tick and resets to 0 on the first advance tick in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
-- [ ] T022 [P] [US3] Write `isGridlocked()` threshold test — construct session with exactly 60% of vehicles at `stationaryTicks = gridlockVehicleThresholdTicks`; assert `isGridlocked()` returns `true` in `app/src/commonTest/kotlin/syncro/app/game/SimulationEngineImplTest.kt`
+- [X] T021 [P] [US3] Write stationaryTicks lifecycle test — vehicle blocked N ticks then unblocked; assert counter increments per blocked tick and resets to 0 on the first advance tick in `domain/src/commonTest/kotlin/syncro/domain/simulation/VehicleMovementEngineTest.kt`
+- [X] T022 [P] [US3] Write `isGridlocked()` threshold test — construct session with exactly 60% of vehicles at `stationaryTicks = gridlockVehicleThresholdTicks`; assert `isGridlocked()` returns `true` in `app/src/commonTest/kotlin/syncro/app/game/SimulationEngineImplTest.kt`
 
 ### Implementation for User Story 3
 
-- [ ] T023 [US3] Implement `stationaryTicks` increment and reset logic in `VehicleMovementEngineImpl.kt` — increment by 1 when vehicle does not advance; reset to 0 when vehicle advances ≥ 1 cell (FR-014, FR-015)
-- [ ] T024 [US3] Implement `SimulationEngine.isGridlocked()` in `app/src/commonMain/kotlin/syncro/app/game/SimulationEngineImpl.kt` — filter active Moving vehicles; count those with `stationaryTicks ≥ config.gridlockVehicleThresholdTicks`; return true when fraction ≥ `config.gridlockCityThresholdPercent`
-- [ ] T025 [US3] Expand `SimulationEngineImpl.tick()` in `SimulationEngineImpl.kt`: (1) call `DayCycleOrchestrator.onTick()`, apply `vehiclesToPark` + `vehiclesToCreate` to session state, (2) call `VehicleMovementEngine.tick()` on the updated state — enforcing FR-035 ordering (FR-013 same-tick departure participation)
-- [ ] T026 [US3] Inject `VehicleMovementEngine`, `DayCycleOrchestrator`, `TopologyGraph`, and `Random` into `SimulationEngineImpl` constructor; update all construction sites in `app/` (e.g., dependency injection / factory in `app/src/commonMain/kotlin/syncro/app/game/`)
+- [X] T023 [US3] Implement `stationaryTicks` increment and reset logic in `VehicleMovementEngineImpl.kt` — increment by 1 when vehicle does not advance; reset to 0 when vehicle advances ≥ 1 cell (FR-014, FR-015)
+- [X] T024 [US3] Implement `SimulationEngine.isGridlocked()` in `app/src/commonMain/kotlin/syncro/app/game/SimulationEngineImpl.kt` — filter active Moving vehicles; count those with `stationaryTicks ≥ config.gridlockVehicleThresholdTicks`; return true when fraction ≥ `config.gridlockCityThresholdPercent`
+- [X] T025 [US3] Expand `SimulationEngineImpl.tick()` in `SimulationEngineImpl.kt`: (1) call `DayCycleOrchestrator.onTick()`, apply `vehiclesToPark` + `vehiclesToCreate` to session state, (2) call `VehicleMovementEngine.tick()` on the updated state — enforcing FR-035 ordering (FR-013 same-tick departure participation)
+- [X] T026 [US3] Inject `VehicleMovementEngine`, `DayCycleOrchestrator`, `TopologyGraph`, and `Random` into `SimulationEngineImpl` constructor; update all construction sites in `app/` (e.g., dependency injection / factory in `app/src/commonMain/kotlin/syncro/app/game/`)
 
 **Checkpoint**: `./gradlew :app:check` passes. Desktop app game loop produces visible vehicle movement in logs/debug output.
 
