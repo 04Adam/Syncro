@@ -17,15 +17,6 @@ import syncro.domain.vehicle.VehicleState
 // and screen-convention heading in radians (0 = +X, +π/2 = +Y).
 internal data class InterpolatedFrame(val x: Float, val y: Float, val heading: Float)
 
-// Renders an interpolated frame for one Moving→Moving vehicle transition.
-//
-// Phase 6 only handles vehicles that are Moving in both snapshots:
-//   - same-edge: cubic Hermite between the prev and next cell positions (FR-017)
-//   - cross-edge: split at t_cross = remainingCellsOnE1 / tickVelocity and apply Hermite
-//                 to each sub-segment (FR-017a)
-//
-// Phase 7 (T041, T042) extends this with arrival (next == null) and departure
-// (prev == null) animations.
 fun DrawScope.drawVehicle(
     prevState: VehicleState.Moving?,
     nextState: VehicleState.Moving?,
@@ -34,9 +25,46 @@ fun DrawScope.drawVehicle(
     geometry: GeometryCache,
     tileSizePx: Float,
 ) {
-    if (prevState == null || nextState == null) return
-    val frame = interpolateVehicle(prevState, nextState, t, topology, geometry) ?: return
-    drawVehicleRect(frame, tileSizePx)
+    val halfTurn = (PI / 2.0).toFloat()
+    when {
+        prevState != null && nextState != null -> {
+            val frame = interpolateVehicle(prevState, nextState, t, topology, geometry) ?: return
+            drawVehicleRect(frame, tileSizePx, alpha = 1f)
+        }
+        prevState != null && nextState == null -> {
+            // Arrival (FR-029, FR-031): fade out and rotate 90° toward building side over t ∈ [0,1].
+            val frame = frameForSingleState(prevState, topology, geometry) ?: return
+            val side = geometry.buildingSideByEntrance[prevState.position]
+            val rotSign = if (side == BuildingSideDirection.RIGHT) 1f else -1f
+            drawVehicleRect(
+                frame = InterpolatedFrame(frame.x, frame.y, frame.heading + rotSign * halfTurn * t),
+                tileSizePx = tileSizePx,
+                alpha = 1f - t,
+            )
+        }
+        prevState == null && nextState != null -> {
+            // Departure (FR-030, FR-031): fade in and rotate 90° away from building side over t ∈ [0,1].
+            val frame = frameForSingleState(nextState, topology, geometry) ?: return
+            val side = geometry.buildingSideByEntrance[nextState.position]
+            val rotSign = if (side == BuildingSideDirection.RIGHT) 1f else -1f
+            drawVehicleRect(
+                frame = InterpolatedFrame(frame.x, frame.y, frame.heading - rotSign * halfTurn * (1f - t)),
+                tileSizePx = tileSizePx,
+                alpha = t,
+            )
+        }
+    }
+}
+
+private fun frameForSingleState(
+    state: VehicleState.Moving,
+    topology: TopologyGraph,
+    geometry: GeometryCache,
+): InterpolatedFrame? {
+    val edge = topology.edges[state.position.edgeId] ?: return null
+    val geom = geometry.laneByEdge[edge.id] ?: return null
+    val p = geom.interpolate((state.position.cell + 0.5f) / edge.cellCount)
+    return InterpolatedFrame(p.x, p.y, p.heading)
 }
 
 internal fun interpolateVehicle(
@@ -173,7 +201,7 @@ private fun hermitePoint(
     return InterpolatedFrame(x, y, heading)
 }
 
-private fun DrawScope.drawVehicleRect(frame: InterpolatedFrame, tileSizePx: Float) {
+private fun DrawScope.drawVehicleRect(frame: InterpolatedFrame, tileSizePx: Float, alpha: Float = 1f) {
     val length = VehicleRenderConfig.SCALE_TILES * tileSizePx
     val width = length / VehicleRenderConfig.ASPECT_RATIO
     val cornerRadius = CornerRadius(width * VehicleRenderConfig.CORNER_RADIUS_FRACTION)
@@ -186,30 +214,27 @@ private fun DrawScope.drawVehicleRect(frame: InterpolatedFrame, tileSizePx: Floa
     val bodySize = Size(length, width)
 
     rotate(degrees = degrees, pivot = Offset(xPx, yPx)) {
-        // Drop shadow drawn before body (FR-026)
         drawRoundRect(
-            color = Color.Black.copy(alpha = VehicleRenderConfig.SHADOW_OPACITY),
+            color = Color.Black.copy(alpha = VehicleRenderConfig.SHADOW_OPACITY * alpha),
             topLeft = Offset(bodyTopLeft.x + shadowOffset, bodyTopLeft.y + shadowOffset),
             size = bodySize,
             cornerRadius = cornerRadius,
         )
-        // Vehicle body with rounded corners, 2:1 aspect ratio (FR-025)
         drawRoundRect(
-            color = VehicleRenderConfig.DEFAULT_COLOR,
+            color = VehicleRenderConfig.DEFAULT_COLOR.copy(alpha = alpha),
             topLeft = bodyTopLeft,
             size = bodySize,
             cornerRadius = cornerRadius,
         )
-        // Two headlight circles on the leading face (FR-027)
         val headlightX = xPx + length / 2f - headlightRadius * 1.5f
         val headlightSpread = width / 4f
         drawCircle(
-            color = Color.White.copy(alpha = 0.9f),
+            color = Color.White.copy(alpha = 0.9f * alpha),
             radius = headlightRadius,
             center = Offset(headlightX, yPx - headlightSpread),
         )
         drawCircle(
-            color = Color.White.copy(alpha = 0.9f),
+            color = Color.White.copy(alpha = 0.9f * alpha),
             radius = headlightRadius,
             center = Offset(headlightX, yPx + headlightSpread),
         )

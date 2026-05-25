@@ -2,6 +2,7 @@ package syncro.ui.game
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,61 +81,72 @@ fun GameScreen(viewModel: GameViewModel) {
     val alpha = ((frameNs - renderFrame.lastTickNs).toDouble() / renderFrame.tickIntervalNs.toDouble())
         .coerceIn(0.0, 1.0).toFloat()
 
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollZoom { scrollY, mousePos ->
-                val rawZoom = (1f - scrollY * SCROLL_ZOOM_SPEED).coerceAtLeast(0.1f)
-                val old = viewportState.value
-                // Clamp scale first, then derive offset from the *effective* zoom so the
-                // camera never drifts when scale is already at its minimum or maximum.
-                val scaleClamped = ViewportTransform(old.offsetX, old.offsetY, old.scale * rawZoom)
-                    .clamp(canvasSize, cityTileBounds, tileSizePx)
-                val effectiveZoom = scaleClamped.scale / old.scale
-                val newOffsetX = mousePos.x * (1f - effectiveZoom) + old.offsetX * effectiveZoom
-                val newOffsetY = mousePos.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom
-                viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
-                    .clamp(canvasSize, cityTileBounds, tileSizePx)
-            }
-            .pointerInput(city) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollZoom { scrollY, mousePos ->
+                    val rawZoom = (1f - scrollY * SCROLL_ZOOM_SPEED).coerceAtLeast(0.1f)
                     val old = viewportState.value
-                    val scaleClamped = ViewportTransform(old.offsetX, old.offsetY, old.scale * zoom)
+                    // Clamp scale first, then derive offset from the *effective* zoom so the
+                    // camera never drifts when scale is already at its minimum or maximum.
+                    val scaleClamped = ViewportTransform(old.offsetX, old.offsetY, old.scale * rawZoom)
                         .clamp(canvasSize, cityTileBounds, tileSizePx)
                     val effectiveZoom = scaleClamped.scale / old.scale
-                    val newOffsetX = centroid.x * (1f - effectiveZoom) + old.offsetX * effectiveZoom + pan.x
-                    val newOffsetY = centroid.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom + pan.y
+                    val newOffsetX = mousePos.x * (1f - effectiveZoom) + old.offsetX * effectiveZoom
+                    val newOffsetY = mousePos.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom
                     viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
                         .clamp(canvasSize, cityTileBounds, tileSizePx)
                 }
-            },
-    ) {
-        canvasSize = size
+                .pointerInput(city) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val old = viewportState.value
+                        val scaleClamped = ViewportTransform(old.offsetX, old.offsetY, old.scale * zoom)
+                            .clamp(canvasSize, cityTileBounds, tileSizePx)
+                        val effectiveZoom = scaleClamped.scale / old.scale
+                        val newOffsetX = centroid.x * (1f - effectiveZoom) + old.offsetX * effectiveZoom + pan.x
+                        val newOffsetY = centroid.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom + pan.y
+                        viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
+                            .clamp(canvasSize, cityTileBounds, tileSizePx)
+                    }
+                },
+        ) {
+            canvasSize = size
 
-        // Initialise viewport on first valid canvas size (scale=0 sentinel)
-        if (viewport.scale == 0f) {
-            if (size.width > 0f && size.height > 0f) {
-                viewportState.value = ViewportTransform.fitCity(cityTileBounds, size)
+            // Initialise viewport on first valid canvas size (scale=0 sentinel)
+            if (viewport.scale == 0f) {
+                if (size.width > 0f && size.height > 0f) {
+                    viewportState.value = ViewportTransform.fitCity(cityTileBounds, size)
+                }
+                return@Canvas
             }
-            return@Canvas
+
+            drawRect(color = CityPalette.Background)
+
+            withTransform({
+                translate(viewport.offsetX, viewport.offsetY)
+                scale(viewport.scale, viewport.scale, pivot = Offset.Zero)
+            }) {
+                for ((pos, type) in city.tiles) {
+                    if (type == TileType.BuildingPart || type == TileType.Empty) continue
+                    val topLeft = Offset(pos.col * tileSizePx, pos.row * tileSizePx)
+                    drawTile(type, topLeft, tileSizePx, alpha = alpha)
+                }
+
+                for (building in city.buildings.values) {
+                    val rect = buildingRects[building.id] ?: continue
+                    drawBuilding(rect, building.type, alpha = alpha)
+                }
+            }
         }
 
-        drawRect(color = CityPalette.Background)
-
-        withTransform({
-            translate(viewport.offsetX, viewport.offsetY)
-            scale(viewport.scale, viewport.scale, pivot = Offset.Zero)
-        }) {
-            for ((pos, type) in city.tiles) {
-                if (type == TileType.BuildingPart || type == TileType.Empty) continue
-                val topLeft = Offset(pos.col * tileSizePx, pos.row * tileSizePx)
-                drawTile(type, topLeft, tileSizePx, alpha = alpha)
-            }
-
-            for (building in city.buildings.values) {
-                val rect = buildingRects[building.id] ?: continue
-                drawBuilding(rect, building.type, alpha = alpha)
-            }
+        // Vehicle layer rendered on top of city tiles (T043, FR-016)
+        if (viewport.scale > 0f) {
+            VehicleLayer(
+                viewModel = viewModel,
+                viewport = viewport,
+                frameNs = frameNs,
+            )
         }
     }
 }
