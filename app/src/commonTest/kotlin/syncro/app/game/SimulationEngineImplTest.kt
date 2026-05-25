@@ -65,7 +65,7 @@ class SimulationEngineImplTest {
                 scope = scope,
                 config = config,
             ),
-            movementEngine = VehicleMovementEngineImpl(config),
+            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
             topology = session.city.topology,
             random = Random(0),
         )

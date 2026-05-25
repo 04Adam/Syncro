@@ -20,7 +20,7 @@ class RenderFrameTest {
         return SimulationEngineImpl(
             clock = RealGameClock(initialSession.time, config),
             orchestrator = DayCycleOrchestrator(cityGenerator, NoOpGameLogger, scope, config),
-            movementEngine = VehicleMovementEngineImpl(config),
+            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
             topology = initialSession.city.topology,
             random = Random(0),
         )

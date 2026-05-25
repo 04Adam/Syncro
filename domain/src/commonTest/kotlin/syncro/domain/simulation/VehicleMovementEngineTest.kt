@@ -51,7 +51,7 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val edgeId = EdgeId("corridor_E1")
         val topology = singleEdgeTopology(edgeId, cellCount = 120)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         // Six vehicles spaced one cell apart (gap=1) on a long single edge.
         // Initial: positions [10, 8, 6, 4, 2, 0], all velocity=1.
@@ -104,7 +104,7 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0.1f, vMax = 5f)
         val edgeId = EdgeId("invariant_E1")
         val topology = singleEdgeTopology(edgeId, cellCount = 200)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         // 12 vehicles tightly packed; dawdling can create varied dynamics.
         val initialCells = listOf(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22)
@@ -142,7 +142,7 @@ class VehicleMovementEngineTest {
             entranceCellIndex = entranceCellIdx,
             buildingId = buildingId,
         )
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         // Vehicle starts at cell 0, v=1, on its final edge (remainingRoute size 1).
         // It must decelerate so it arrives at cell 12 exactly, never overshoots.
@@ -193,7 +193,7 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val edgeId = EdgeId("blocked_edge")
         val topology = singleEdgeTopology(edgeId, cellCount = 100)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         val blocker = movingVehicle("blocker", CellPos(edgeId, 10), velocity = 0, route = listOf(edgeId))
         var blocked = movingVehicle("blocked", CellPos(edgeId, 9), velocity = 3, route = listOf(edgeId))
@@ -222,7 +222,7 @@ class VehicleMovementEngineTest {
     fun intersectionAdmissionProceedsWhenInternalPathHeadIsFree() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
         val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0))
@@ -235,7 +235,7 @@ class VehicleMovementEngineTest {
     fun intersectionAdmissionBlockedWhenInternalPathHeadIsOccupied() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
         val blocker = movingVehicle("v2", CellPos(fix.internalId, 0), velocity = 1, route = listOf(fix.internalId, fix.exitId))
@@ -252,7 +252,7 @@ class VehicleMovementEngineTest {
     fun outputNodeConflictExactlyOneVehicleAdvancesWhenTwoTargetSameCell() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = dualInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         // Both vehicles at last cell of their respective internal paths (cellCount=3, cell=2).
         // With v=1 each advances 2 cells → exit_E cell 1; conflict on the same target cell.
@@ -273,7 +273,7 @@ class VehicleMovementEngineTest {
     fun roundaboutRingEdgesBlockViaOccupancyIdenticallyToRoadEdges() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = roundaboutRingTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
 
         // V2 directly ahead of V1 (gap = 0) on the roundabout ring (isIntersectionPath = true).
         val v1 = movingVehicle("v1", CellPos(fix.ringId, 2), velocity = 2, route = listOf(fix.ringId, fix.exitId))

@@ -11,6 +11,7 @@ import syncro.domain.vehicle.VehicleState
 
 class VehicleMovementEngineImpl(
     private val config: BalanceConfig,
+    private val logger: GameLogger,
 ) : VehicleMovementEngine {
 
     private val vMaxInt: Int = config.vMax.toInt()
@@ -53,6 +54,7 @@ class VehicleMovementEngineImpl(
             if (moving.position != v.currentDestination) return@map v
             val buildingId = topology.entranceMap[moving.position] ?: return@map v
             changed = true
+            logger.log(GameLogEvent.DestinationReached(v.id, buildingId))
             v.copy(state = VehicleState.Parked(buildingId, dwellRemainingTicks = 0))
         }
         return if (changed) state.copy(vehicles = updated) else state

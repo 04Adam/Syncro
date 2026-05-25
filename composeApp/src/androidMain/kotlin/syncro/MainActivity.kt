@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
         val engine = SimulationEngineImpl(
             clock = clock,
             orchestrator = orchestrator,
-            movementEngine = VehicleMovementEngineImpl(config),
+            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
             topology = initialSession.city.topology,
             random = Random(initialSession.randomSeed),
         )
