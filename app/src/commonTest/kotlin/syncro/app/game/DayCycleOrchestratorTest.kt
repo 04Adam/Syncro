@@ -231,7 +231,7 @@ class DayCycleOrchestratorTest {
             id                 = VehicleId("moving-v1"),
             homeBuilding       = BuildingId("home"),
             currentDestination = movingCell,
-            state              = VehicleState.Moving(movingCell),
+            state              = VehicleState.Moving(movingCell, remainingRoute = listOf(EdgeId("test-edge"))),
         )
         val parkedVehicle = Vehicle(
             id                 = VehicleId("parked-v2"),

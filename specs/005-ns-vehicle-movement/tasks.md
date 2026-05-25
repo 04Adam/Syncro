@@ -21,7 +21,7 @@ the simulation chain (US1–US3) once the foundational VehicleState refactor is 
 
 **Purpose**: Confirm baseline before any changes.
 
-- [ ] T001 Run `./gradlew :domain:check :app:check` and confirm zero errors as the starting baseline
+- [X] T001 Run `./gradlew :domain:check :app:check` and confirm zero errors as the starting baseline
 
 ---
 
@@ -32,10 +32,10 @@ the simulation chain (US1–US3) once the foundational VehicleState refactor is 
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T002 Add `stationaryTicks: Int = 0` and `remainingRoute: List<EdgeId>` fields to `VehicleState.Moving`; remove the `Gridlocked` data object in `domain/src/commonMain/kotlin/syncro/domain/vehicle/VehicleState.kt`
-- [ ] T003 [P] Migrate all `VehicleState.Gridlocked` pattern-match and construction sites in `domain/` to `Moving(velocity = 0, stationaryTicks = 0, remainingRoute = ...)` — run `./gradlew :domain:check` to locate compiler errors
-- [ ] T004 [P] Migrate all `VehicleState.Gridlocked` pattern-match and construction sites in `app/` to `Moving(velocity = 0, stationaryTicks = 0, remainingRoute = ...)` — run `./gradlew :app:check` to locate compiler errors
-- [ ] T005 Ensure `remainingRoute` is populated from `DepartureDecision.route` wherever vehicles transition from `Parked` to `Moving` in `app/src/commonMain/kotlin/syncro/app/game/DayCycleOrchestrator.kt` and any other departure-wiring code in `app/`
+- [X] T002 Add `stationaryTicks: Int = 0` and `remainingRoute: List<EdgeId>` fields to `VehicleState.Moving`; remove the `Gridlocked` data object in `domain/src/commonMain/kotlin/syncro/domain/vehicle/VehicleState.kt`
+- [X] T003 [P] Migrate all `VehicleState.Gridlocked` pattern-match and construction sites in `domain/` to `Moving(velocity = 0, stationaryTicks = 0, remainingRoute = ...)` — run `./gradlew :domain:check` to locate compiler errors
+- [X] T004 [P] Migrate all `VehicleState.Gridlocked` pattern-match and construction sites in `app/` to `Moving(velocity = 0, stationaryTicks = 0, remainingRoute = ...)` — run `./gradlew :app:check` to locate compiler errors
+- [X] T005 Ensure `remainingRoute` is populated from `DepartureDecision.route` wherever vehicles transition from `Parked` to `Moving` in `app/src/commonMain/kotlin/syncro/app/game/DayCycleOrchestrator.kt` and any other departure-wiring code in `app/`
 
 **Checkpoint**: `./gradlew :domain:check :app:check` passes with zero errors.
 
