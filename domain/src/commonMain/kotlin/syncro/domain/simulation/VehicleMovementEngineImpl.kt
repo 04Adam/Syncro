@@ -74,7 +74,10 @@ class VehicleMovementEngineImpl(
         var v = moving.velocity
         if (v < vMaxInt && gap > v) v++                                       // 1. Acceleration
         if (gap <= v) v = gap                                                 // 2. Braking
-        if (v > 0 && random.nextFloat() < config.dawdlingProbability) v -= 1  // 3. Dawdling
+        // 3. Dawdling — skip when step 2 forced v = gap (braking regime): a further -1 would
+        // stop the vehicle one cell short of the car ahead, creating the one-cell queue gap
+        // (Bug 2). Only dawdle when gap > v, i.e., the car has slack it can safely give up.
+        if (v > 0 && v < gap && random.nextFloat() < config.dawdlingProbability) v -= 1
         val target = advancePosition(moving.position, moving.remainingRoute, v, topology)  // 4. Movement
         return MoveIntent(target, v)
     }
@@ -150,15 +153,20 @@ class VehicleMovementEngineImpl(
             val edgeId = route[edgeIdx]
             val edge = topology.edges[edgeId]!!
             val pos = CellPos(edgeId, cell)
-            // FR-003: destination entrance cell caps gap on the final route edge.
-            if (edgeIdx == route.size - 1 && pos == destination) return gap + 1
             // FR-004: intersection admission decision point — cell 0 of each internal path.
             if (edge.isIntersectionPath && cell == 0) {
                 // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
                 // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
                 //       an already-accepted greenway in the same tick.
             }
+            // Occupancy check must precede the destination check: a Moving vehicle already at
+            // this cell blocks approach like any other obstacle. Checking destination first would
+            // grant gap+1 past an occupied cell, producing a phantom two-car collision that the
+            // conflict resolver resolves by freezing the approaching car (v>0 → v=0, same
+            // position), causing the Hermite renderer to overshoot past the blocking vehicle.
             if (pos in occupancy) return gap
+            // FR-003: destination entrance cell caps gap on the final route edge.
+            if (edgeIdx == route.size - 1 && pos == destination) return gap + 1
             gap++
             cell++
         }
