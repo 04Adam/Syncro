@@ -15,6 +15,8 @@ import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
 import syncro.domain.vehicle.Vehicle
+import syncro.domain.vehicle.VehicleDepartureScheduler
+import syncro.domain.vehicle.VehicleDestinationSelector
 import syncro.domain.vehicle.VehicleState
 
 class SimulationEngineImplTest {
@@ -68,6 +70,11 @@ class SimulationEngineImplTest {
             movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
             topology = session.city.topology,
             random = Random(0),
+            departureScheduler = VehicleDepartureScheduler(
+                destinationSelector = VehicleDestinationSelector(NoOpGameLogger, Random(0)),
+                logger = NoOpGameLogger,
+                random = Random(0),
+            ),
         )
     }
 

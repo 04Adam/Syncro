@@ -9,6 +9,8 @@ import kotlinx.coroutines.test.runTest
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.vehicle.VehicleDepartureScheduler
+import syncro.domain.vehicle.VehicleDestinationSelector
 
 class RenderFrameTest {
 
@@ -23,6 +25,11 @@ class RenderFrameTest {
             movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
             topology = initialSession.city.topology,
             random = Random(0),
+            departureScheduler = VehicleDepartureScheduler(
+                destinationSelector = VehicleDestinationSelector(NoOpGameLogger, Random(0)),
+                logger = NoOpGameLogger,
+                random = Random(0),
+            ),
         )
     }
 

@@ -17,6 +17,8 @@ import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.vehicle.VehicleDepartureScheduler
+import syncro.domain.vehicle.VehicleDestinationSelector
 import syncro.ui.game.GameScreen
 
 fun main() {
@@ -32,12 +34,18 @@ fun main() {
         scope = scope,
         config = config,
     )
+    val random = Random(initialSession.randomSeed)
     val engine = SimulationEngineImpl(
         clock = clock,
         orchestrator = orchestrator,
         movementEngine = VehicleMovementEngineImpl(config, StderrGameLogger),
         topology = initialSession.city.topology,
-        random = Random(initialSession.randomSeed),
+        random = random,
+        departureScheduler = VehicleDepartureScheduler(
+            destinationSelector = VehicleDestinationSelector(StderrGameLogger, random),
+            logger = StderrGameLogger,
+            random = random,
+        ),
     )
     val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope)
     val gameLoop = GameLoop(engine = engine, viewModel = viewModel)
