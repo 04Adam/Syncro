@@ -60,8 +60,8 @@ class VehicleDepartureSchedulerTest {
 
     // ── Buildings ────────────────────────────────────────────────────────────
 
-    private val srcBuilding = Building(srcId, BuildingType.Office,      1, emptyList(), setOf(TilePos(0, 0)))
-    private val dstBuilding = Building(dstId, BuildingType.Residential, 0, emptyList(), setOf(TilePos(1, 0)))
+    private val srcBuilding = Building(srcId, BuildingType.Office,      emptyList(), setOf(TilePos(0, 0)))
+    private val dstBuilding = Building(dstId, BuildingType.Residential, emptyList(), setOf(TilePos(1, 0)))
     private val buildings   = mapOf(srcId to srcBuilding, dstId to dstBuilding)
 
     // ── Parked vehicles ──────────────────────────────────────────────────────
@@ -245,12 +245,12 @@ class VehicleDepartureSchedulerTest {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // 6. Buildings with parkedVehicleCount == 0 produce no events at all
+    // 6. Buildings absent from parkedVehiclesByBuilding produce no events at all
     // ────────────────────────────────────────────────────────────────────────
 
     @Test
     fun `buildings with zero parked vehicles produce no events and no decisions`() {
-        val emptyBuilding = Building(srcId, BuildingType.Office, 0, emptyList(), setOf(TilePos(0, 0)))
+        val emptyBuilding = Building(srcId, BuildingType.Office, emptyList(), setOf(TilePos(0, 0)))
         val emptyBuildings = mapOf(srcId to emptyBuilding, dstId to dstBuilding)
 
         val logger = CapLog()

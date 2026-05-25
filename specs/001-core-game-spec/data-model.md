@@ -196,7 +196,6 @@ concern). For traffic logic, only the building's entrance tiles matter.
 data class Building(
     val id: BuildingId,
     val type: BuildingType,
-    val parkedVehicleCount: Int,
     // neighbouring road tiles where vehicles enter or exit this building;
     // stored as TilePos so CityGenerator can produce them before the topology graph exists.
     // The corresponding CellPos values are derived from these TilePos values after
@@ -205,7 +204,7 @@ data class Building(
 )
 ```
 
-Invariant: A building MUST NOT release a vehicle if `parkedVehicleCount == 0`.
+Invariant: A building MUST NOT release a vehicle if there are no vehicles parked there (determined from the live vehicle list, not a cached field).
 
 ---
 

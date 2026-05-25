@@ -295,8 +295,7 @@ disappear instantaneously without an animation.
 
 - **FR-012**: When a vehicle's position after NS advancement lands on its destination entrance
   cell (identified via the spec 003 building entrance map), the simulation MUST transition it
-  to `Parked` at that tick, increment the building's parked-vehicle count, and remove it from
-  the topology graph. Because the entrance cell acts as a gap terminator (FR-003), the vehicle
+  to `Parked` at that tick and remove it from the topology graph. Because the entrance cell acts as a gap terminator (FR-003), the vehicle
   will arrive at the entrance cell exactly in the normal case. Any residual overshoot (a safety
   net for edge cases) MUST be silently discarded.
 - **FR-013**: A vehicle that was newly added to the topology graph on tick N (transitioning

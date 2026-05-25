@@ -1,7 +1,6 @@
 package syncro.app.game
 
 import kotlin.random.Random
-import syncro.domain.city.CellPos
 import syncro.domain.city.TopologyGraph
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
@@ -115,21 +114,14 @@ class SimulationEngineImpl(
             .filter { it.state is VehicleState.Parked }
             .groupBy { (it.state as VehicleState.Parked).buildingId }
 
-        // Buildings in state.city carry stale parkedVehicleCount (never mutated in place);
-        // derive current counts from the live vehicle list so the scheduler's skip-check works.
-        val buildingsWithCounts = state.city.buildings.mapValues { (id, b) ->
-            val count = parkedByBuilding[id]?.size ?: 0
-            if (count == b.parkedVehicleCount) b else b.copy(parkedVehicleCount = count)
-        }
-
-        val occupiedCells: Set<CellPos> = state.vehicles
+        val occupiedCells = state.vehicles
             .filter { it.state is VehicleState.Moving }
             .mapTo(HashSet()) { (it.state as VehicleState.Moving).position }
 
         return departureScheduler.schedule(
             dayPhase = dayPhase,
             departureParams = departureParams,
-            buildings = buildingsWithCounts,
+            buildings = state.city.buildings,
             parkedVehiclesByBuilding = parkedByBuilding,
             topology = topology,
             typeWeights = typeWeights,

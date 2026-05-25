@@ -141,7 +141,6 @@ class HardCodedCityGenerator : CityGenerator {
             return BuildingId(id) to Building(
                 id = BuildingId(id),
                 type = type,
-                parkedVehicleCount = 0,
                 entrances = entranceTiles.toList(),
                 occupiedTiles = tiles,
             )

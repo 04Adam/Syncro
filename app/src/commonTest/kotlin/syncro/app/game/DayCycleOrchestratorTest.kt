@@ -337,7 +337,6 @@ private class NoDealershipGenerator : CityGenerator {
             BuildingId("res1") to Building(
                 id                = BuildingId("res1"),
                 type              = BuildingType.Residential,
-                parkedVehicleCount = 0,
                 entrances         = emptyList(),
                 occupiedTiles     = setOf(TilePos(0, 0)),
             ),
@@ -354,7 +353,6 @@ private class NoResidentialGenerator : CityGenerator {
             BuildingId("dealer1") to Building(
                 id                = BuildingId("dealer1"),
                 type              = BuildingType.CarDealership,
-                parkedVehicleCount = 0,
                 entrances         = emptyList(),
                 occupiedTiles     = setOf(TilePos(0, 0)),
             ),
