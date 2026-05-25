@@ -20,8 +20,8 @@ class GameLoop(
     fun start(scope: CoroutineScope, initialSession: SessionState) {
         scope.launch(Dispatchers.Default) {
             var session = initialSession
-            val origin = TimeSource.Monotonic.markNow()
-            var prevTickNs = origin.elapsedNow().inWholeNanoseconds
+            val epoch = viewModel.epochMark
+            var prevTickNs = epoch.elapsedNow().inWholeNanoseconds
 
             while (isActive) {
                 val phase = viewModel.gameState.value.phase
@@ -39,7 +39,7 @@ class GameLoop(
 
                 val tickStart = TimeSource.Monotonic.markNow()
                 session = engine.tick(session)
-                val currentTickNs = origin.elapsedNow().inWholeNanoseconds
+                val currentTickNs = epoch.elapsedNow().inWholeNanoseconds
                 val tickIntervalNs = currentTickNs - prevTickNs
                 prevTickNs = currentTickNs
                 viewModel.onTick(session, currentTickNs, tickIntervalNs)

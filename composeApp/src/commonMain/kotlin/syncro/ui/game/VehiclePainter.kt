@@ -118,9 +118,13 @@ internal fun sameEdgeHermite(
     val progNext = (nextCell + 0.5f) / cellCount
     val p0 = geom.interpolate(progPrev)
     val p1 = geom.interpolate(progNext)
+    // Scale: velocity (cells/tick) → tile-units/tick so the tangent magnitude matches
+    // the actual arc displacement. VELOCITY_TO_TANGENT_SCALE remains a fine-tuning knob.
+    val tilePerCell = geom.tileLength / cellCount
+    val scale = VehicleRenderConfig.VELOCITY_TO_TANGENT_SCALE
     return hermitePoint(
-        x0 = p0.x, y0 = p0.y, h0 = p0.heading, v0 = prevVelocity,
-        x1 = p1.x, y1 = p1.y, h1 = p1.heading, v1 = nextVelocity,
+        x0 = p0.x, y0 = p0.y, h0 = p0.heading, m0 = prevVelocity * tilePerCell * scale,
+        x1 = p1.x, y1 = p1.y, h1 = p1.heading, m1 = nextVelocity * tilePerCell * scale,
         t = t,
     )
 }
@@ -145,14 +149,17 @@ internal fun crossEdgeHermite(
         return InterpolatedFrame(p.x, p.y, p.heading)
     }
     val tCross = remainingCellsOnE1.toFloat() / tickVelocity.toFloat()
+    val scale = VehicleRenderConfig.VELOCITY_TO_TANGENT_SCALE
+    val tilePerCellFrom = geomFrom.tileLength / cellCountFrom
+    val tilePerCellTo = geomTo.tileLength / cellCountTo
     return if (t <= tCross) {
         val tLocal = if (tCross <= 0f) 0f else t / tCross
         val progPrev = (prevCell + 0.5f) / cellCountFrom
         val p0 = geomFrom.interpolate(progPrev)
         val pEnd = geomFrom.interpolate(1f)
         hermitePoint(
-            x0 = p0.x, y0 = p0.y, h0 = p0.heading, v0 = prevVelocity,
-            x1 = pEnd.x, y1 = pEnd.y, h1 = pEnd.heading, v1 = tickVelocity,
+            x0 = p0.x, y0 = p0.y, h0 = p0.heading, m0 = prevVelocity * tilePerCellFrom * scale,
+            x1 = pEnd.x, y1 = pEnd.y, h1 = pEnd.heading, m1 = tickVelocity * tilePerCellFrom * scale,
             t = tLocal,
         )
     } else {
@@ -161,21 +168,18 @@ internal fun crossEdgeHermite(
         val progNext = (nextCell + 0.5f) / cellCountTo
         val p1 = geomTo.interpolate(progNext)
         hermitePoint(
-            x0 = pStart.x, y0 = pStart.y, h0 = pStart.heading, v0 = tickVelocity,
-            x1 = p1.x, y1 = p1.y, h1 = p1.heading, v1 = nextVelocity,
+            x0 = pStart.x, y0 = pStart.y, h0 = pStart.heading, m0 = tickVelocity * tilePerCellTo * scale,
+            x1 = p1.x, y1 = p1.y, h1 = p1.heading, m1 = nextVelocity * tilePerCellTo * scale,
             t = tLocal,
         )
     }
 }
 
 private fun hermitePoint(
-    x0: Float, y0: Float, h0: Float, v0: Int,
-    x1: Float, y1: Float, h1: Float, v1: Int,
+    x0: Float, y0: Float, h0: Float, m0: Float,
+    x1: Float, y1: Float, h1: Float, m1: Float,
     t: Float,
 ): InterpolatedFrame {
-    val scale = VehicleRenderConfig.VELOCITY_TO_TANGENT_SCALE
-    val m0 = v0 * scale
-    val m1 = v1 * scale
     val t0x = m0 * cos(h0)
     val t0y = m0 * sin(h0)
     val t1x = m1 * cos(h1)

@@ -29,6 +29,18 @@ data class LaneGeometry(
         }
     }
 
+    // Approximate arc length of this lane in tile units, summed from the stored sample points.
+    // Used to convert vehicle velocity (cells/tick) to tile-units/tick for Hermite tangents.
+    val tileLength: Float = run {
+        var sum = 0f
+        for (i in 1 until points.size) {
+            val dx = points[i].x - points[i - 1].x
+            val dy = points[i].y - points[i - 1].y
+            sum += kotlin.math.sqrt(dx * dx + dy * dy)
+        }
+        sum
+    }
+
     // Linear interpolation between the two surrounding sample points.
     // Headings are interpolated through the shorter angular arc.
     fun interpolate(progression: Float): PathPoint {

@@ -60,13 +60,13 @@ fun GameScreen(viewModel: GameViewModel) {
         var frameCount = 0
         var lastLoggedTickNs = 0L
         while (true) {
-            withFrameNanos { nanos ->
-                frameNs = nanos
+            withFrameNanos {
+                frameNs = viewModel.epochMark.elapsedNow().inWholeNanoseconds
                 frameCount++
                 val rf = viewModel.renderFrame.value
                 if (rf.lastTickNs != lastLoggedTickNs && lastLoggedTickNs > 0L) {
                     val fps = frameCount * 1_000_000_000.0 / rf.tickIntervalNs
-                    val logAlpha = ((nanos - rf.lastTickNs).toDouble() / rf.tickIntervalNs.toDouble())
+                    val logAlpha = ((frameNs - rf.lastTickNs).toDouble() / rf.tickIntervalNs.toDouble())
                         .coerceIn(0.0, 1.0)
                     GameLogger.log("Render", "fps=${"%.1f".format(fps)} α=${"%.4f".format(logAlpha)}")
                     frameCount = 0
@@ -130,12 +130,12 @@ fun GameScreen(viewModel: GameViewModel) {
                 for ((pos, type) in city.tiles) {
                     if (type == TileType.BuildingPart || type == TileType.Empty) continue
                     val topLeft = Offset(pos.col * tileSizePx, pos.row * tileSizePx)
-                    drawTile(type, topLeft, tileSizePx, alpha = alpha)
+                    drawTile(type, topLeft, tileSizePx, alpha = 1f)
                 }
 
                 for (building in city.buildings.values) {
                     val rect = buildingRects[building.id] ?: continue
-                    drawBuilding(rect, building.type, alpha = alpha)
+                    drawBuilding(rect, building.type, alpha = 1f)
                 }
             }
         }
