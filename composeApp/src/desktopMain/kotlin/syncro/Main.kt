@@ -16,7 +16,6 @@ import syncro.app.game.initialSessionState
 import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
-import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
 import syncro.ui.game.GameScreen
 
@@ -29,14 +28,14 @@ fun main() {
     val clock = RealGameClock(startTime = initialSession.time, config = config)
     val orchestrator = DayCycleOrchestrator(
         cityGenerator = cityGenerator,
-        logger = NoOpGameLogger,
+        logger = StderrGameLogger,
         scope = scope,
         config = config,
     )
     val engine = SimulationEngineImpl(
         clock = clock,
         orchestrator = orchestrator,
-        movementEngine = VehicleMovementEngineImpl(config),
+        movementEngine = VehicleMovementEngineImpl(config, StderrGameLogger),
         topology = initialSession.city.topology,
         random = Random(initialSession.randomSeed),
     )
