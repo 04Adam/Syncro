@@ -194,7 +194,7 @@ object LaneGeometryBuilder {
         val radius = ROUNDABOUT_RING_RADIUS
         val entryAngle = armAngle(fromNode.direction)
         val exitAngle = armAngle(toNode.direction)
-        val sweep = clockwiseSweep(entryAngle, exitAngle)
+        val sweep = counterClockwiseSweep(entryAngle, exitAngle)
         val samples = ARC_SAMPLES_PER_QUARTER * 2
         val result = ArrayList<PathPoint>(samples + 1)
         for (i in 0..samples) {
@@ -202,7 +202,7 @@ object LaneGeometryBuilder {
             val angle = entryAngle + sweep * t
             val px = center.x + radius * cos(angle)
             val py = center.y + radius * sin(angle)
-            val heading = angle + (PI / 2.0).toFloat()
+            val heading = angle - (PI / 2.0).toFloat()
             result += PathPoint(t, px, py, normaliseAngle(heading))
         }
         return LaneGeometry(edgeId, result)
@@ -372,6 +372,15 @@ object LaneGeometryBuilder {
         val twoPi = (2.0 * PI).toFloat()
         while (diff <= 0f) diff += twoPi
         while (diff > twoPi) diff -= twoPi
+        return diff
+    }
+
+    // Returns the always-negative (CCW in screen coords) sweep from startAngle to endAngle.
+    private fun counterClockwiseSweep(startAngle: Float, endAngle: Float): Float {
+        var diff = endAngle - startAngle
+        val twoPi = (2.0 * PI).toFloat()
+        while (diff >= 0f) diff -= twoPi
+        while (diff < -twoPi) diff += twoPi
         return diff
     }
 
