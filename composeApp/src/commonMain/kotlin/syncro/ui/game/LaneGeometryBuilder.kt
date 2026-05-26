@@ -167,11 +167,8 @@ object LaneGeometryBuilder {
             ?: error("internalPathGeometry: missing tile at $tilePos for edge ${edge.id}")
         val travelIn = fromNode.direction.opposite()
         val travelOut = toNode.direction
-        // Intersection internal paths use ε=0 (centerline entry/exit) so that a single
-        // circular-arc center exists for right/left turns. The small visual discontinuity
-        // at the road→intersection boundary is intentional (FR-022 requires a true 90° arc).
-        val (entry, _) = entryExitPoints(tilePos, travelIn, offset = 0f)
-        val (_, exit) = entryExitPoints(tilePos, travelOut, offset = 0f)
+        val (entry, _) = entryExitPoints(tilePos, travelIn)
+        val (_, exit) = entryExitPoints(tilePos, travelOut)
 
         return when (tileType) {
             TileType.Roundabout -> roundaboutArc(edge.id, tilePos, fromNode, toNode)
@@ -237,7 +234,7 @@ object LaneGeometryBuilder {
             )
         }
         // Right or left turn: 90° arc centered at the corner shared by the from-arm and to-arm.
-        // With centerline (offset=0) entry/exit, radius = 0.5.
+        // Arc center is equidistant from entry and exit for any lane offset (see spec proof).
         val arcCorner = intersectionTurnArcCorner(tilePos, fromArm, toArm)
         val radius = distance(arcCorner, entry)
         val startAngle = angleOf(arcCorner, entry)
