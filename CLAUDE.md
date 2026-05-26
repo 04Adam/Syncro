@@ -122,3 +122,18 @@ specs/                                         # feature design documents
 
 **Code review**: Every PR requires approval from at least one other team member before merge. Target review turnaround: ≤ 4 hours from PR open.
 
+## specs/core_architecture.md
+
+`specs/core_architecture.md` is the **single source of truth** for all stable core interfaces, domain entities, and cross-cutting invariants in Syncro.
+
+**Purpose**:
+- Defines every shared contract — data classes, sealed hierarchies, interfaces — that multiple features depend on simultaneously.
+- Enables parallel feature development: engineers working on independent features share a common ground by reading this file rather than digging through feature specs.
+- Feature specs (`specs/features/[featurename].md`) reference types and contracts defined here; they do not redefine or duplicate them.
+- When a feature stabilises and its interfaces become permanent, that data is promoted from the feature spec into this file.
+
+**What it contains**: Core domain entities (`City`, `Vehicle`, `TopologyGraph`, etc.), all sealed ADTs, all major domain/app interfaces (`SimulationEngine`, `GameClock`, `CityGenerator`, `VehicleMovementEngine`, `PlayerAction`, `GameViewModel`, `PlatformIO`), the layer model, threading rules, and key cross-cutting invariants.
+
+**What it does NOT contain**: Feature-specific behaviour tables, rendering constants, per-feature algorithm details, or anything that will change frequently as features evolve.
+
+**Instruction**: Before starting any new feature spec or implementation, **read `specs/core_architecture.md` first**. When proposing new interfaces or modifying existing ones, check this file to avoid conflicts or accidental duplication. When a feature graduates to stable, update this file to reflect the promoted contracts.
