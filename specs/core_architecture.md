@@ -2,15 +2,25 @@
 
 ## How to Use This Document
 
-This file is the **shared ground** for all features and agents working on Syncro. Read it before starting any implementation or feature spec. It provides:
+This file is the **skeleton** — the shared ground all features and agents build on. Read it before starting any implementation or feature spec. It defines:
 
 - **What** each component is and **why** it exists.
 - Stable **contracts** (interfaces, types, invariants) that multiple features depend on simultaneously.
-- **Pointers** to `specs/components/[name].md` for exhaustive documentation of each component — logic, edge cases, design rationale, and decision history.
+- **Pointers** to `specs/components/[name].md` for each component's in-depth treatment.
 
-**Rule for agents and contributors**: when you add or change precise behaviour, implementation logic, edge cases, or design decisions for any component listed here, update the corresponding file in `specs/components/`. This file stays high-level; the component files hold the depth.
+**The component files are the organs.** Each one explains the internal mechanics, business logic, and design philosophy of a specific domain — why it was designed this way, what player-visible problems it solves, how its core algorithms work (as logical rules or high-level pseudocode), and what breaks when it goes wrong. They do **not** duplicate interface signatures or implementation details; those live in the code. Think of them as the answer to "what is this component *for* and how does it *think*?" rather than "what methods does it expose?"
+
+**Rule for agents and contributors**: when you add or change meaningful behaviour, algorithms, or design decisions for any component listed here, update the corresponding file in `specs/components/`. If the file does not exist yet, create it. This file stays high-level; the component files hold the depth.
 
 **What this file does NOT contain**: feature-specific behaviour, rendering constants, per-feature algorithm internals, or anything that changes frequently as features evolve. Those belong in `specs/features/[name].md` while a feature is in development, and are promoted here (briefly) and to `specs/components/` (fully) once stable.
+
+### No duplication across specs
+
+`core_architecture.md` is the **single source of truth** for all stable contracts — type signatures, interface definitions, invariants, and cross-cutting rules. Every other file in `specs/` (both `specs/components/` and `specs/features/`) **must reference this file rather than re-state what is already here**.
+
+- `specs/components/` files explain *why* and *how* — product context, algorithm logic, design rationale, failure modes. They must not repeat type signatures, field lists, or invariants already stated here.
+- `specs/features/` files describe *what is being built in a specific branch* — user stories, acceptance criteria, decisions made during that work. They must not re-state stable contracts or domain rules already in this file; they reference them by name.
+- If information belongs in this file, it lives *only* here. Restating it elsewhere creates two sources that will inevitably diverge.
 
 ---
 
@@ -100,7 +110,7 @@ sealed interface TileType {
 
 **What**: A directed graph derived from the tile grid at `City` construction time. Nodes are the input/output ports of intersection tiles. Edges are either road-lane segments (spanning sequences of road tiles between two intersections) or internal intersection paths (confined to a single intersection tile). Every edge is a fixed-length sequence of Nagel–Schreckenberg cells. **Why**: All routing, vehicle positioning, simulation, signal-phase logic, and rendering operate on the topology graph — never on the raw tile grid. This single unified address space (`CellPos`) covers road lanes and intersection paths identically, so pathfinding, the NS model, conflict detection, and rendering all share one position type without special-casing.
 
-> **Deep dive**: `specs/components/topology-graph.md` — construction algorithm, node/edge naming conventions, building entrance/exit map rules, `shortestPath` multi-target Dijkstra, `cellPosToTileLocation` progression formula, thread-safety guarantees, and invariants.
+> **Deep dive**: `specs/components/topology-graph.md` — why the tile grid is the wrong data structure for simulation, how the node/edge/cell model maps to player-visible road geometry, the spawn/arrival contract behind the two building maps, how multi-target Dijkstra works and why the returned destination cell must be used verbatim, cell-count design rationale, and what breaks when any of these invariants are violated.
 
 ### Vehicle Position
 
@@ -1119,23 +1129,21 @@ data class BalanceConfig(
 
 ## Component Documentation Index
 
-Exhaustive documentation for each component lives in `specs/components/`. These files contain logic details, edge cases, design rationale, and decision history that are too precise for this file.
+Each file in `specs/components/` is the organ to this skeleton. Component files explain the internal mechanics and business philosophy of a specific domain: why it was designed this way, what the player experiences when it works or breaks, how its core algorithms reason (in plain language or high-level pseudocode), and which invariants are load-bearing. They do not repeat type signatures or implementation detail — those live in the code.
 
-**Rule**: when you add precise behaviour, implementation logic, edge cases, or design decisions to any component listed here, update the corresponding component file. If the file does not exist yet, create it.
-
-| File | Covers |
+| File | What it explains |
 |---|---|
-| `specs/components/topology-graph.md` | `TopologyGraph`, construction algorithm, node/edge naming, building maps, `shortestPath`, `cellPosToTileLocation`, thread-safety |
-| `specs/components/city.md` | `City`, `CityGenerator`, `CityExpansion`, `GaussianSpatialMap`, bounding box, nightly growth |
-| `specs/components/buildings.md` | `Building`, `BuildingType`, entrance tile vs. entrance cell distinction, occupiedTiles, no-release invariant |
-| `specs/components/vehicles.md` | `Vehicle`, `VehicleState`, NS model four-step progression, gap computation, intersection traversal, output-node conflict, arrival/departure, gridlock, departure pipeline |
-| `specs/components/signal-control.md` | `SignalTier`, `SignalPhase`, `IntersectionAutomation`, tier upgrade sequence, phase selection per tier, conflict matrix, greenway phase offsets |
-| `specs/components/greenways.md` | `Greenway`, implication graph, phase offset computation, conflict detection, deletion protocol |
-| `specs/components/day-cycle.md` | `DayPhase`, `GameTime`, `GameTourPhase`, `DayCycleOrchestrator`, departure probability table, midnight force-park, city expansion trigger |
-| `specs/components/simulation-engine.md` | `SimulationEngine`, `VehicleMovementEngine`, `GameClock`, `GameLogger`, tick ordering, determinism model, performance budget |
-| `specs/components/rendering.md` | `RenderFrame`, `LaneGeometry`, Hermite interpolation, node-crossing split, arrival/departure animations, `BuildingSideDirection`, `VehicleRenderConfig` |
-| `specs/components/game-loop.md` | `GameViewModel`, `PlayerAction`, `UserFeedback`, `DayCycleOrchestrator` wiring, dispatch threading, validation rules |
-| `specs/components/persistence.md` | `SessionState`, `PlatformIO`, atomic save protocol, schema incompatibility handling |
-| `specs/components/upgrades-economy.md` | `GlobalUpgrade`, `IntersectionUpgrade`, `RoadUpgrade`, `UpgradeInventory`, trip value formula, daily income cap, redevelopment refund |
-| `specs/components/metrics.md` | `PerformanceSnapshot`, metric computation formulas, `ScoreSummary`, grade thresholds |
-| `specs/components/balance-config.md` | `BalanceConfig` field groupings, calibration derivations, default value rationale |
+| `specs/components/topology-graph.md` | Why the tile grid is the wrong structure for simulation; how cells/edges/nodes map to road geometry; the spawn/arrival contract; multi-target Dijkstra logic; cell-count design rationale |
+| `specs/components/city.md` | Why city and topology are always co-derived; the nightly growth model; `GaussianSpatialMap` purpose and spatial weighting rationale |
+| `specs/components/buildings.md` | The entrance-tile vs. entrance-cell distinction; why exit and entrance cells are separate; the no-release-without-parked-vehicle rule and its game-feel motivation |
+| `specs/components/vehicles.md` | The Nagel–Schreckenberg model four steps and what each does to traffic flow; gap computation across edge boundaries; how gridlock emerges and is detected; the departure pipeline decision flow |
+| `specs/components/signal-control.md` | What signal tiers mean for the player's agency; how phase selection logic changes across upgrade tiers; conflict matrix semantics; how greenway offsets interact with phase cycling |
+| `specs/components/greenways.md` | The green-wave coordination idea; how implication graphs encode phase offsets; why conflict detection is necessary and what it prevents |
+| `specs/components/day-cycle.md` | How time-of-day shapes spawn pressure and destination choices; the midnight force-park rationale; the `GameTourPhase` state machine and why simulation ticks are suspended at night |
+| `specs/components/simulation-engine.md` | Tick ordering and why it matters; determinism model; how the NS pass, departure pipeline, and orchestrator fit together within one tick budget |
+| `specs/components/rendering.md` | Why snapshot interpolation decouples render rate from tick rate; cubic Hermite interpolation rationale; how node crossings mid-tick are handled; arrival/departure animation contracts |
+| `specs/components/game-loop.md` | How player actions flow from UI to domain state; validation philosophy; feedback emission semantics |
+| `specs/components/persistence.md` | Atomic write rationale; schema incompatibility policy; what "silently discard" means for player experience |
+| `specs/components/upgrades-economy.md` | The economy loop and why it creates natural spending pressure as the city grows; trip value formula rationale; daily income cap motivation |
+| `specs/components/metrics.md` | What each of the four metrics measures and why it was chosen; how grades are computed; the relationship between metrics and the game-over condition |
+| `specs/components/balance-config.md` | Why all tuning constants are centralised; calibration derivations; design intent behind key default values |
