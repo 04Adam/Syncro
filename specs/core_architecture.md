@@ -1060,8 +1060,8 @@ data class BalanceConfig(
 
     // Cell counts per tile/path type (all six stored here; construction logic uses no magic numbers)
     val cellsRoadStraight: Int = 3,
-    val cellsRoadTurnOuter: Int = 4,
-    val cellsRoadTurnInner: Int = 3,
+    val cellsRoadTurnOuter: Int = 3,
+    val cellsRoadTurnInner: Int = 2,
     val cellsInternalStraight: Int = 3,
     val cellsInternalRight: Int = 3,
     val cellsInternalLeft: Int = 4,

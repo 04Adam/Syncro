@@ -154,21 +154,21 @@ class HardCodedCityGeneratorTest {
     @Test
     fun knownTurnTileEdgesCarryCorrectArcCellCounts() {
         // TurnSW corner at (28,2) sits between IntersectionT(E) at (28,10) and IntersectionT(N) at (18,2).
-        // Vehicle heading north enters TurnSW from S arm → outer arc → 4 cells
-        //   road_28_10_N_18_2: 7×StraightV(21) + TurnSW_outer(4) + 9×StraightH(27) = 52
+        // Vehicle heading north enters TurnSW from S arm → outer arc → 3 cells
+        //   road_28_10_N_18_2: 7×StraightV(21) + TurnSW_outer(3) + 9×StraightH(27) = 51
         val outerArcEdge = assertNotNull(
             city.topology.edges[EdgeId("road_28_10_N_18_2")],
             "Expected road edge road_28_10_N_18_2",
         )
-        assertEquals(52, outerArcEdge.cellCount, "Outer-arc turn edge must have 52 cells (7×3 + 4 + 9×3)")
+        assertEquals(51, outerArcEdge.cellCount, "Outer-arc turn edge must have 51 cells (7×3 + 3 + 9×3)")
 
-        // Vehicle heading east enters TurnSW from W arm → inner arc → 3 cells
-        //   road_18_2_E_28_10: 9×StraightH(27) + TurnSW_inner(3) + 7×StraightV(21) = 51
+        // Vehicle heading east enters TurnSW from W arm → inner arc → 2 cells
+        //   road_18_2_E_28_10: 9×StraightH(27) + TurnSW_inner(2) + 7×StraightV(21) = 50
         val innerArcEdge = assertNotNull(
             city.topology.edges[EdgeId("road_18_2_E_28_10")],
             "Expected road edge road_18_2_E_28_10",
         )
-        assertEquals(51, innerArcEdge.cellCount, "Inner-arc turn edge must have 51 cells (9×3 + 3 + 7×3)")
+        assertEquals(50, innerArcEdge.cellCount, "Inner-arc turn edge must have 50 cells (9×3 + 2 + 7×3)")
     }
 
     @Test

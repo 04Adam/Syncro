@@ -182,7 +182,7 @@ Assert `sameEdgeHermite(prevVelocity=0, nextVelocity=1, prevCell=C, nextCell=C+1
 
 ## Assumptions
 
-- `LANE_OFFSET_TILES = 1f / 14f` remains unchanged. All geometry correctness proofs above
+- `LANE_OFFSET_TILES = 1f / 10f` (changed from `1f / 14f`). All geometry correctness proofs above
   use this constant. Any change to this constant requires re-verifying the arc-center
   equidistance property.
 - `ARC_SAMPLES_PER_QUARTER = 12` is sufficient; increasing it is not required for this branch.

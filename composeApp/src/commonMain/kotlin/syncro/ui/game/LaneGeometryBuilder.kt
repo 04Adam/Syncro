@@ -407,8 +407,8 @@ object LaneGeometryBuilder {
 
     // Perpendicular distance from road centerline (0.5) to lane center, in tile units.
     // Chosen so the resulting turn-arc radii are 0.5 ± LANE_OFFSET, giving the inner/outer
-    // ratio (0.5 − ε) / (0.5 + ε) = 3 / 4 = cellsRoadTurnInner / cellsRoadTurnOuter for the
-    // default BalanceConfig (inner=3, outer=4). FR-021 calls for this match.
-    private const val LANE_OFFSET_TILES = 1f / 14f
+    // ratio (0.5 − ε) / (0.5 + ε) = 2 / 3 = cellsRoadTurnInner / cellsRoadTurnOuter for the
+    // default BalanceConfig (inner=2, outer=3). FR-021 calls for this match.
+    private const val LANE_OFFSET_TILES = 1f / 10f
     private const val ROUNDABOUT_RING_RADIUS = 0.30f
 }

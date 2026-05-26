@@ -53,8 +53,8 @@ data class BalanceConfig(
 
     // Cell counts for road-lane and intersection-path edges (balance tuning without code changes)
     val cellsRoadStraight: Int = 3,
-    val cellsRoadTurnOuter: Int = 4,
-    val cellsRoadTurnInner: Int = 3,
+    val cellsRoadTurnOuter: Int = 3,
+    val cellsRoadTurnInner: Int = 2,
     val cellsInternalStraight: Int = 3,
     val cellsInternalRight: Int = 3,
     val cellsInternalLeft: Int = 4,

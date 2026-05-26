@@ -16,7 +16,7 @@ import syncro.domain.simulation.BalanceConfig
 class LaneGeometryTest {
 
     // T027: TurnNE tile produces 90° arcs whose inner/outer radii match the cell-count ratio
-    //       (cellsRoadTurnInner : cellsRoadTurnOuter == 3 : 4 by default), centered at the
+    //       (cellsRoadTurnInner : cellsRoadTurnOuter == 2 : 3 by default), centered at the
     //       turn-tile corner shared by the two arms. Heading is tangent to the arc at every
     //       sample (FR-021, FR-024).
     @Test
@@ -100,7 +100,7 @@ class LaneGeometryTest {
     fun straightTurnStraightEdgeIsInternallyContinuous() {
         // Vehicle travels south from (0,0) intersection through StraightV (0,1), then
         // TurnNE (0,2), then StraightH (1,2), arriving at intersection (2,2). The single
-        // road-lane edge spans 3 + 4 + 3 = 10 cells.
+        // road-lane edge spans 3 + 3 + 3 = 9 cells.
         val tiles = mapOf(
             TilePos(0, 0) to TileType.IntersectionX,
             TilePos(0, 1) to TileType.StraightV,
@@ -144,7 +144,7 @@ class LaneGeometryTest {
         // travelling east: lane center (col+1, row+0.5+offset). Concretely tile (1,2),
         // travel east → exit at (2, 2.5 + 1/14).
         val expectedX = 2f
-        val expectedY = 2.5f + 1f / 14f
+        val expectedY = 2.5f + 1f / 10f
         val tail = geometry.interpolate(1f)
         assertEquals(expectedX, tail.x, 1e-3f, "edge-end x")
         assertEquals(expectedY, tail.y, 1e-3f, "edge-end y")
