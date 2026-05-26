@@ -1,0 +1,1149 @@
+# Syncro Core Architecture
+
+## How to Use This Document
+
+This file is the **skeleton** — the shared ground all features and agents build on. Read it before starting any implementation or feature spec. It defines:
+
+- **What** each component is and **why** it exists.
+- Stable **contracts** (interfaces, types, invariants) that multiple features depend on simultaneously.
+- **Pointers** to `specs/components/[name].md` for each component's in-depth treatment.
+
+**The component files are the organs.** Each one explains the internal mechanics, business logic, and design philosophy of a specific domain — why it was designed this way, what player-visible problems it solves, how its core algorithms work (as logical rules or high-level pseudocode), and what breaks when it goes wrong. They do **not** duplicate interface signatures or implementation details; those live in the code. Think of them as the answer to "what is this component *for* and how does it *think*?" rather than "what methods does it expose?"
+
+**Rule for agents and contributors**: when you add or change meaningful behaviour, algorithms, or design decisions for any component listed here, update the corresponding file in `specs/components/`. If the file does not exist yet, create it. This file stays high-level; the component files hold the depth.
+
+**What this file does NOT contain**: feature-specific behaviour, rendering constants, per-feature algorithm internals, or anything that changes frequently as features evolve. Those belong in `specs/features/[name].md` while a feature is in development, and are promoted here (briefly) and to `specs/components/` (fully) once stable.
+
+### No duplication across specs
+
+`core_architecture.md` is the **single source of truth** for all stable contracts — type signatures, interface definitions, invariants, and cross-cutting rules. Every other file in `specs/` (both `specs/components/` and `specs/features/`) **must reference this file rather than re-state what is already here**.
+
+- `specs/components/` files explain *why* and *how* — product context, algorithm logic, design rationale, failure modes. They must not repeat type signatures, field lists, or invariants already stated here.
+- `specs/features/` files describe *what is being built in a specific branch* — user stories, acceptance criteria, decisions made during that work. They must not re-state stable contracts or domain rules already in this file; they reference them by name.
+- If information belongs in this file, it lives *only* here. Restating it elsewhere creates two sources that will inevitably diverge.
+
+---
+
+## Maintained By
+
+Update this file when a stable interface graduates from a feature spec. Feature specs reference this file; they do not duplicate it.
+
+---
+
+## Layer Model
+
+**What**: The codebase is split into three layers with a strict one-directional dependency boundary. **Why**: This keeps domain logic independently testable, prevents platform or UI concerns from polluting the simulation, and allows the rendering layer to change without touching the game engine.
+
+```
+domain/   — pure Kotlin game logic; no UI, no platform, no app imports
+  ↑
+app/      — orchestration: ViewModels, GameLoop, services; no Compose
+  ↑
+ui/       — Compose Multiplatform composables only; reads app via StateFlow
+```
+
+**Rules**:
+- Dependencies flow upward only. A lower layer never imports from a higher layer.
+- Domain logic must be testable with `./gradlew :domain:check` — no emulator, no window.
+- Mutable state lives only in app-layer ViewModels (`MutableStateFlow`). Domain entities are immutable `data class` / `sealed interface`.
+- All randomness and time are injected interfaces (`Random`, `GameClock`). `System.currentTimeMillis()` and `System.nanoTime()` are forbidden in `domain/`.
+
+---
+
+## Technology Stack
+
+| Concern | Choice |
+|---|---|
+| Language | Kotlin 2.3, JRE 26 |
+| UI | Compose Multiplatform (latest stable) |
+| Build | Gradle Kotlin DSL; `gradle/libs.versions.toml` |
+| Concurrency | `kotlinx.coroutines`; `StateFlow` / `SharedFlow` — no raw threads |
+| Serialization | `kotlinx.serialization` |
+| Testing | Kotlin Test + JUnit 5 (`domain`); Compose UI test lib (`ui`) |
+| Platforms | Desktop JVM (primary), Android (secondary) |
+
+---
+
+## Identity Types
+
+**What**: Inline value class wrappers over `String` for every distinct ID kind in the domain. **Why**: Prevents mixing up a `VehicleId` with a `BuildingId` at compile time — without them, all IDs are plain strings and a wrong argument at a call site is silent.
+
+```kotlin
+@JvmInline value class NodeId(val value: String)
+@JvmInline value class EdgeId(val value: String)
+@JvmInline value class IntersectionId(val tilePos: TilePos)
+@JvmInline value class BuildingId(val value: String)
+@JvmInline value class VehicleId(val value: String)
+@JvmInline value class GreenwayId(val value: String)
+@JvmInline value class EventId(val value: String)
+```
+
+---
+
+## Tile Grid
+
+**What**: The city world is a rectangular grid of `TilePos → TileType` pairs. Each tile has exactly one type. The tile grid is the raw city layout produced by `CityGenerator`; it is the input to topology derivation but is never used directly for routing or simulation. **Why**: A tile grid is the simplest possible representation of city shape and is easy to generate, serialise, and grow nightly. All higher-level concerns (routing, cell positions, building lookup) are derived from it into the `TopologyGraph` and stored there instead.
+
+```kotlin
+data class TilePos(val col: Int, val row: Int)
+
+enum class CardinalDir { N, S, E, W }
+
+sealed interface TileType {
+    data object StraightH : TileType   // horizontal straight road (E↔W)
+    data object StraightV : TileType   // vertical straight road (N↔S)
+    data object TurnNE : TileType      // curve connecting N and E sides
+    data object TurnNW : TileType      // curve connecting N and W sides
+    data object TurnSE : TileType      // curve connecting S and E sides
+    data object TurnSW : TileType      // curve connecting S and W sides
+    data object IntersectionX : TileType
+    data class IntersectionT(val missingArm: CardinalDir) : TileType
+    data object Roundabout : TileType
+    data object BuildingPart : TileType  // visual only; contributes no topology
+    data object Empty : TileType
+}
+```
+
+---
+
+## Topology Graph
+
+**What**: A directed graph derived from the tile grid at `City` construction time. Nodes are the input/output ports of intersection tiles. Edges are either road-lane segments (spanning sequences of road tiles between two intersections) or internal intersection paths (confined to a single intersection tile). Every edge is a fixed-length sequence of Nagel–Schreckenberg cells. **Why**: All routing, vehicle positioning, simulation, signal-phase logic, and rendering operate on the topology graph — never on the raw tile grid. This single unified address space (`CellPos`) covers road lanes and intersection paths identically, so pathfinding, the NS model, conflict detection, and rendering all share one position type without special-casing.
+
+> **Deep dive**: `specs/components/topology-graph.md` — why the tile grid is the wrong data structure for simulation, how the node/edge/cell model maps to player-visible road geometry, the spawn/arrival contract behind the two building maps, how multi-target Dijkstra works and why the returned destination cell must be used verbatim, cell-count design rationale, and what breaks when any of these invariants are violated.
+
+### Vehicle Position
+
+```kotlin
+// The single position type used everywhere in simulation and rendering.
+// Cell 0 is adjacent to the edge's source node.
+data class CellPos(val edgeId: EdgeId, val cell: Int)
+```
+
+### Graph Nodes and Edges
+
+```kotlin
+// One directional port of an intersection tile.
+// Ports exist only for IntersectionX, IntersectionT, and Roundabout — not for road/turn tiles.
+data class TopologyNode(
+    val id: NodeId,
+    val intersectionId: IntersectionId,
+    val direction: CardinalDir,
+    val isInput: Boolean,   // true = traffic arriving from road; false = departing to road
+)
+
+// A single directed edge: either a road-lane span or an internal intersection path.
+// cellCount is derived from TileType and path direction via BalanceConfig constants.
+data class TopologyEdge(
+    val id: EdgeId,
+    val from: NodeId,
+    val to: NodeId,
+    val cellCount: Int,
+    val isIntersectionPath: Boolean,
+)
+```
+
+### Intersection Record
+
+**What**: Holds the structural and signal-control state of one intersection tile. Phase sets are hard-coded from tile type at construction and never change. Signal tier and automation fields describe how the active phase is selected and modified at runtime. **Why**: Separating intersection structure (phases, conflicts) from signal automation tier means the set of possible vehicle paths never changes — only which subset is currently green.
+
+```kotlin
+data class TopologyIntersection(
+    val id: IntersectionId,
+    val inputs: Map<CardinalDir, NodeId>,
+    val outputs: Map<CardinalDir, NodeId>,
+    val internalPaths: Set<EdgeId>,
+    val phases: List<SignalPhase>,              // hard-coded by tile type; never changes
+    val conflicts: Set<Pair<EdgeId, EdgeId>>,   // pairs of mutually exclusive paths; empty for roundabouts
+    val signalTier: SignalTier,
+    val automations: Set<IntersectionAutomation>,
+    val currentPhaseIndex: Int = 0,
+    val phaseElapsedTicks: Int = 0,
+)
+```
+
+### Rendering Position Lookup
+
+```kotlin
+// Returned by cellPosToTileLocation. Gives the renderer everything it needs to place
+// a vehicle within a tile without additional graph queries.
+data class TileLocation(
+    val tilePos: TilePos,
+    val edgeId: EdgeId,
+    val progression: Float,   // (0.0, 1.0] — how far into the tile along the lane path
+)
+```
+
+### TopologyGraph
+
+```kotlin
+data class TopologyGraph(
+    val nodes: Map<NodeId, TopologyNode>,
+    val edges: Map<EdgeId, TopologyEdge>,
+    val intersections: Map<IntersectionId, TopologyIntersection>,
+    // Precomputed at construction; O(1) lookup; road-lane cells only (internal path cells return null)
+    val cellPosIndex: Map<CellPos, TileLocation>,
+    // exitMap: where vehicles spawn onto the road when departing a building
+    val exitMap: Map<BuildingId, List<CellPos>>,
+    // entranceMap: which building a vehicle has reached when it lands on this cell
+    val entranceMap: Map<CellPos, BuildingId>,
+    // buildingEntrancesMap: inverse of entranceMap; used by shortestPath callers
+    val buildingEntrancesMap: Map<BuildingId, List<CellPos>>,
+)
+
+fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation?
+
+data class ShortestPathResult(val route: List<EdgeId>, val destination: CellPos)
+fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): ShortestPathResult?
+```
+
+**Key invariants**:
+- Fully immutable after construction; all public methods are thread-safe by immutability alone.
+- `exitMap` cells never appear in `entranceMap`; `entranceMap` cells never appear in `exitMap`.
+- `shortestPath` uses single-pass multi-target Dijkstra. Returns `null` if unreachable; returns `ShortestPathResult(emptyList(), from)` if `from ∈ destinations`.
+- Topology derivation is owned by `City.create()` — no `CityGenerator` may supply or substitute a `TopologyGraph`.
+
+---
+
+## City
+
+**What**: The complete game world at a point in time: a tile grid, a fully derived topology graph, a building registry, the current day number, and a Gaussian spatial map for destination weighting. **Why**: Bundling these together and enforcing that `TopologyGraph` is always derived from `tiles` inside `City.create()` prevents any city object from ever having a stale or mismatched topology. City growth (nightly expansion) produces a fresh `City` via `revealExpansion()`, discarding the old one.
+
+> **Deep dive**: `specs/components/city.md` — construction rules, `revealExpansion` contract, `GaussianSpatialMap` computation, bounding box derivation, growth model.
+
+```kotlin
+data class City internal constructor(
+    val tiles: Map<TilePos, TileType>,
+    val topology: TopologyGraph,
+    val buildings: Map<BuildingId, Building>,
+    val day: Int,
+    val gaussianSpatialMap: GaussianSpatialMap,   // 2D Gaussian over tile positions; used for destination selection
+) {
+    companion object {
+        // The only way to construct a City. Derives TopologyGraph and GaussianSpatialMap unconditionally.
+        fun create(
+            tiles: Map<TilePos, TileType>,
+            buildings: Map<BuildingId, Building>,
+            day: Int,
+            config: BalanceConfig = BalanceConfig(),
+        ): City
+    }
+
+    // Merges an expansion into the city, rebuilds topology, returns a new immutable City.
+    fun revealExpansion(expansion: CityExpansion, config: BalanceConfig = BalanceConfig()): City
+}
+```
+
+---
+
+## Buildings
+
+**What**: Static structures on the tile grid. Each building has a type (which controls destination weighting), a set of tiles it occupies, and a list of entrance tiles (road tiles adjacent to the building where vehicles enter and exit). **Why**: Buildings are the source and sink of all vehicle trips. The entrance tile list is stored as `TilePos` (not `CellPos`) because `CityGenerator` produces buildings before the topology graph exists; the corresponding `CellPos` values are derived by `TopologyBuilder` and stored in `TopologyGraph.exitMap` and `entranceMap`.
+
+> **Deep dive**: `specs/components/buildings.md` — building types and their role in destination weighting, entrance tile vs. entrance cell distinction, occupiedTiles usage in rendering, the no-release-without-parked-vehicle invariant.
+
+```kotlin
+sealed interface BuildingType {
+    data object Residential : BuildingType
+    data object Office : BuildingType
+    data object ShoppingMall : BuildingType
+    data object MultiLevelGarage : BuildingType
+    data object CarDealership : BuildingType
+}
+
+data class Building(
+    val id: BuildingId,
+    val type: BuildingType,
+    // Road tiles adjacent to the building footprint. Set by CityGenerator before TopologyGraph exists.
+    // CellPos equivalents live in TopologyGraph.exitMap and .entranceMap.
+    val entrances: List<TilePos>,
+    val occupiedTiles: Set<TilePos>,
+)
+```
+
+**Invariant**: A building must not release (spawn) a vehicle unless at least one vehicle is currently parked there — determined from the live vehicle list, not a cached count.
+
+---
+
+## Vehicles
+
+**What**: Moving agents that travel the city. Each vehicle has a permanent home building, a current destination entrance cell, and a state. The `Moving` state carries the full NS model fields: position, velocity, stationary tick counter, and the remaining route as an ordered list of edge IDs. **Why**: Encoding the remaining route directly in the vehicle state makes gap computation across edge boundaries O(route length), with no separate route storage or lookup. The stationary tick counter is stored here so the simulation never needs to compare consecutive snapshots for gridlock detection.
+
+> **Deep dive**: `specs/components/vehicles.md` — NS model four-step progression, gap computation across edges, intersection traversal (cell-occupancy only in current branch), output-node conflict resolution, arrival/departure state transitions, gridlock detection, and the `remainingRoute` invariant.
+
+```kotlin
+data class Vehicle(
+    val id: VehicleId,
+    val homeBuilding: BuildingId,
+    // The exact entrance cell chosen by shortestPath. Must be used verbatim — never re-derived.
+    val currentDestination: CellPos,
+    val state: VehicleState,
+    val isEmergency: Boolean = false,
+)
+
+sealed interface VehicleState {
+    data class Parked(
+        val buildingId: BuildingId,
+        val dwellRemainingTicks: Int,
+    ) : VehicleState
+
+    data class Moving(
+        val position: CellPos,
+        val velocity: Int = 1,             // 0 = blocked; range [0, BalanceConfig.vMax]
+        val stationaryTicks: Int = 0,      // consecutive ticks without forward movement; resets on any advance
+        val remainingRoute: List<EdgeId>,  // non-empty; remainingRoute[0] == position.edgeId always
+    ) : VehicleState
+}
+```
+
+**State transitions**:
+```
+Parked(dwell=0) → Moving    (departure via DepartureDecision)
+Moving          → Parked    (vehicle reaches currentDestination CellPos)
+Moving(vel=0, stationaryTicks ≥ gridlockVehicleThresholdTicks) → counted toward game-over threshold
+```
+
+`VehicleState.Gridlocked` does not exist — `Moving(velocity=0)` represents a blocked vehicle.
+
+---
+
+## Signal Control
+
+**What**: The three-layer signal control model. `SignalTier` controls *how* the active phase is selected (manually by the player, or automatically). `SignalPhase` describes *which* internal paths have right-of-way at any given moment. `IntersectionAutomation` adds optional modifier behaviours on top of any automated tier. **Why**: Phase sets are structural — they are determined by tile type and hard-coded at construction. Separating tier (selection mechanism) from phases (the fixed set of possible signal states) means player upgrades change the automation behaviour without ever changing which vehicle paths exist.
+
+> **Deep dive**: `specs/components/signal-control.md` — tier upgrade sequence, phase selection logic per tier (FixedTime cycling, InductiveLoop skip, TrafficCamera adaptive), conflict matrix enforcement, PhaseSkip and PriorityMode modifier semantics, greenway phase offset coordination.
+
+```kotlin
+sealed interface SignalTier {
+    // Player directly selects the active phase index via PlayerAction.
+    data object ManualControl : SignalTier
+    // Simulation cycles through phases automatically on configured tick durations.
+    data class FixedTime(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
+    // Fixed-time cycling, but phases with no queued vehicles are automatically skipped.
+    data class InductiveLoop(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
+    // Adaptive timing: green time extended proportionally to measured queue length per approach.
+    data class TrafficCamera(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
+}
+
+// Used in PlayerAction to name a target upgrade tier (excludes ManualControl — the start state).
+enum class SignalTierType { FIXED_TIME, INDUCTIVE_LOOP, CAMERA }
+
+// One state in an intersection's hard-coded phase set. Grants right-of-way to a path subset.
+data class SignalPhase(
+    val id: String,
+    val greenPaths: Set<EdgeId>,   // internal edges that may accept new vehicles in this phase
+    val greenDurationTicks: Int,
+    val phaseOffset: Int = 0,      // tick offset into shared cycle; written by greenway algorithm
+)
+
+sealed interface IntersectionAutomation {
+    data object PhaseSkip : IntersectionAutomation       // skip phases with zero queued vehicles
+    data object PriorityMode : IntersectionAutomation    // preempt normal cycle for emergency vehicles
+    data class GreenwayNode(val greenwayId: GreenwayId, val phaseOffset: Int) : IntersectionAutomation
+}
+```
+
+Phase sets are **hard-coded by tile type** at graph construction time and never change regardless of upgrade tier. Roundabouts have exactly one phase with all internal paths in `greenPaths`.
+
+---
+
+## Greenways
+
+**What**: A greenway is a set of signal-coordination implications: "when path A gets green, path B gets green N ticks later." A collection of such implications forms a coordinated green-wave corridor across multiple intersections. **Why**: Rather than storing a monolithic greenway state on individual intersections, greenways are first-class domain objects. This makes conflict detection (two greenways sharing an intersection) and deletion (revert all implications at once) straightforward operations on the `Greenway` list in `SessionState`.
+
+> **Deep dive**: `specs/components/greenways.md` — implication graph structure, phase offset computation, conflict detection between overlapping greenways, deletion protocol, constraint that all intersections on a greenway must be FixedTime or higher.
+
+```kotlin
+// When triggerPath receives green, consequentPath should receive green tickOffset ticks later.
+data class GreenwayImplication(
+    val triggerPath: EdgeId,
+    val consequentPath: EdgeId,
+    val tickOffset: Int,
+)
+
+data class Greenway(
+    val id: GreenwayId,
+    val implications: List<GreenwayImplication>,
+    val cycleLength: Int,
+)
+```
+
+---
+
+## Time and Day Cycle
+
+**What**: `DayPhase` divides the 24-hour in-game day into named windows with different traffic characteristics. `GameTime` is a pure domain snapshot of the current in-game moment — tick index, derived hour, and phase. `GameTourPhase` is the coarser session-level phase that tracks whether the player is in active daytime simulation, the night city-generation pause, or the night infrastructure upgrade window. **Why**: Two separate phase enums serve two different purposes. `DayPhase` drives spawn rates and destination weights within a running simulation day. `GameTourPhase` drives the game loop's outer structure — whether simulation ticks are being issued at all, and whether the player is in an upgrade menu.
+
+> **Deep dive**: `specs/components/day-cycle.md` — `DayPhase.of()` hour-to-phase mapping, departure probability table per phase, `GameTourPhase` state machine transitions, force-park at midnight, `DayCycleOrchestrator` contract and integration ordering requirement.
+
+```kotlin
+enum class DayPhase {
+    EARLY_MORNING,   // 06:00–07:00  low spawns; city waking up
+    MORNING_RUSH,    // 07:00–09:00  high spawns (≥3× base rate)
+    MIDDAY,          // 09:00–14:00  moderate spawns
+    MIDDAY_RUSH,     // 14:00–16:00  high spawns
+    AFTERNOON,       // 16:00–17:00  moderate spawns
+    EVENING_RUSH,    // 17:00–21:00  high spawns; heavy homeward traffic
+    LATE_EVENING,    // 21:00–00:00  zero spawns; vehicles finishing journeys
+    NIGHT;           // retained for backward compat; not used in tour flow
+}
+
+// Pure domain time record. Contains no real-world time; no speed multiplier.
+data class GameTime(
+    val day: Int,
+    val tick: Int,          // absolute NS tick within current day (0 .. ticksPerInGameDay-1)
+    val hourOfDay: Float,   // 0.0–24.0; derived from tick / ticksPerInGameDay * 24
+    val phase: DayPhase,
+)
+
+// Coarse session-level phase controlling whether the game loop issues simulation ticks.
+sealed class GameTourPhase {
+    data class DaySimulation(val dayPhase: DayPhase) : GameTourPhase()
+    data object NightGeneration : GameTourPhase()   // city expansion being generated; no ticks
+    data object NightUpgrade : GameTourPhase()       // player managing infrastructure; no ticks
+}
+```
+
+---
+
+## Events
+
+**What**: Time-limited exceptional occurrences that challenge the player beyond normal traffic management. Emergency vehicles accumulate a score penalty per tick spent waiting at red lights. Accidents block a road edge and force rerouting. **Why**: Events are domain-layer objects because their effects (penalty accumulation, edge blocking) are simulation concerns. The player's ability to mitigate them (Priority Mode, Accident Cleaning) is gated by upgrade ownership checked in the app layer.
+
+> **Deep dive**: `specs/components/events.md` — penalty accumulation rules, Priority Mode preemption logic, accident duration and cleanup contract, scoring impact, concurrent-event handling.
+
+```kotlin
+sealed interface TrafficEvent {
+    val id: EventId
+    val startTime: GameTime
+
+    data class EmergencyVehicle(
+        override val id: EventId,
+        override val startTime: GameTime,
+        val vehicleId: VehicleId,
+        val destination: BuildingId,
+        val penaltyAccumulatedTicks: Int,   // incremented each tick the vehicle waits at a red
+    ) : TrafficEvent
+
+    data class Accident(
+        override val id: EventId,
+        override val startTime: GameTime,
+        val blockedEdge: EdgeId,
+        val durationRemainingTicks: Int,
+        val cleanupInProgress: Boolean,     // true if player activated Accident Cleaning upgrade
+    ) : TrafficEvent
+}
+```
+
+---
+
+## Metrics and Scoring
+
+**What**: `PerformanceSnapshot` is a timestamped record of four traffic performance indicators computed from the live simulation state each tick. `ScoreSummary` is the end-of-session summary shown on the game-over screen. **Why**: Keeping metrics as immutable snapshots in a time-series list allows the HUD to graph any window of history without re-querying the simulation. The four indicators were chosen to give the player orthogonal feedback: delay and queue length measure congestion; throughput and occupancy ratio measure capacity utilisation.
+
+> **Deep dive**: `specs/components/metrics.md` — computation formula for each metric, sampling frequency, grade thresholds, extensibility contract for alternative scoring modes.
+
+```kotlin
+data class PerformanceSnapshot(
+    val time: GameTime,
+    val controlDelayTicks: Float,       // average ticks lost per vehicle blocked at intersections
+    val avgQueueLength: Float,          // average vehicles unable to advance across all intersections
+    val throughputPerHour: Float,       // trips completed per in-game hour
+    val avgCellOccupancyRatio: Float,   // average (occupied cells / total cells) across all edges
+)
+
+data class ScoreSummary(
+    val survivedHours: Float,
+    val metricGrades: Map<String, Grade>,
+)
+
+enum class Grade { S, A, B, C, D, F }
+```
+
+---
+
+## Upgrades and Economy
+
+**What**: The player earns currency from completed vehicle trips and spends it on intersection sensor upgrades, automation modules, and global modifiers. Upgrades are tracked in `UpgradeInventory` keyed by location (for intersection upgrades) or as a set (for global/road upgrades). **Why**: Economy constants live in `BalanceConfig` so balance tuning requires no code changes. Per-intersection upgrade cost is fixed (not location-scaled), meaning city growth organically creates spending pressure by multiplying the number of intersections that need investment.
+
+> **Deep dive**: `specs/components/upgrades-economy.md` — trip value formula and metric efficiency factor, daily income cap, upgrade cost table, upgrade path sequence (ManualControl → FixedTime → InductiveLoop → TrafficCamera), redevelopment refund rules.
+
+```kotlin
+sealed interface GlobalUpgrade {
+    data object PatientDrivers : GlobalUpgrade       // vehicles reroute instead of gridlocking
+    data object AccidentCleaning : GlobalUpgrade     // player can halve accident duration per use
+}
+
+sealed interface IntersectionUpgrade {
+    data class SensorTierUpgrade(val newTier: SignalTier) : IntersectionUpgrade
+    data object PhaseSkipAutomation : IntersectionUpgrade
+    data object PriorityModeAutomation : IntersectionUpgrade
+}
+
+sealed interface RoadUpgrade {
+    data class EdgeUpgrade(val edgeId: EdgeId) : RoadUpgrade
+}
+
+data class UpgradeInventory(
+    val currency: Float,
+    val ownedGlobalUpgrades: Set<GlobalUpgrade>,
+    val intersectionUpgrades: Map<IntersectionId, Set<IntersectionUpgrade>>,
+    val roadUpgrades: Set<RoadUpgrade>,
+)
+```
+
+---
+
+## Session and Game State
+
+**What**: `SessionState` is the complete, serialisable root of all game data — everything needed to save, load, and replay a session. `GameState` is the derived, UI-facing projection of that root: it omits raw serialisation fields and adds live metric history and phase for the UI to consume. **Why**: Separating the serialisable root from the UI-facing view keeps serialisation concerns (random seed, savedAt timestamp) out of the composable layer, and lets `GameState` carry pre-derived fields (latestMetrics) without bloating `SessionState`.
+
+> **Deep dive**: `specs/components/persistence.md` — `PlatformIO` save-file location, atomic write protocol, schema incompatibility handling, `SessionState` field definitions.
+
+```kotlin
+data class SessionState(
+    val city: City,
+    val vehicles: List<Vehicle>,
+    val greenways: List<Greenway>,
+    val activeEvents: List<TrafficEvent>,
+    val time: GameTime,
+    val inventory: UpgradeInventory,
+    val performanceHistory: List<PerformanceSnapshot>,
+    val config: BalanceConfig,
+    val randomSeed: Long,
+    val totalPenaltyTicks: Int,
+    val savedAt: Long,
+)
+
+data class GameState(
+    val city: City,
+    val vehicles: List<Vehicle>,
+    val greenways: List<Greenway>,
+    val activeEvents: List<TrafficEvent>,
+    val time: GameTime,
+    val inventory: UpgradeInventory,
+    val latestMetrics: PerformanceSnapshot,
+    val metricsHistory: List<PerformanceSnapshot>,
+    val score: ScoreSummary,
+    val phase: GamePhase,
+)
+
+sealed interface GamePhase {
+    data object Playing : GamePhase
+    data object Paused : GamePhase
+    data object SkippingToMorning : GamePhase
+    data class GameOver(val score: ScoreSummary) : GamePhase
+}
+```
+
+---
+
+## Core Interfaces
+### GameClock
+
+**Layer boundary**: `domain` (defines interface) ← `app` (implements `RealGameClock`)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
+
+**What**: Abstracts in-game time so domain logic never touches wall-clock APIs. One `tick()` call equals exactly one Nagel–Schreckenberg model progression. **Why**: Without this abstraction the domain would depend on `System.currentTimeMillis()`, making deterministic tests impossible. Speed multipliers and pause logic (app-layer concerns) simply change how often `tick()` is called — not the domain's behaviour per call.
+
+> **Deep dive**: `specs/components/simulation-engine.md`
+
+```kotlin
+interface GameClock {
+    val currentTime: GameTime
+    fun tick(): GameTime   // advance by exactly one NS progression; wraps at ticksPerInGameDay
+}
+```
+
+**Constraints**:
+- `tick()` MUST NOT call any wall-clock API (`System.currentTimeMillis`, `System.nanoTime`, etc.).
+- `tick()` MUST NOT throw.
+- Real-world tick cadence (6–8 ticks/sec at normal speed), speed multipliers (4× for Skip to Morning), and pause state are exclusively `GameLoop` (app layer) concerns — they MUST NOT appear in any `GameClock` implementation.
+
+**Test contract**:
+
+```kotlin
+// FakeGameClock — lives in domain/src/commonTest/
+class FakeGameClock(
+    initialTime: GameTime,
+    private val config: BalanceConfig = BalanceConfig(),
+) : GameClock {
+    override var currentTime = initialTime; private set
+    override fun tick(): GameTime { /* advance + wrap */ }
+    fun jumpToTick(tick: Int) { /* set directly without intermediate steps */ }
+}
+
+// Required tests:
+// - After N tick() calls, currentTime.tick == N % config.ticksPerInGameDay
+// - tick() increments day by 1 and resets tick to 0 at the day boundary
+// - hourOfDay and phase are correctly derived after every tick()
+```
+
+---
+
+### SimulationEngine
+
+**Layer boundary**: `domain` (defines interface) ← `app` (implements `SimulationEngineImpl`)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
+
+**What**: The top-level domain interface for advancing the full simulation by one tick. Wraps the orchestrator step, the NS vehicle movement step, metric computation, and gridlock detection. **Why**: Defining this interface in domain lets domain tests drive the full simulation without instantiating any app-layer infrastructure. The implementation lives in app because it needs to wire together `DayCycleOrchestrator`, `VehicleMovementEngine`, and `GameLoop`.
+
+> **Deep dive**: `specs/components/simulation-engine.md`
+
+```kotlin
+interface SimulationEngine {
+    // Advance by one NS tick. Pure given same SessionState and Random seed. ≤ 8 ms on reference machine.
+    fun tick(current: SessionState): SessionState
+    // Compute the four traffic metrics from a state snapshot. Pure function; no side effects.
+    fun computeMetrics(state: SessionState): PerformanceSnapshot
+    // True when ≥ gridlockCityThresholdPercent of active vehicles have stationaryTicks ≥ threshold.
+    fun isGridlocked(state: SessionState, config: BalanceConfig): Boolean
+}
+```
+
+**Constraints**:
+- `tick()` MUST be a pure function given the same `SessionState` and `Random` seed.
+- `tick()` MUST NOT perform I/O, network calls, or blocking operations.
+- All randomness MUST be sourced from the injected `Random` instance stored in `SessionState`.
+- `tick()` MUST NOT mutate its input; it returns a new `SessionState`.
+- `tick()` MUST be called from `Dispatchers.Default` only; never from `Dispatchers.Main`.
+
+**Test contract**:
+
+```kotlin
+// Determinism — required for every SimulationEngine implementation
+val state0 = initialState(seed = 42L)
+val stateA = engine.tick(state0)
+val stateB = engine.tick(state0)
+assert(stateA == stateB)
+
+// Required tests:
+// - isGridlocked returns false when fewer than gridlockCityThresholdPercent vehicles are stationary
+// - isGridlocked returns true at or above the threshold
+// - computeMetrics returns non-negative values for all four fields on any valid state
+```
+
+---
+
+### VehicleMovementEngine
+
+**Layer boundary**: `domain` (defines interface and implementation)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
+
+**What**: The domain component responsible for the full Nagel–Schreckenberg tick — accelerating, braking, dawdling, and advancing every `Moving` vehicle atomically. Handles cross-edge gap computation, intersection cell-occupancy admission, output-node conflict resolution, arrival detection, and stationary tick counting. **Why**: Isolating the NS model into its own interface keeps `SimulationEngine` thin (orchestration only) and makes the movement model independently unit-testable with injected topology and random instances.
+
+> **Deep dive**: `specs/components/vehicles.md`
+
+```kotlin
+interface VehicleMovementEngine {
+    // Execute the 4-step NS pass atomically for all Moving vehicles. Stateless between calls.
+    fun tick(state: SessionState, topology: TopologyGraph, random: Random): SessionState
+}
+```
+
+**Constraints**:
+- All vehicles' tick-N positions MUST be computed from tick-(N-1) state. No vehicle's final position may depend on another vehicle's tick-N movement (fully atomic pass).
+- Intersection admission in the current branch is NS cell-occupancy only. Signal-phase and conflict-matrix checks are NOT implemented yet; the code MUST contain a clearly marked TODO at every intersection admission decision point.
+- When two vehicles from different internal paths target the same downstream cell in the same tick, exactly one proceeds (selected by deterministic round-robin on `VehicleId`); the other remains with velocity 0.
+- `stationaryTicks` MUST increment by 1 when a vehicle does not advance; MUST reset to 0 when a vehicle advances at least one cell.
+- A vehicle reaching its `currentDestination` entrance cell MUST transition to `Parked` in the same tick.
+
+**Test contract**:
+
+```kotlin
+// Required tests (all runnable via ./gradlew :domain:check):
+// 1. Deterministic fixed-seed scenario: over 20 ticks on a straight 20-cell corridor,
+//    the exact sequence of cell positions for every vehicle matches hand-computed NS output.
+// 2. No two vehicles ever share a cell at the same tick (assert after every tick in all tests).
+// 3. A vehicle blocked at an intersection (downstream cell occupied) stays with velocity 0
+//    and resumes within one tick of the cell clearing.
+// 4. stationaryTicks increments correctly while blocked; resets to 0 on first advance.
+// 5. When ≥ 60% of vehicles exceed gridlockVehicleThresholdTicks, isGridlocked returns true.
+```
+
+---
+
+### CityGenerator
+
+**Layer boundary**: `domain` (defines interface and all implementations)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/city/`
+
+**What**: Produces a `City` (tile grid + buildings) for the initial session and optional nightly expansions. **Why**: The interface decouples the generator strategy (hard-coded, procedural, test fixture) from everything else. Any implementation can be substituted at the injection site in `Main.kt` / `MainActivity` with zero changes to simulation or rendering code. Topology derivation is never the generator's responsibility — `City.create()` always owns that step.
+
+> **Deep dive**: `specs/components/city.md`
+
+```kotlin
+interface CityGenerator {
+    // Returns a City with a fully derived TopologyGraph. Deterministic; no GameClock or Random.
+    fun generate(): City
+    // Returns tile/building additions to apply at night. Default is a no-op empty expansion.
+    fun generateExpansion(current: City): CityExpansion = CityExpansion.empty()
+}
+```
+
+**Constraints**:
+- `generate()` MUST be deterministic: every call returns an equivalent `City` (same tiles, topology, buildings).
+- `generate()` MUST NOT call `GameClock`, `Random`, write to files, or read from the network.
+- The returned `City` MUST have a fully constructed `TopologyGraph`, a non-empty `buildings` map, and all road tiles connected (BFS-reachable from any road tile).
+- Every `Building.occupiedTiles` entry MUST correspond to a `BuildingPart` tile in `city.tiles`.
+- Every `Building.entrances` entry MUST be a road tile directly neighbouring the building footprint.
+- `generateExpansion()` MUST NOT mutate `current`. It returns a value; `City.revealExpansion()` applies it.
+
+**Test contract**:
+
+```kotlin
+// Required tests (using HardCodedCityGenerator as canonical fixture):
+// - generate() called twice returns structurally identical Cities (same tile count, building count)
+// - BFS from any road tile in the returned City reaches all other road tiles (connectivity)
+// - Every Building.occupiedTiles ⊆ tiles where type == BuildingPart
+// - Every Building.entrances entry is a road tile adjacent to at least one occupiedTile
+// - generateExpansion() returns CityExpansion.empty() for implementations that don't support growth
+```
+
+---
+
+### GameLogger
+
+**Layer boundary**: `domain` (defines interface and `NoOpGameLogger`)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
+
+**What**: A structured event sink for domain-layer diagnostic logging. Receives typed `GameLogEvent` values from stateless domain components (`VehicleDestinationSelector`, `VehicleDepartureScheduler`). **Why**: Domain components need to emit observations without depending on `println` or any platform logging API. Injecting `GameLogger` keeps them platform-free and lets tests inject `NoOpGameLogger` to suppress noise, or a capturing implementation to assert on emitted events.
+
+> **Deep dive**: `specs/components/simulation-engine.md`
+
+```kotlin
+interface GameLogger {
+    fun log(event: GameLogEvent)  // must not throw; failures must be swallowed internally
+}
+
+object NoOpGameLogger : GameLogger {
+    override fun log(event: GameLogEvent) = Unit
+}
+```
+
+**Constraints**:
+- `log()` MUST NOT throw regardless of implementation state.
+- `log()` is called synchronously from within domain components; it MUST NOT block.
+- `NoOpGameLogger` MUST be used in all domain unit tests unless the test specifically asserts on log output.
+
+**Test contract**:
+
+```kotlin
+// CapturingGameLogger — use in tests that assert on emitted events
+class CapturingGameLogger : GameLogger {
+    val events = mutableListOf<GameLogEvent>()
+    override fun log(event: GameLogEvent) { events += event }
+}
+
+// Required tests:
+// - VehicleDepartureScheduler emits exactly one event per building whose Bernoulli trial fires
+//   (either DeparturePlanned or DepartureAborted — never both, never neither)
+// - VehicleDestinationSelector emits DestinationSelected on success, DestinationSelectionFailed on null
+// - A throwing logger implementation does not propagate the exception to the caller
+```
+
+---
+
+### PlayerAction
+
+**Layer boundary**: `ui` → `app` (one-way event bus); defined in `domain` so both layers share the type without a circular dependency
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
+
+**What**: The sealed interface representing every action the player can take. The UI emits actions; the app-layer `GameViewModel` handles them. **Why**: A single exhaustive sealed type means the handler is a complete `when` expression — no stringly-typed events, no missed cases. Validation and currency checks happen only in the app layer; the domain type carries intent only.
+
+> **Deep dive**: `specs/components/game-loop.md`
+
+```kotlin
+sealed interface PlayerAction {
+    data object Pause : PlayerAction
+    data object Resume : PlayerAction
+    data object SkipToMorning : PlayerAction         // valid only during NightUpgrade tour phase
+
+    data class UpgradeSignalTier(val intersectionId: IntersectionId, val targetTier: SignalTierType) : PlayerAction
+    data class AddAutomation(val intersectionId: IntersectionId, val automation: IntersectionAutomationRequest) : PlayerAction
+    data class SetPhaseDuration(val intersectionId: IntersectionId, val phaseId: String, val newDurationTicks: Int) : PlayerAction
+
+    data class DrawGreenway(val intersections: List<IntersectionId>) : PlayerAction
+    data class DeleteGreenway(val greenwayId: GreenwayId) : PlayerAction
+
+    data class PurchaseGlobalUpgrade(val upgrade: GlobalUpgrade) : PlayerAction
+    data class UpgradeEdge(val edgeId: EdgeId) : PlayerAction
+    data class ActivateAccidentCleaning(val eventId: EventId) : PlayerAction
+    data class ResolvePriorityConflict(val keepGreenwayId: GreenwayId, val pauseGreenwayId: GreenwayId) : PlayerAction
+}
+```
+
+**Constraints** (validation enforced in app layer before any state change):
+
+| Action | Precondition |
+|---|---|
+| `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current (`ManualControl → FixedTime → InductiveLoop → TrafficCamera`) |
+| `AddAutomation` | Intersection already has `FixedTime` or higher tier |
+| `DrawGreenway` | All listed intersections are `FixedTime` or higher; they form a connected path |
+| `SkipToMorning` | Current `GameTourPhase` is `NightUpgrade` |
+| `PurchaseGlobalUpgrade` | Upgrade not already owned; `inventory.currency >= cost` |
+| `ActivateAccidentCleaning` | `GlobalUpgrade.AccidentCleaning` is owned |
+
+Violations MUST produce no state change and MUST emit `UserFeedback.ValidationError` on the `feedback` SharedFlow.
+
+**Test contract**:
+
+```kotlin
+// Required tests:
+// - For each action with a precondition: dispatching with an unsatisfied precondition leaves
+//   SessionState unchanged and emits exactly one ValidationError on the feedback flow.
+// - For each action with a satisfied precondition: SessionState changes as expected and
+//   no ValidationError is emitted.
+// - dispatch() is safe to call concurrently from multiple coroutines without deadlocking.
+```
+
+---
+
+### GameViewModel
+
+**Layer boundary**: `app` (implements) → `ui` (consumes)
+**Module**: `app/src/commonMain/kotlin/syncro/app/game/`
+
+**What**: The contract the UI layer depends on. Exposes `gameState` as a conflated `StateFlow<GameState>`, `feedback` as a transient `SharedFlow` for one-shot notifications, and `dispatch()` as a fire-and-forget entry point for player actions. **Why**: The UI must never hold references to any domain service or game loop directly. This is the only seam between the two layers — safe to collect from any composable, safe to call `dispatch()` from any UI event handler.
+
+> **Deep dive**: `specs/components/game-loop.md`
+
+```kotlin
+abstract class GameViewModel {
+    abstract val gameState: StateFlow<GameState>
+    abstract val feedback: SharedFlow<UserFeedback>  // replay=0; missed events are dropped on late subscription
+    abstract fun dispatch(action: PlayerAction)       // fire-and-forget; never suspends
+}
+
+sealed interface UserFeedback {
+    data class ValidationError(val message: String) : UserFeedback
+    data class UpgradePurchased(val upgradeName: String, val cost: Int) : UserFeedback
+    data class GreenwayApplied(val greenwayId: GreenwayId) : UserFeedback
+    data class GreenwayConflict(val conflictingIds: Pair<GreenwayId, GreenwayId>) : UserFeedback
+    data class RedevelopmentStarted(val refundedAmount: Int) : UserFeedback
+    data class EventTriggered(val event: TrafficEvent) : UserFeedback
+    data object GameOverTriggered : UserFeedback
+}
+```
+
+**Constraints**:
+
+| Flow | Guarantee |
+|---|---|
+| `gameState` | Conflated `StateFlow` — UI always receives the latest snapshot; no queuing. |
+| `feedback` | `SharedFlow(replay=0, extraBufferCapacity=8)` — transient; events missed by a late collector are dropped, never replayed. |
+
+- `gameState` updates MUST be emitted from `Dispatchers.Default` (simulation scope).
+- `feedback` events MUST be emitted from `Dispatchers.Default`.
+- The UI MUST collect both on `Dispatchers.Main` via `collectAsState()` / `LaunchedEffect`.
+- `dispatch()` MUST be safe to call from any dispatcher; internally it posts to a `Channel` consumed by the simulation scope.
+
+**Test contract**:
+
+```kotlin
+// Required tests:
+// - After engine.tick(), gameState.value reflects the updated SessionState within one collection cycle.
+// - dispatch(invalidAction) emits exactly one ValidationError on feedback and leaves gameState unchanged.
+// - dispatch(validAction) updates gameState and emits the appropriate UserFeedback (e.g. UpgradePurchased).
+// - Calling dispatch() from a non-Main coroutine does not deadlock or throw.
+```
+
+---
+
+### PlatformIO
+
+**Layer boundary**: `domain` (expect declaration) ← `composeApp/desktopMain` + `composeApp/androidMain` (actuals)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/persistence/`
+
+**What**: Abstracts platform-specific file-system paths so session persistence logic in `domain` has no platform imports. Implemented as a Kotlin `expect object` with `actual` implementations per platform. **Why**: Save/load logic can live in domain (where it is testable) without importing `java.io.File` or `android.content.Context` into shared code.
+
+> **Deep dive**: `specs/components/persistence.md`
+
+```kotlin
+// commonMain
+expect object PlatformIO {
+    fun sessionFilePath(): String  // absolute path; directory guaranteed to exist on first call
+}
+
+// desktopMain actual: ~/.syncro/session.json
+// androidMain actual: context.filesDir/session.json
+```
+
+**Save/load protocol** (in `domain/persistence/SessionRepository`):
+
+```kotlin
+suspend fun save(state: SessionState) = withContext(Dispatchers.IO) {
+    val target = File(PlatformIO.sessionFilePath())
+    val tmp = File(target.parent, "session.tmp")
+    tmp.writeText(Json.encodeToString(SessionState.serializer(), state))
+    tmp.renameTo(target)   // atomic on POSIX; best-effort on Windows
+}
+
+suspend fun load(): SessionState? = withContext(Dispatchers.IO) {
+    val f = File(PlatformIO.sessionFilePath())
+    if (!f.exists()) return@withContext null
+    runCatching { Json.decodeFromString(SessionState.serializer(), f.readText()) }.getOrNull()
+}
+```
+
+**Constraints**:
+- Save MUST be called on `Dispatchers.IO` only; never on `Main` or `Default`.
+- A failed save MUST log a warning but MUST NOT crash the game or propagate the exception.
+- A corrupt, truncated, or schema-incompatible file MUST be silently discarded — `load()` returns `null`.
+- The tmp-then-rename write MUST be used to minimise the risk of a partial save on crash.
+
+**Test contract**:
+
+```kotlin
+// Required tests (inject a fake PlatformIO pointing to a temp directory):
+// - save(state) followed by load() returns a SessionState equal to the original.
+// - load() on a non-existent file returns null without throwing.
+// - load() on a file containing invalid JSON returns null without throwing.
+// - A simulated write failure (read-only directory) does not propagate an exception.
+```
+
+---
+
+## Vehicle Departure Pipeline
+
+**Layer boundary**: `domain` (all components: `VehicleDepartureScheduler`, `VehicleDestinationSelector`)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/vehicle/`
+
+**What**: A stateless per-tick flow that decides which parked vehicles depart, where they are going, and what route they follow. Runs once per game tick in the app layer, before the NS movement pass. **Why**: Keeping the pipeline stateless (output depends only on arguments, no mutable fields) makes it trivially deterministic and independently testable. Three separate components allow each stage to be tested in isolation.
+
+> **Deep dive**: `specs/components/vehicles.md`
+
+```
+VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
+                                    parkedVehiclesByBuilding, topology,
+                                    typeWeights, gaussianMap, occupiedCells)
+  → Bernoulli trial per building that has parked vehicles (p = departureProbabilityPerBuilding)
+  → VehicleDestinationSelector.select(...) → BuildingId?   (type weight × Gaussian spatial weight)
+  → TopologyGraph.shortestPath(exitCell, buildingEntrancesMap[dest]) → ShortestPathResult?
+  → DepartureDecision(vehicleId, sourceBuildingId, exitCellPos,
+                       destinationBuildingId, destinationCellPos, route)
+```
+
+**Constraints**:
+- At most one `DepartureDecision` per building per call.
+- Buildings absent from `parkedVehiclesByBuilding` or with an empty list MUST be skipped entirely — no trial, no log event.
+- `departureProbabilityPerBuilding == 0.0` MUST produce an empty result on every call.
+- `DepartureDecision.destinationCellPos` MUST be taken verbatim from `ShortestPathResult.destination`. Re-deriving it from `buildingEntrancesMap` may select a different entrance cell than the route was computed for, causing the vehicle to never detect arrival.
+- Both `VehicleDepartureScheduler` and `VehicleDestinationSelector` MUST be stateless between calls — no instance fields mutated during `schedule()` or `select()`.
+- Deterministic for a given `Random` seed.
+
+**Test contract**:
+
+```kotlin
+// Required tests:
+// - Fixed seed produces the exact same List<DepartureDecision> on repeated calls with identical arguments.
+// - departureProbabilityPerBuilding = 0.0 → empty result regardless of parked vehicle count.
+// - departureProbabilityPerBuilding = 1.0 → every eligible building produces exactly one decision.
+// - DepartureDecision.destinationCellPos is present in topology.entranceMap (validates it is a real entrance cell).
+// - DepartureDecision.route is non-empty and route.last() leads to an edge containing destinationCellPos.
+// - Buildings with no parked vehicles produce no DepartureDecision and no log event.
+```
+
+---
+
+## Day Cycle Orchestrator
+
+**Layer boundary**: `app` (owns `DayCycleOrchestrator`); calls into `domain` (`CityGenerator`, `GameClock`)
+**Module**: `app/src/commonMain/kotlin/syncro/app/game/`
+
+**What**: App-layer component that owns the `GameTourPhase` state machine and produces per-tick decisions about vehicle creation and forced parking. Calls `CityGenerator.generateExpansion()` exactly once per night crossing. **Why**: The orchestrator sits in app (not domain) because it holds mutable `StateFlow` state and coordinates between the clock, generators, and the simulation loop. The domain itself is tick-by-tick stateless; this component provides the stateful outer scaffolding.
+
+> **Deep dive**: `specs/components/day-cycle.md`
+
+```kotlin
+// syncro.app.game.DayCycleOrchestrator
+val tourPhase: StateFlow<GameTourPhase>
+fun onTick(time: GameTime, vehicles: List<Vehicle>): OrchestratorResult
+fun endNight(): Boolean            // transitions NightUpgrade → DaySimulation(EARLY_MORNING); no-op otherwise
+fun pendingExpansion(): CityExpansion?
+
+data class OrchestratorResult(
+    val newTourPhase: GameTourPhase,
+    val vehiclesToPark: List<VehicleId>,    // force-parked when clock crosses 0:00
+    val vehiclesToCreate: List<Vehicle>,    // new vehicles introduced on morning transition
+)
+```
+
+**Constraints**:
+- `onTick()` MUST complete and its results MUST be applied to `SessionState` before `VehicleMovementEngine.tick()` within every game-loop iteration. This guarantees vehicles created as departures on tick N participate in tick N's NS pass with velocity 1.
+- `endNight()` MUST be a no-op (return `false`) unless `tourPhase` is `NightUpgrade`.
+- `CityGenerator.generateExpansion()` MUST be called exactly once per night crossing (when the clock crosses 0:00). It MUST NOT be called during daytime ticks or multiple times per night.
+- No simulation ticks MUST be issued by the game loop during `NightGeneration` or `NightUpgrade` tour phases.
+
+**Tour phase state machine**:
+
+```
+DaySimulation(EARLY_MORNING) → MORNING_RUSH → MIDDAY → MIDDAY_RUSH → AFTERNOON
+  → EVENING_RUSH → LATE_EVENING → NightGeneration [at 0:00, force-park all Moving vehicles]
+  → NightUpgrade [immediately after generateExpansion() completes]
+  → DaySimulation(EARLY_MORNING) [on endNight()]
+```
+
+**Test contract**:
+
+```kotlin
+// Required tests:
+// - State machine transitions fire at the correct tick (derived from DayPhase hour boundaries × ticksPerInGameDay).
+// - At the 0:00 crossing, vehiclesToPark contains all currently Moving vehicle IDs.
+// - generateExpansion() is called exactly once per simulated night crossing (no more, no less).
+// - endNight() returns false when tourPhase is DaySimulation or NightGeneration.
+// - endNight() returns true and advances to DaySimulation(EARLY_MORNING) when tourPhase is NightUpgrade.
+// - vehiclesToCreate on morning transition equals the vehicle count prescribed by the growth polynomial.
+```
+
+---
+
+## Rendering Pipeline
+
+**Layer boundary**: `ui` (rendering logic) reads `app` (`RenderFrame` from `GameViewModel.renderFrame`)
+**Module**: `app/src/commonMain/kotlin/syncro/app/game/` (`RenderFrame`); `ui/src/commonMain/kotlin/syncro/ui/game/` (geometry and vehicle drawing)
+
+**What**: The rendering layer operates on exactly two consecutive `SessionState` snapshots and a real-time interpolation parameter `t ∈ [0, 1]`. Vehicle positions are interpolated using cubic Hermite interpolation along precomputed `LaneGeometry` paths, with NS velocity values as tangent magnitudes. A vehicle crossing a topology node during tick N is handled by splitting interpolation at `t_cross` between two geometry segments. **Why**: Decoupling the frame rate (≥60 Hz, up to 120+) from the simulation tick rate (6–8 ticks/sec) via snapshot interpolation means the simulation never changes to support higher refresh rates. Cubic Hermite makes velocity visually continuous at tick boundaries — no speed jerk.
+
+> **Deep dive**: `specs/components/rendering.md`
+
+```kotlin
+// app/game/RenderFrame.kt
+data class RenderFrame(
+    val prevSnapshot: SessionState,
+    val nextSnapshot: SessionState,
+    val lastTickNs: Long,        // TimeSource.Monotonic nanoseconds when tick completed
+    val tickIntervalNs: Long,    // measured by GameLoop: currentTickNs − prevTickNs (never a constant)
+)
+
+// Per-frame interpolation factor computed in the UI withFrameNanos loop:
+// α = clamp((frameNs − lastTickNs) / tickIntervalNs, 0.0, 1.0)
+```
+
+**Constraints**:
+- The renderer MUST NOT modify any simulation state. It reads snapshots; it never writes them.
+- `tickIntervalNs` MUST be the dynamically measured gap between two consecutive tick wall-clock timestamps. Using a fixed constant (e.g. `1_000_000_000L / 7`) produces wrong `α` values at any speed other than 1×.
+- `LaneGeometry` paths MUST be precomputed once when the topology is built and cached for the lifetime of the `City`. They MUST NOT be recomputed per frame.
+- Every vehicle spawn and despawn MUST be covered by a fade animation. No vehicle may appear or disappear instantaneously at any display frame.
+- For a vehicle whose edge differs between snapshots (node crossed during tick N), interpolation MUST split at `t_cross = remainingCellsOnE1 / tickNVelocity`, using E1's geometry for `t ∈ [0, t_cross]` and E2's for `t ∈ [t_cross, 1]`.
+
+**Test contract**:
+
+```kotlin
+// Required tests (rendering module, ./gradlew :composeApp:check or equivalent):
+// - For a straight-edge vehicle at cell C in snapshot N-1 and cell C+v in snapshot N,
+//   interpolated position at t=0.5 lies at cell C + v*0.5 along the lane (within float tolerance).
+// - Heading at every sampled t is tangent to the LaneGeometry arc (dot product with arc tangent ≈ 1.0).
+// - Arc radii for turn tiles match the expected inner/outer lane distances from tile centre.
+// - Endpoint continuity: the interpolated position at t=1 of snapshot pair (N-1, N) equals
+//   the position at t=0 of snapshot pair (N, N+1) for a continuously moving vehicle.
+```
+
+---
+
+## BalanceConfig
+
+**What**: The single source of all numeric tuning constants: NS model physics, timing calibration, vehicle growth rates, economy values, spatial Gaussian parameters, cell counts per tile type, and upgrade costs. **Why**: Centralising constants here means balance experimentation — adjusting spawn rates, vehicle counts, gridlock thresholds — requires no changes to simulation logic, only to `BalanceConfig` values. No simulation code may embed a magic number that belongs here.
+
+> **Deep dive**: `specs/components/balance-config.md` — field groupings by domain, derivation of `ticksPerInGameDay` from target minutes/day and ticks/sec, Gaussian sigma scaling formula, departure probability table, economy coefficient rationale.
+
+```kotlin
+@Serializable
+data class BalanceConfig(
+    // Timing: one in-game day = ticksPerInGameDay NS ticks (calibrated to ≤3 real minutes at 7 ticks/sec)
+    val ticksPerInGameDay: Int = 1260,
+
+    // NS model physics (global; per-edge overrides deferred to road-upgrade branch)
+    val vMax: Float = 5f,
+    val dawdlingProbability: Float = 0.1f,
+
+    // Cell counts per tile/path type (all six stored here; construction logic uses no magic numbers)
+    val cellsRoadStraight: Int = 3,
+    val cellsRoadTurnOuter: Int = 4,
+    val cellsRoadTurnInner: Int = 3,
+    val cellsInternalStraight: Int = 3,
+    val cellsInternalRight: Int = 3,
+    val cellsInternalLeft: Int = 4,
+
+    // City and vehicle growth
+    val vehicleCountBase: Float = 20f,
+    val vehicleCountGrowthPerDay: Float = 5f,
+    val vehicleCountRngVariance: Float = 0.15f,
+    val newTilesPerNight: Int = 2,
+
+    // Economy
+    val baseTripValue: Float = 10f,
+    val metricEfficiencyWeight: Float = 0.5f,
+    val dailyIncomeCap: Float = 500f,
+    val escalationDampeningFactor: Float = 0.8f,
+    val homeReturnBonus: Float = 5.0f,
+    val rushHourSpawnMultiplier: Float = 3.0f,
+
+    // Gridlock detection
+    val gridlockCityThresholdPercent: Float = 0.6f,
+    val gridlockCityThresholdTicks: Int = 100,
+    val gridlockVehicleThresholdTicks: Int = 300,
+
+    // Vehicle behaviour
+    val vehicleDwellTimeTicks: Int = 300,
+    val rerouteThresholdTicks: Int = 150,
+
+    // Destination selection: 2D Gaussian in tile units, sigma scales with city radius
+    val gaussianBaseSigmaTiles: Float = 20f,
+    val referenceRadiusTiles: Float = 50f,
+    val gaussianSigmaToRadiusRatio: Float = 0.4f,
+
+    // Upgrade costs (fixed; do not scale with city size or purchase history)
+    val costFixedTimeSignal: Int = 50,
+    val costInductiveLoop: Int = 150,
+    val costTrafficCamera: Int = 300,
+    val costPhaseSkip: Int = 100,
+    val costPriorityMode: Int = 200,
+    val costPatientDrivers: Int = 500,
+    val costAccidentCleaningPerUse: Int = 75,
+    val costEdgeUpgrade: Int = 100,
+
+    // Departure and destination weight tables (keyed by DayPhase)
+    val departureParamsByPhase: Map<DayPhase, DepartureParameters> = defaultDepartureParams(),
+    val typeWeightsByPhase: Map<DayPhase, Map<BuildingType, Float>> = defaultTypeWeights(),
+)
+```
+
+---
+
+## Key Invariants (cross-cutting)
+
+| Invariant | Scope |
+|---|---|
+| One NS tick = one `SimulationEngine.tick()` call; no real-world time in domain | domain |
+| Simulation tick rate (ticks/sec) and speed multiplier are `GameLoop` concerns only | app |
+| `City.create()` always derives `TopologyGraph`; generators never supply one | domain |
+| `remainingRoute[0] == position.edgeId` at all times for `Moving` vehicles | domain |
+| `DepartureDecision.destinationCellPos` must be used verbatim as `Vehicle.currentDestination` | app |
+| `DayCycleOrchestrator.onTick()` runs before `VehicleMovementEngine.tick()` per loop iteration | app |
+| No vehicle appears or disappears instantaneously; every spawn/despawn has an animation | ui |
+| All `TopologyGraph` query methods are thread-safe by immutability | domain |
+| Simulation determinism: same `SessionState` + same `Random` seed → same output | domain |
+
+---
+
+## Component Documentation Index
+
+Each file in `specs/components/` is the organ to this skeleton. Component files explain the internal mechanics and business philosophy of a specific domain: why it was designed this way, what the player experiences when it works or breaks, how its core algorithms reason (in plain language or high-level pseudocode), and which invariants are load-bearing. They do not repeat type signatures or implementation detail — those live in the code.
+
+| File | What it explains |
+|---|---|
+| `specs/components/topology-graph.md` | Why the tile grid is the wrong structure for simulation; how cells/edges/nodes map to road geometry; the spawn/arrival contract; multi-target Dijkstra logic; cell-count design rationale |
+| `specs/components/city.md` | Why city and topology are always co-derived; the nightly growth model; `GaussianSpatialMap` purpose and spatial weighting rationale |
+| `specs/components/buildings.md` | The entrance-tile vs. entrance-cell distinction; why exit and entrance cells are separate; the no-release-without-parked-vehicle rule and its game-feel motivation |
+| `specs/components/vehicles.md` | The Nagel–Schreckenberg model four steps and what each does to traffic flow; gap computation across edge boundaries; how gridlock emerges and is detected; the departure pipeline decision flow |
+| `specs/components/signal-control.md` | What signal tiers mean for the player's agency; how phase selection logic changes across upgrade tiers; conflict matrix semantics; how greenway offsets interact with phase cycling |
+| `specs/components/greenways.md` | The green-wave coordination idea; how implication graphs encode phase offsets; why conflict detection is necessary and what it prevents |
+| `specs/components/day-cycle.md` | How time-of-day shapes spawn pressure and destination choices; the midnight force-park rationale; the `GameTourPhase` state machine and why simulation ticks are suspended at night |
+| `specs/components/simulation-engine.md` | Tick ordering and why it matters; determinism model; how the NS pass, departure pipeline, and orchestrator fit together within one tick budget |
+| `specs/components/rendering.md` | Why snapshot interpolation decouples render rate from tick rate; cubic Hermite interpolation rationale; how node crossings mid-tick are handled; arrival/departure animation contracts |
+| `specs/components/game-loop.md` | How player actions flow from UI to domain state; validation philosophy; feedback emission semantics |
+| `specs/components/persistence.md` | Atomic write rationale; schema incompatibility policy; what "silently discard" means for player experience |
+| `specs/components/upgrades-economy.md` | The economy loop and why it creates natural spending pressure as the city grows; trip value formula rationale; daily income cap motivation |
+| `specs/components/metrics.md` | What each of the four metrics measures and why it was chosen; how grades are computed; the relationship between metrics and the game-over condition |
+| `specs/components/balance-config.md` | Why all tuning constants are centralised; calibration derivations; design intent behind key default values |
