@@ -137,3 +137,56 @@ specs/                                         # feature design documents
 **What it does NOT contain**: Feature-specific behaviour tables, rendering constants, per-feature algorithm details, or anything that will change frequently as features evolve.
 
 **Instruction**: Before starting any new feature spec or implementation, **read `specs/core_architecture.md` first**. When proposing new interfaces or modifying existing ones, check this file to avoid conflicts or accidental duplication. When a feature graduates to stable, update this file to reflect the promoted contracts.
+
+### Contract template
+
+Every interface or behavioural contract added to `specs/core_architecture.md` MUST follow this exact template. Do not add a contract without all five fields.
+
+```markdown
+### ComponentName
+
+**Layer boundary**: `X` (role) ← or → `Y` (role)
+**Module**: `path/to/package/`
+
+**What**: one sentence on what this component is.
+**Why**: one sentence on why it exists / what problem it solves.
+
+> **Deep dive**: `specs/components/[file].md`
+
+```kotlin
+interface ComponentName {
+    // signatures only; no implementation bodies
+}
+```
+
+**Constraints**:
+- MUST / MUST NOT bullet list of runtime rules that every implementation must honour.
+
+**Test contract**:
+
+```kotlin
+// Required tests — concrete scenarios that prove the contract holds.
+// Use code blocks for precise assertions; use comments for prose descriptions.
+```
+```
+
+**Rules for filling each field**:
+
+- **Layer boundary**: state both sides — who defines the contract and who implements/consumes it, with the direction arrow (`←` for "implements", `→` for "consumes"). Example: `` `domain` (defines interface) ← `app` (implements) ``.
+- **Module**: the Gradle-module-relative source path where the interface file lives. Example: `` `domain/src/commonMain/kotlin/syncro/domain/simulation/` ``.
+- **What / Why**: keep both to one sentence each. "What" is structural ("a sealed interface representing…"); "Why" is architectural ("without this, the domain would depend on…").
+- **Deep dive reference**: always point to the corresponding `specs/components/` file. If the file does not exist yet, reference it anyway — that signals it needs to be created.
+- **Constraints**: use `MUST` / `MUST NOT` phrasing. Every constraint must be falsifiable — something an implementation could violate. Do not repeat things already enforced by the type system.
+- **Test contract**: include at least one concrete runnable test or a numbered list of required test scenarios. Name the test helper (e.g. `FakeGameClock`, `CapturingGameLogger`) if one exists or needs to be created.
+
+**Additional sections** (add when relevant, after Constraints and before Test contract):
+
+- **Validation rules table** — for action/command types where each variant has a distinct precondition (see `PlayerAction`).
+- **Emission guarantees table** — for `Flow`-based contracts with multiple flows of different buffer behaviour (see `GameViewModel`).
+- **Threading contract** — for any contract that crosses dispatcher boundaries.
+- **Protocol block** — for contracts whose correct usage involves a multi-step sequence (see `PlatformIO` save/load).
+
+**What NOT to include in a contract entry**:
+- Implementation bodies or algorithm internals — those belong in `specs/components/`.
+- Feature-specific constants or tuning values — those belong in `BalanceConfig` or the feature spec.
+- Anything that duplicates information already present in the data-model sections above the contracts.
