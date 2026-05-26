@@ -44,13 +44,17 @@ Immutable graph constructed from `City`'s tile grid and building registry. Rebui
 fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? =
     cellPosIndex[pos]
 
+data class ShortestPathResult(val route: List<EdgeId>, val destination: CellPos)
+
 fun TopologyGraph.shortestPath(
     from: CellPos,
     destinations: List<CellPos>,
-): List<EdgeId>?
+): ShortestPathResult?
 ```
 
-`shortestPath` — multi-target Dijkstra returning an ordered `List<EdgeId>`. Returns `emptyList()` if `from ∈ destinations`. Returns `null` if no destination is reachable. The returned path includes `from.edgeId` as the first element (even if `from` is not at cell 0 of its edge) followed by each subsequent edge the vehicle must fully traverse.
+`shortestPath` — multi-target Dijkstra. Returns `null` if no destination is reachable. Returns `ShortestPathResult(emptyList(), from)` if `from ∈ destinations`. Otherwise returns a `ShortestPathResult` where:
+- `route` is an ordered `List<EdgeId>` that includes `from.edgeId` as the first element (even if `from` is not at cell 0) followed by each subsequent edge the vehicle must traverse.
+- `destination` is the exact `CellPos` from `destinations` that was selected by Dijkstra as the nearest reachable target. Callers must use this cell (not a re-derived approximation) as `Vehicle.currentDestination` so that the route and the arrival-detection cell are guaranteed to agree.
 
 ---
 

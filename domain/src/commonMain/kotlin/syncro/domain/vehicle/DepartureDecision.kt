@@ -10,5 +10,6 @@ data class DepartureDecision(
     val sourceBuildingId: BuildingId,
     val exitCellPos: CellPos,
     val destinationBuildingId: BuildingId,
+    val destinationCellPos: CellPos,
     val route: List<EdgeId>,
 )

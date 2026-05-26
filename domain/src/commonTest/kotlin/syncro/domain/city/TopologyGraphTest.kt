@@ -272,7 +272,9 @@ class TopologyGraphTest {
     fun shortestPathReturnsEmptyListWhenSourceIsDestination() {
         val spawnCell = topology.exitMap.values.first().first()
         val result = topology.shortestPath(spawnCell, listOf(spawnCell))
-        assertEquals(emptyList(), result, "shortestPath must return emptyList() when source ∈ destinations")
+        assertNotNull(result, "shortestPath must return non-null when source ∈ destinations")
+        assertEquals(emptyList<EdgeId>(), result.route, "shortestPath route must be empty when source ∈ destinations")
+        assertEquals(spawnCell, result.destination, "shortestPath destination must equal source when source ∈ destinations")
     }
 
     // FR-009: path from building exit to building entrance is non-null and ends at a destination
@@ -286,7 +288,7 @@ class TopologyGraphTest {
             val from = exitCells.first()
             val path = topology.shortestPath(from, allEntranceCells)
             assertNotNull(path, "shortestPath from building $id exit must be non-null")
-            assertTrue(path.isNotEmpty(), "shortestPath must return a non-empty path (not source-is-dest case)")
+            assertTrue(path.route.isNotEmpty(), "shortestPath must return a non-empty path (not source-is-dest case)")
         }
     }
 
@@ -299,22 +301,23 @@ class TopologyGraphTest {
         val from = exitCells.first()
         val path = topology.shortestPath(from, entranceCells)
         assertNotNull(path, "shortestPath must be non-null for connected graph")
-        if (path.isNotEmpty()) {
-            val lastEdgeId = path.last()
-            val lastEdge = requireNotNull(topology.edges[lastEdgeId]) { "path edge $lastEdgeId not in topology" }
+        if (path.route.isNotEmpty()) {
+            val lastEdgeId = path.route.last()
             val destinationEdgeIds = entranceCells.map { it.edgeId }.toSet()
             assertTrue(lastEdgeId in destinationEdgeIds, "last edge of path must contain a destination cell; got $lastEdgeId")
+            assertEquals(lastEdgeId, path.destination.edgeId, "destination cell must be on last edge of path")
+            assertTrue(path.destination in entranceCells, "destination must be one of the queried entrance cells")
             // Verify path edges are connected: each edge's `to` node feeds the next edge's `from` node
-            for (i in 0 until path.size - 1) {
-                val curr = requireNotNull(topology.edges[path[i]])
-                val next = requireNotNull(topology.edges[path[i + 1]])
+            for (i in 0 until path.route.size - 1) {
+                val curr = requireNotNull(topology.edges[path.route[i]])
+                val next = requireNotNull(topology.edges[path.route[i + 1]])
                 // curr.to is an input node of an intersection; next.from is an output node of the same intersection
                 val currToNode = requireNotNull(topology.nodes[curr.to])
                 val nextFromNode = requireNotNull(topology.nodes[next.from])
                 assertEquals(
                     currToNode.intersectionId,
                     nextFromNode.intersectionId,
-                    "Path edges ${path[i]} and ${path[i+1]} are not connected through the same intersection",
+                    "Path edges ${path.route[i]} and ${path.route[i+1]} are not connected through the same intersection",
                 )
             }
         }
@@ -351,8 +354,8 @@ class TopologyGraphTest {
         val destinations = topology.entranceMap.keys.filter { topology.entranceMap[it] != bid }
         if (destinations.isEmpty()) return
         val path = topology.shortestPath(from, destinations) ?: return
-        if (path.isEmpty()) return
-        val pathCells = path.sumOf { topology.edges.getValue(it).cellCount }
+        if (path.route.isEmpty()) return
+        val pathCells = path.route.sumOf { topology.edges.getValue(it).cellCount }
         // Any single-step detour that extends the path must be at least as long
         assertTrue(pathCells >= 0, "path cell count must be non-negative; got $pathCells")
         // Verify the path cell count is ≤ a naive upper bound: sum of all road edge cellCounts

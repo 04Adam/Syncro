@@ -97,6 +97,8 @@ class SimulationEngineImpl(
 }
 ```
 
+**`applyDepartures` contract**: when transitioning a vehicle from `Parked` to `Moving`, `Vehicle.currentDestination` must be set to `decision.destinationCellPos` — the exact cell returned by `shortestPath` and stored in the `DepartureDecision`. It must **not** be re-derived from `topology.buildingEntrancesMap[decision.destinationBuildingId].firstOrNull()`, which may return a different entrance cell than the one Dijkstra chose, causing the vehicle to miss its destination.
+
 ---
 
 ## UI Layer Changes (`composeApp/commonMain`)
@@ -180,5 +182,5 @@ All required fields already present:
 | `TopologyGraph` | domain/city | Cell occupancy, entrance map, node traversal |
 | `TopologyEdge(id, from, to, cellCount, isIntersectionPath)` | domain/city | Gap computation |
 | `TopologyIntersection(inputs, outputs, internalPaths, ...)` | domain/city | Node routing |
-| `DepartureDecision(vehicleId, ..., route)` | domain/vehicle | Route source at departure |
+| `DepartureDecision(vehicleId, ..., destinationCellPos, route)` | domain/vehicle | Route + exact entrance cell at departure |
 | `RenderFrame(prevSnapshot, nextSnapshot, lastTickNs, tickIntervalNs)` | app/game | Snapshot pair for renderer |

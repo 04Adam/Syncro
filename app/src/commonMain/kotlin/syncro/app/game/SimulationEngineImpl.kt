@@ -86,11 +86,9 @@ class SimulationEngineImpl(
         val updated = state.vehicles.map { v ->
             val decision = byId[v.id] ?: return@map v
             if (v.state !is VehicleState.Parked) return@map v
-            val destEntrance = topology.buildingEntrancesMap[decision.destinationBuildingId]
-                ?.firstOrNull() ?: return@map v
             changed = true
             v.copy(
-                currentDestination = destEntrance,
+                currentDestination = decision.destinationCellPos,
                 state = VehicleState.Moving(
                     position = decision.exitCellPos,
                     velocity = 1,

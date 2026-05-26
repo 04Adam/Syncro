@@ -6,6 +6,7 @@ import syncro.domain.city.BuildingId
 import syncro.domain.city.BuildingType
 import syncro.domain.city.CellPos
 import syncro.domain.city.TopologyGraph
+import syncro.domain.city.ShortestPathResult
 import syncro.domain.city.shortestPath
 import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.DepartureAbortReason
@@ -58,8 +59,8 @@ class VehicleDepartureScheduler(
             }
 
             val entrances = topology.buildingEntrancesMap[destination] ?: emptyList()
-            val route = topology.shortestPath(exitCell, entrances)
-            if (route == null) {
+            val pathResult = topology.shortestPath(exitCell, entrances)
+            if (pathResult == null) {
                 logger.log(GameLogEvent.DepartureAborted(buildingId, DepartureAbortReason.NO_ROUTE, dayPhase))
                 continue
             }
@@ -79,7 +80,8 @@ class VehicleDepartureScheduler(
                     sourceBuildingId     = buildingId,
                     exitCellPos          = exitCell,
                     destinationBuildingId = destination,
-                    route                = route,
+                    destinationCellPos   = pathResult.destination,
+                    route                = pathResult.route,
                 )
             )
         }

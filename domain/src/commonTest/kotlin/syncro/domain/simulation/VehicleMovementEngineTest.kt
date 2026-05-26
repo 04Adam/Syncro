@@ -12,6 +12,7 @@ import syncro.domain.city.CardinalDir
 import syncro.domain.city.CellPos
 import syncro.domain.city.City
 import syncro.domain.city.EdgeId
+import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.city.IntersectionId
 import syncro.domain.city.NodeId
 import syncro.domain.city.TilePos
@@ -21,6 +22,7 @@ import syncro.domain.city.TopologyGraph
 import syncro.domain.city.TopologyIntersection
 import syncro.domain.city.TopologyNode
 import syncro.domain.city.VehicleId
+import syncro.domain.city.shortestPath
 import syncro.domain.events.TrafficEvent
 import syncro.domain.greenway.Greenway
 import syncro.domain.metrics.PerformanceSnapshot
@@ -499,8 +501,11 @@ class VehicleMovementEngineTest {
     )
 
     private fun sessionWith(vehicles: List<Vehicle>, config: BalanceConfig): SessionState =
+        sessionWithCity(vehicles, config, City.create(emptyMap(), emptyMap(), day = 1, config = config))
+
+    private fun sessionWithCity(vehicles: List<Vehicle>, config: BalanceConfig, city: City): SessionState =
         SessionState(
-            city = City.create(emptyMap(), emptyMap(), day = 1, config = config),
+            city = city,
             vehicles = vehicles,
             greenways = emptyList<Greenway>(),
             activeEvents = emptyList<TrafficEvent>(),
@@ -518,6 +523,62 @@ class VehicleMovementEngineTest {
             totalPenaltyTicks = 0,
             savedAt = 0L,
         )
+
+    // ── Single-vehicle guaranteed arrival (regression for applyDepartures destination mismatch) ──
+
+    /**
+     * With only one vehicle, there is no traffic to block it. The vehicle must always reach
+     * its intended destination. Runs across multiple source/destination building pairs taken
+     * from the full HardCodedCityGenerator layout to cover varied routes.
+     */
+    @Test
+    fun singleVehicleGuaranteedArrivalAcrossMultipleSourceDestinationPairs() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val city = HardCodedCityGenerator().generate()
+        val topology = city.topology
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val random = Random(0)
+
+        var scenariosRun = 0
+        outer@ for ((sourceId, _) in city.buildings) {
+            val exitCell = topology.exitMap[sourceId]?.firstOrNull() ?: continue
+            for ((destId, _) in city.buildings) {
+                if (destId == sourceId) continue
+                val destEntrances = topology.buildingEntrancesMap[destId] ?: continue
+                val pathResult = topology.shortestPath(exitCell, destEntrances) ?: continue
+                val route = pathResult.route
+                val destEntrance = pathResult.destination
+
+                val vehicle = movingVehicleWithDestination(
+                    id = "v",
+                    position = exitCell,
+                    velocity = 1,
+                    route = route,
+                    destination = destEntrance,
+                )
+
+                var state = sessionWithCity(listOf(vehicle), config, city)
+                var arrived = false
+                for (tick in 1..800) {
+                    state = engine.tick(state, topology, random)
+                    val v = state.vehicles.singleOrNull() ?: break
+                    if (v.state is VehicleState.Parked) {
+                        assertEquals(
+                            destId,
+                            (v.state as VehicleState.Parked).buildingId,
+                            "Tick $tick: vehicle from $sourceId arrived at wrong building (expected $destId)",
+                        )
+                        arrived = true
+                        break
+                    }
+                }
+                assertTrue(arrived, "Vehicle from $sourceId to $destId never arrived within 800 ticks")
+
+                if (++scenariosRun >= 25) break@outer
+            }
+        }
+        assertTrue(scenariosRun > 0, "No valid source/destination pairs found — check HardCodedCityGenerator entrances")
+    }
 }
 
 /*

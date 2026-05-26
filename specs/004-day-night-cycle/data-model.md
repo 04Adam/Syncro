@@ -329,11 +329,12 @@ data class DepartureDecision(
     val sourceBuildingId: BuildingId,
     val exitCellPos: CellPos,
     val destinationBuildingId: BuildingId,
+    val destinationCellPos: CellPos,   // exact entrance cell chosen by shortestPath
     val route: List<EdgeId>,
 )
 ```
 
-When the simulation layer consumes this on the following tick, the vehicle transitions from `Parked` to `Moving(position = exitCellPos, velocity = 1)`.
+When the simulation layer consumes this on the following tick, the vehicle transitions from `Parked` to `Moving(position = exitCellPos, velocity = 1)` and `Vehicle.currentDestination` is set to `destinationCellPos`. The `destinationCellPos` is taken directly from `ShortestPathResult.destination` so it is guaranteed to be the last cell of `route`; callers must not re-derive it from `buildingEntrancesMap`.
 
 ---
 
@@ -361,7 +362,12 @@ class VehicleDepartureScheduler(
 }
 ```
 
-For each building that has at least one entry in `parkedVehiclesByBuilding`: run one Bernoulli trial with `p = departureParams.departureProbabilityPerBuilding`. On success, execute three-step plan (exit cell → destination → route). Produces at most one `DepartureDecision` per building per call. Holds no mutable state.
+For each building that has at least one entry in `parkedVehiclesByBuilding`: run one Bernoulli trial with `p = departureParams.departureProbabilityPerBuilding`. On success, execute three-step plan:
+1. Select an unoccupied exit cell from `topology.exitMap[buildingId]`.
+2. Select a destination building via `VehicleDestinationSelector`.
+3. Call `topology.shortestPath(exitCell, topology.buildingEntrancesMap[destination])` → `ShortestPathResult`. Store `result.route` as `DepartureDecision.route` and `result.destination` as `DepartureDecision.destinationCellPos`.
+
+Produces at most one `DepartureDecision` per building per call. Holds no mutable state.
 
 ---
 

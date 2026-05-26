@@ -74,8 +74,11 @@ data class TopologyGraph(
 
 fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? = cellPosIndex[pos]
 
-fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List<EdgeId>? {
-    if (from in destinations) return emptyList()
+// Result of a shortest-path query: the ordered edge sequence and the exact destination cell chosen.
+data class ShortestPathResult(val route: List<EdgeId>, val destination: CellPos)
+
+fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): ShortestPathResult? {
+    if (from in destinations) return ShortestPathResult(emptyList(), from)
 
     val fromEdge = edges[from.edgeId] ?: return null
     // remaining cells on the starting edge (cells after `from` up to the end)
@@ -109,6 +112,7 @@ fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List
 
     var bestDist = Int.MAX_VALUE
     var bestNode: NodeId? = null
+    var bestDestInfo: DestInfo? = null
 
     while (pq.isNotEmpty()) {
         val (d, u) = pq.poll()
@@ -118,11 +122,12 @@ fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List
         // Check if any destination is reachable via an edge starting at u
         val destsHere = destByFromNode[u]
         if (destsHere != null) {
-            for ((destEdgeId, cellOffset) in destsHere) {
-                val candidate = d + cellOffset + 1  // +1: at least one cell into the dest edge
+            for (info in destsHere) {
+                val candidate = d + info.cellOffset + 1  // +1: at least one cell into the dest edge
                 if (candidate < bestDist) {
                     bestDist = candidate
                     bestNode = u
+                    bestDestInfo = info
                 }
             }
         }
@@ -135,12 +140,11 @@ fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List
     }
 
     if (bestNode == null) return null
+    val destInfo = checkNotNull(bestDestInfo)
 
     // Reconstruct path: walk prev map from bestNode back to the seed
     val reversed = mutableListOf<EdgeId>()
-    // append the destination edge
-    val destEdgeId = destByFromNode.getValue(bestNode!!).minByOrNull { dist.getOrDefault(bestNode, 0) + it.cellOffset }!!.edgeId
-    reversed.add(destEdgeId)
+    reversed.add(destInfo.edgeId)
 
     var cur: NodeId? = bestNode
     while (cur != null) {
@@ -150,5 +154,5 @@ fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): List
     }
 
     reversed.reverse()
-    return reversed
+    return ShortestPathResult(reversed, CellPos(destInfo.edgeId, destInfo.cellOffset))
 }
