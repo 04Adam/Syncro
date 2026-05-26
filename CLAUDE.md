@@ -190,3 +190,46 @@ interface ComponentName {
 - Implementation bodies or algorithm internals — those belong in `specs/components/`.
 - Feature-specific constants or tuning values — those belong in `BalanceConfig` or the feature spec.
 - Anything that duplicates information already present in the data-model sections above the contracts.
+
+## specs/features/
+
+Each feature branch has a corresponding spec file at `specs/features/[name].md`, where `[name]` is derived from the current git branch:
+
+| Branch pattern | Spec file |
+|---|---|
+| `feat/foo-bar` | `specs/features/foo-bar.md` |
+| `feature/foo-bar` | `specs/features/foo-bar.md` |
+| `foo-bar` | `specs/features/foo-bar.md` |
+
+**The feature spec is a living document**. It starts sparse and grows alongside the implementation. It is not required to be complete at creation.
+
+### What a feature spec contains
+
+- **Delta only** — what is *changing* from the current state of the codebase and `core_architecture.md`. Never describe the whole system; never duplicate anything already in `core_architecture.md` or the code.
+- **Research and decisions** — algorithms considered, formulas derived, options rejected and why.
+- **Draft contracts** — interfaces and data types that are not yet stable enough for `core_architecture.md`. Use the same contract template from the section above, prefixed with a `> Draft:` note.
+- **Test specifications** — success criteria and concrete scenarios that must pass before the feature is considered done.
+- **Edge cases** — discovered corner cases that implementation must handle, even if not yet handled.
+
+### What a feature spec must NOT contain
+
+- Anything already described in `core_architecture.md` — reference it, do not restate it.
+- Anything derivable from reading the current codebase (existing class names, existing method signatures, etc.).
+- Implementation details that belong in code comments or commit messages.
+
+### Lifecycle
+
+1. **Created** when work begins on a feature branch (or when the developer first describes the feature).
+2. **Evolves** as implementation progresses — edge cases, decisions, and draft contracts are added incrementally.
+3. **Graduated** when the feature merges to `main` and its contracts are considered stable: promote draft contracts and relevant decisions into `core_architecture.md` and the appropriate `specs/components/` files.
+4. **Deleted** after graduation. A merged feature spec has no long-term value; its stable content now lives in `core_architecture.md`.
+
+### Quizzing the developer
+
+When a developer describes what a feature should implement, **do not start writing the spec immediately**. First, read `specs/core_architecture.md` and the existing feature spec (if any), then ask numbered clarifying questions for any information that is:
+
+- **Missing**: decisions or behaviours not yet described.
+- **Conflicting**: anything that contradicts `core_architecture.md` or the project principles.
+- **Ambiguous**: underspecified enough that two reasonable engineers would make different choices.
+
+Number every question so the developer can respond by number (e.g. "1. …", "2. …"). Only begin writing or updating the spec after the developer has answered, or has explicitly said to proceed without answers.
