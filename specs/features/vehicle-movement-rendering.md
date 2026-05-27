@@ -1,195 +1,421 @@
-# Feature Spec: Vehicle Movement Rendering Improvements
+# Feature Spec: Vehicle Movement Rendering Redesign
 
 **Branch**: `feat/vehicle-movement-rendering`
 **Created**: 2026-05-26
 **Status**: Draft
-**Scope**: Rendering-only smoothness improvements — `composeApp/` (primary) and `app/` (minor).
-No domain-layer changes.
+**Scope**: Rendering architecture redesign — `composeApp/` (primary), `app/` (`GameLoop`), `domain/` (`BalanceConfig`).
 
 ## Context
 
-The NS model simulation and the full vehicle rendering pipeline were implemented in branch
-`005-ns-vehicle-movement` (merged via PR #7). All tasks T001–T043 are complete.
+The NS model simulation and rendering pipeline were implemented in branch `005-ns-vehicle-movement`
+(merged via PR #7). The original rendering approach — 2D cubic Hermite on (x,y) per edge pair —
+has several structural bugs that cannot be fixed by tuning constants:
 
-Three polish items from Phase 8 of that branch remain open and are the focus of this spec:
+- **Back-and-forth at v=0**: when a vehicle is blocked (doesn't advance between ticks),
+  `prevCell == nextCell` but `prevVelocity > 0`. The Hermite departs with a non-zero tangent
+  and must return to the same endpoint — a visible lunge-and-return animation.
+- **Intersection skip / spinner**: `crossEdgeHermite` assumes exactly one edge boundary crossing
+  per tick. When a fast vehicle traverses a short intersection internal path entirely within one
+  tick (e.g. velocity=5, cellsInternalStraight=3, 3 cells remaining on approach → crosses
+  internal edge entirely), the function uses a wrong `tCross` value and the wrong destination
+  edge geometry, producing a skip or spinning artefact.
+- **Multi-edge traversal ignored**: `crossEdgeHermite` splits at one `tCross` value. When a
+  vehicle crosses two or more edge boundaries in a single tick (possible at vMax=5 on short
+  intersection edges), `tCross` is computed for the first boundary only; the vehicle is placed
+  on E2 for all `t > tCross` even if it actually ended up on E3 or E4.
+- **Velocity discontinuity at junctions**: the tangent magnitude in `crossEdgeHermite` uses
+  `tilePerCellFrom` for the first segment and `tilePerCellTo` for the second; these differ when
+  cell arc lengths differ between adjacent edges, producing a speed jerk at the crossing point.
+- **Android lag**: `LaneGeometry.interpolate()` uses `indexOfFirst` — O(n) scan over 12+
+  arc-sample points, called multiple times per vehicle per frame.
 
-- **T047**: Tune `VehicleRenderConfig.VELOCITY_TO_TANGENT_SCALE` from placeholder `1.0f`
-- **Geometry gap at road-to-intersection boundaries**: `LaneGeometryBuilder` uses `offset=0f`
-  for intersection internal paths but `offset=LANE_OFFSET_TILES` for road lanes. This produces
-  a small but visible position jump whenever a vehicle crosses a topology node.
-- **v=0 Hermite degenerate behaviour**: Both the departure animation starting point and the
-  case where a vehicle was blocked and then resumes produce a Hermite tangent magnitude of 0.
-  The resulting curve (smooth-step from p0 to p1 with zero-speed departure) is physically
-  correct but its visual impact under the current VELOCITY_TO_TANGENT_SCALE needs validation.
+This branch replaces the 2D Hermite approach with **1D Hermite interpolation on arc-length**
+along a per-vehicle precomputed route path, eliminating all the above bugs structurally.
 
 ---
 
 ## Delta: What Changes
 
-All changes are confined to `composeApp/src/commonMain/kotlin/syncro/ui/game/` unless noted.
+### 1. Timing calibration
 
-### 1. Road-to-intersection lane geometry continuity (`LaneGeometryBuilder.kt`)
+**File**: `domain/src/commonMain/kotlin/syncro/domain/simulation/BalanceConfig.kt`
+`ticksPerInGameDay`: `1260` → `480`
+
+**File**: `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt`
+`NORMAL_TICKS_PER_SEC`: `3` → `2`
+
+Rationale: `vMax=5`, `cellsRoadStraight=3` → `5/3 ≈ 1.67 tiles/tick`. At 2 ticks/sec:
+`3.33 tiles/sec` — the intended visual vehicle speed. At 3 ticks/sec vehicles were visually
+too fast. One game day = `480 / 2 = 240 real seconds = 4 minutes`.
+
+Note: departure probabilities were tuned for 1260 ticks/day. With 480 ticks/day (38% of
+original), per-tick departure probabilities will need rebalancing in a follow-up balance branch
+to maintain equivalent daily traffic volume. This spec does not touch departure params.
+
+### 2. Road-to-intersection lane geometry continuity
+
+**File**: `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt`
 
 `internalPathGeometry` currently calls `entryExitPoints(tilePos, ..., offset = 0f)`.
-Road-lane geometry calls the same function with `offset = LANE_OFFSET_TILES`.
-When a vehicle crosses from a road edge to an intersection internal-path edge (or vice versa),
-the last `PathPoint` of the road lane and the first `PathPoint` of the internal path are at
-different tile-grid positions, producing a visible positional discontinuity.
+Road-lane geometry uses `offset = LANE_OFFSET_TILES`. This produces a positional discontinuity
+at road–intersection tile boundaries, visible as a small position jump and also as a gap in the
+arc-length path (the precomputed path has a hole at every boundary node).
 
-**Fix**: Change `internalPathGeometry` to call `entryExitPoints` with `offset = LANE_OFFSET_TILES`
-for both the entry and exit points of intersection internal paths (straight-through and
-right/left-turn arcs). The arc geometry remains correct at this offset because the corner
-used as the arc centre (`intersectionTurnArcCorner`) is equidistant from the offset entry and
-offset exit points by symmetry — the proof is in the Research section below.
+**Fix**: change `internalPathGeometry` to call `entryExitPoints` with `offset = LANE_OFFSET_TILES`
+for both entry and exit of intersection internal paths. The arc geometry remains correct at this
+offset — proof in the Research section.
 
-For roundabouts the discrepancy is structurally different (the ring radius is an independent
-constant, not derived from the lane offset) and is **deferred** to a follow-up spec.
+Roundabout ring gap is **deferred** (structural difference; separate fix needed).
 
-**Scope**: `LaneGeometryBuilder.internalPathGeometry` only. The road-lane geometry path,
-the `LANE_OFFSET_TILES` constant, and `entryExitPoints` itself are unchanged.
+### 3. `LaneGeometry.interpolate()` binary search
 
-### 2. Hermite tangent scale tuning (`VehicleRenderConfig.kt`)
+**File**: `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometry.kt`
 
-`VELOCITY_TO_TANGENT_SCALE` is currently `1.0f` — a placeholder value documented in the
-original spec as "to be determined." The correct value is the one that makes apparent vehicle
-speed look continuous and natural at `vMax = 5` cells/tick at `7` ticks/second.
+Replace the `indexOfFirst` scan with binary search on the sorted `points` array.
+`indexOfFirst` is O(n) over `ARC_SAMPLES_PER_QUARTER` + 1 points per quarter arc. With
+50 000+ vehicles each requiring 1–2 geometry lookups per frame at 60 FPS, the scan dominates
+per-frame CPU time. Binary search reduces this to O(log n): 3–4 comparisons instead of ~7
+on average for 12 samples.
 
-The Hermite tangent at `t=0` is computed as:
+Implementation: use `points.binarySearchBy(progression) { it.progression }` or an equivalent
+index-returning lower-bound idiom.
+
+### 4. `VehicleRenderedPath` and `VehiclePathCache`
+
+**New file**: `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderedPath.kt`
+
+```kotlin
+// Precomputed arc-length index for one vehicle's current route.
+// All arc lengths are in tile units (same coordinate space as LaneGeometry).
+data class VehicleRenderedPath(
+    // For staleness detection: equals vehicle.state.remainingRoute when computed.
+    val routeSignature: List<EdgeId>,
+    // Cumulative arc length from the start of the route to the start of each edge.
+    // Length = routeSignature.size + 1; last entry = totalArcLength.
+    val edgeStartArcLengths: FloatArray,
+    // Arc length per cell for each route edge (= edgeArcLength / cellCount).
+    val arcLengthPerCell: FloatArray,     // length = routeSignature.size
+    val totalArcLength: Float,
+) {
+    // Arc-length position for cell C on route edge at index routeIdx.
+    fun arcLengthAt(routeIdx: Int, cell: Int): Float =
+        edgeStartArcLengths[routeIdx] + (cell + 0.5f) * arcLengthPerCell[routeIdx]
+
+    // Find the route edge index containing arc-length s via binary search.
+    // Returns the index i such that edgeStartArcLengths[i] <= s < edgeStartArcLengths[i+1].
+    fun edgeIndexAt(s: Float): Int { /* binary search over edgeStartArcLengths */ }
+}
 ```
-m0 = prevVelocity * tileLength / cellCount * VELOCITY_TO_TANGENT_SCALE
+
+**New file**: `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePathCache.kt`
+
+Holds a `Map<VehicleId, VehicleRenderedPath>` and computes/invalidates paths:
+
+```kotlin
+class VehiclePathCache {
+    // Snapshot visible to the rendering thread. Replaced atomically.
+    @Volatile var paths: Map<VehicleId, VehicleRenderedPath> = emptyMap()
+        private set
+
+    // Called from Dispatchers.Default after each game tick.
+    // Computes new paths for spawned vehicles and re-computes for rerouted vehicles.
+    // Removes paths for despawned vehicles.
+    // Blocks until all new paths are computed (reroutes are infrequent; acceptable latency).
+    suspend fun update(
+        vehicles: List<Vehicle>,
+        topology: TopologyGraph,
+        geometry: GeometryCache,
+    )
+}
 ```
-With scale `1.0f`, a vehicle at max speed moves `5 * tileLength / cellCount` tile-units/tick
-as its Hermite tangent magnitude. For straight tiles: `tileLength ≈ 1`, `cellCount = 3` →
-tangent ≈ `1.67` tile-units/tick. This is the physically correct value and is a reasonable
-starting point; however, the visual appearance depends on whether the Hermite curve overshoots
-between cells at this scale.
 
-This constant **must be set via visual observation on the desktop app**. The spec mandates
-the value be chosen so that: (a) no visible overshoot occurs between consecutive positions
-at any velocity in `[1, vMax]`; (b) the apparent speed at `t=0` and `t=1` is visually
-continuous at a tick boundary (no speed jump when the snapshot pair rolls over).
+**Layer**: `VehiclePathCache` lives in `composeApp/ui`. Arc-length data is derived from
+`LaneGeometry.tileLength` (already computed in `GeometryCache`), which is only accessible
+in `composeApp`. The `app` layer cannot hold this data without importing `LaneGeometry`.
 
-Overshoot condition: at the midpoint `t=0.5`, the interpolated x/y position must remain
-between the two endpoint positions along the lane direction. Formally, for a same-edge
-straight-lane case, `x(0.5) ∈ [min(p0.x, p1.x), max(p0.x, p1.x)]`.
+**Computation**: for each route edge, `edgeArcLength = geometry.laneByEdge[edgeId].tileLength`
+and `arcLengthPerCell = edgeArcLength / edge.cellCount`. The `edgeStartArcLengths` array is
+a prefix sum of edge arc lengths.
 
-A scale above `1.0f` increases overshoot; below `1.0f` reduces it. The value must satisfy
-the no-overshoot constraint for all integer velocities in `[1, 5]`. The theoretical
-no-overshoot upper bound for a same-edge Hermite with equal tangent magnitudes is `m ≤ 1.5 *
-|p1 - p0|`, giving an upper bound on scale that can be verified analytically once the lane
-geometry is fixed by change 1 above.
+**Staleness detection**: compare `vehicleRenderedPath.routeSignature` with
+`vehicle.state.remainingRoute` (as `List<EdgeId>`). A new `Vehicle` object with a different
+`remainingRoute` is produced on every reroute by the NS engine (immutable domain entities),
+so a reference equality check on `remainingRoute` works when the path is
+computed from the same `Vehicle` instance. List equality is used as the fallback.
 
-### 3. v=0 Hermite edge case documentation and test (`VehiclePainter.kt`)
+**Parallelisation**: `update()` uses `coroutineScope { vehicles.map { async { ... } }.awaitAll() }`
+on `Dispatchers.Default` to compute all new paths concurrently.
 
-When `prevVelocity = 0` (vehicle was blocked at tick N-1) and `nextVelocity > 0` (vehicle
-starts moving at tick N), the Hermite tangent at `t=0` is `0`. The resulting cubic eases
-from p0 with zero initial speed, reaching p1 at the configured `nextVelocity` tangent. This
-is the physically correct behaviour.
+**Reroute policy**: when a reroute is detected, block until the new path is computed before
+rendering continues. Reroutes are infrequent (`rerouteThresholdTicks = 150`); one-tick
+rendering stall is acceptable and avoids maintaining two rendering code paths.
 
-No code change is required. A targeted unit test must confirm that:
-- `sameEdgeHermite(prevVelocity=0, nextVelocity=1, prevCell=C, nextCell=C+1)` returns
-  `p0` at `t=0`, `p1` at `t=1`, and an interpolated frame between `p0` and `p1` at `t=0.5`
-  that is strictly between the two (no overshoot, smooth ease-in).
-- The returned heading at `t=0` equals the lane heading at `p0` (tangent vector for zero-speed
-  case falls back to `lerpAngle(h0, h1, 0) = h0` via the existing `atan2` guard in
-  `hermitePoint`).
+### 5. 1D arc-length Hermite interpolation
+
+**File**: `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt`
+
+Remove `sameEdgeHermite` and `crossEdgeHermite`. Replace with `arcLengthHermite`.
+
+`drawVehicle` gains a `renderedPath: VehicleRenderedPath?` parameter. When `null` (path not
+yet cached for a newly spawned vehicle), fall back to `frameForSingleState` at the next state's
+position.
+
+```kotlin
+internal fun arcLengthHermite(
+    prev: VehicleState.Moving,
+    next: VehicleState.Moving,
+    prevRouteIdx: Int,   // index of prev.position.edgeId within renderedPath.routeSignature
+    nextRouteIdx: Int,
+    t: Float,
+    renderedPath: VehicleRenderedPath,
+    geometry: GeometryCache,
+    topology: TopologyGraph,
+): InterpolatedFrame {
+    val sN = renderedPath.arcLengthAt(prevRouteIdx, prev.position.cell)
+    val sNext = renderedPath.arcLengthAt(nextRouteIdx, next.position.cell)
+
+    // Anti-overshoot guard: vehicle did not advance (blocked or velocity=0).
+    if (sNext == sN) return pathLookup(sN, prevRouteIdx, renderedPath, geometry, topology)
+
+    val mN    = prev.velocity  * renderedPath.arcLengthPerCell[prevRouteIdx] * VELOCITY_TO_TANGENT_SCALE
+    val mNext = next.velocity  * renderedPath.arcLengthPerCell[nextRouteIdx] * VELOCITY_TO_TANGENT_SCALE
+
+    // Fritsch-Carlson monotone adjustment: clamp tangents so the 1D Hermite is monotone
+    // in arc-length, preventing any backward movement in s(t).
+    val secant = sNext - sN
+    val (m0, m1) = fritschCarlsonClamp(mN, mNext, secant)
+
+    val s = hermite1D(sN, sNext, m0, m1, t.coerceIn(0f, 1f))
+    val edgeIdx = renderedPath.edgeIndexAt(s)
+    return pathLookup(s, edgeIdx, renderedPath, geometry, topology)
+}
+
+// Evaluate the LaneGeometry at arc-length s within the route.
+private fun pathLookup(
+    s: Float,
+    edgeIdx: Int,
+    renderedPath: VehicleRenderedPath,
+    geometry: GeometryCache,
+    topology: TopologyGraph,
+): InterpolatedFrame {
+    val edgeId = renderedPath.routeSignature[edgeIdx]
+    val edgeArcLen = renderedPath.edgeStartArcLengths[edgeIdx + 1] - renderedPath.edgeStartArcLengths[edgeIdx]
+    val localProg = if (edgeArcLen <= 0f) 0f else
+        ((s - renderedPath.edgeStartArcLengths[edgeIdx]) / edgeArcLen).coerceIn(0f, 1f)
+    val geom = geometry.laneByEdge[edgeId]
+        ?: return InterpolatedFrame(0f, 0f, 0f)
+    val p = geom.interpolate(localProg)
+    return InterpolatedFrame(p.x, p.y, p.heading)
+}
+```
+
+**`hermite1D`**: standard cubic Hermite scalar formula:
+```
+h00 = 2t³ − 3t² + 1;  h10 = t³ − 2t² + t;  h01 = −2t³ + 3t²;  h11 = t³ − t²
+s(t) = h00·s0 + h10·m0 + h01·s1 + h11·m1
+```
+
+**`prevRouteIdx` and `nextRouteIdx`** computation: look up `prev.position.edgeId` in
+`renderedPath.routeSignature`. Since vehicles advance along the route (never go backward),
+cache the last known index as a hint for O(1) amortized lookup.
+
+### 6. Anti-overshoot and monotone interpolation
+
+**Guard** (explicit, handles v=0 stuck case):
+```kotlin
+if (sNext == sN) return pathLookup(sN, prevRouteIdx, renderedPath, geometry, topology)
+```
+
+**Fritsch–Carlson monotone clamp** (general case, prevents overshoot at any velocity):
+```kotlin
+fun fritschCarlsonClamp(m0: Float, m1: Float, secant: Float): Pair<Float, Float> {
+    if (secant == 0f) return Pair(0f, 0f)
+    val a0 = m0 / secant
+    val a1 = m1 / secant
+    val clampedA0 = a0.coerceIn(0f, 3f)
+    val clampedA1 = a1.coerceIn(0f, 3f)
+    // Reduce both if their sum exceeds 3 (ensures no local minimum/maximum inside [0,1]).
+    val sum = clampedA0 + clampedA1
+    return if (sum > 3f) {
+        val scale = 3f / sum
+        Pair(clampedA0 * scale * secant, clampedA1 * scale * secant)
+    } else {
+        Pair(clampedA0 * secant, clampedA1 * secant)
+    }
+}
+```
+
+This guarantees `s(t) ∈ [s0, s1]` for all `t ∈ [0,1]` — no backward movement along the path,
+no overshoot past the destination cell.
 
 ---
 
 ## Research
 
-### Geometry correctness proof for offset-invariant arc centres (intersection turns)
+### Why `crossEdgeHermite` fails for multi-edge traversal
 
-For a right-turn internal path (entry from N arm, exit to E arm) on a tile at column `c`,
-row `r`:
+`crossEdgeHermite` computes `tCross = remainingCellsOnE1 / tickVelocity` and uses E1's geometry
+for `t ∈ [0, tCross]` and E2's geometry for `t ∈ [tCross, 1]`. It implicitly assumes the vehicle
+is on exactly two edges — its `prevEdge` and `nextEdge`.
 
-- Entry point with lane offset `ε` (travel south, right-hand lane is west of centre):
-  `entry = (c + 0.5 − ε, r)`
-- Exit point with lane offset `ε` (exit heading east, right-hand lane is south of centre):
-  `exit = (c + 1, r + 0.5 + ε)`
-- Arc centre (NE corner): `corner = (c + 1, r)`
+At `vMax=5`, `cellsInternalStraight=3`:
+- Vehicle at cell 2 of a road edge (cellsRoadStraight=3): 1 remaining cell on E1.
+- Moves 5 cells total: 1 cell to exit E1, 3 cells to cross the internal path E2 (3 cells), 1 cell
+  into the next road edge E3.
+- `next.position.edgeId = E3`, not E2. `crossEdgeHermite` receives `geomFrom=E1, geomTo=E3`,
+  computes `tCross = 1/5 = 0.2`, and for `t > 0.2` interpolates from the start of E3 to cell 1
+  of E3 — completely skipping E2's geometry. The vehicle appears to teleport through the
+  intersection.
 
-Distance from corner to entry:
-`√((c+1 − (c+0.5−ε))² + (r−r)²) = √((0.5+ε)²) = 0.5 + ε`
+With the 1D arc-length approach: `s_prev = arcLengthAt(E1-routeIdx, cell=2)`,
+`s_next = arcLengthAt(E3-routeIdx, cell=1)`. The Hermite interpolates between these two scalars.
+At `t=0.2`, `s(0.2)` might fall inside E2's arc-length range; `pathLookup` binary-searches
+`edgeStartArcLengths`, finds E2, and correctly places the vehicle on E2's geometry. No special
+casing, no assumption about edge count.
 
-Distance from corner to exit:
-`√((c+1 − (c+1))² + (r − (r+0.5+ε))²) = √((0.5+ε)²) = 0.5 + ε`
+### Geometry correctness proof for offset-invariant arc centres
 
-Both distances equal `0.5 + ε` regardless of `ε`. The arc centre is equidistant from entry
-and exit for **any** lane offset, so the 90° circular arc remains well-defined. The same
-analysis applies by symmetry to all four turn combinations and to left-turn internal paths.
+(Unchanged from previous spec version — see below.)
 
-### Why offset=0 was used in the original implementation
+For a right-turn internal path (entry from N arm, exit to E arm) on a tile at column `c`, row `r`:
+- Entry with offset `ε`: `(c + 0.5 − ε, r)`
+- Exit with offset `ε`: `(c + 1, r + 0.5 + ε)`
+- Arc centre (NE corner): `(c + 1, r)`
 
-The original spec research (Decision 5 in `specs/005-ns-vehicle-movement/research.md`)
-stated that `offset=0` was required "so that a single circular-arc center exists for
-right/left turns." This was a conservative assumption that has since been disproved by the
-symmetry argument above. The visual discontinuity at road–intersection boundaries was
-accepted as "intentional" without verifying whether offset consistency was achievable.
+Distance corner→entry: `√((0.5+ε)²) = 0.5 + ε`
+Distance corner→exit:  `√((0.5+ε)²) = 0.5 + ε`
 
-### Roundabout ring gap (deferred)
+Equidistant for any `ε`. The same analysis holds for all four turn combinations and left turns.
 
-For roundabouts, the approach road's exit point (at `LANE_OFFSET_TILES` from centre) and
-the roundabout ring's entry point (at radius `ROUNDABOUT_RING_RADIUS` from tile centre, snapped
-to arm angle) lie at structurally different positions. Fixing this requires either
-repositioning the ring entry based on the lane-exit coordinates or interpolating a short
-joining curve. This is a larger change with its own geometry considerations and is deferred.
+### Why `offset=0` was used originally
+
+Decision 5 in `specs/005-ns-vehicle-movement/research.md` stated `offset=0` was required "so
+that a single circular-arc center exists for right/left turns." This was a conservative assumption
+disproved by the symmetry argument above.
+
+### Binary search pointer hint (not implemented — future optimisation)
+
+Within a single tick, `s(t)` is monotone increasing. Between ticks, `s_prev` at tick N+1 equals
+`s_next` at tick N. A pointer hint caching the last found `edgeIdx` would reduce binary search
+from O(log n) to O(1) amortised for consecutive frames of the same vehicle. At 20 route edges,
+binary search costs 4–5 comparisons; the hint saves 3–4. For 50 000 vehicles at 60 FPS this is
+measurable (~9M saved comparisons/sec) but trivial compared to draw-call overhead at that vehicle
+count. Not implemented in this branch; add a `// TODO: add hint cache if edge-lookup appears
+in profiling` comment at the binary search site.
+
+### `VELOCITY_TO_TANGENT_SCALE` role in the new design
+
+`VELOCITY_TO_TANGENT_SCALE` now scales the 1D Hermite tangent magnitude:
+`m = velocity * arcLengthPerCell * VELOCITY_TO_TANGENT_SCALE`
+
+The Fritsch–Carlson clamp ensures no overshoot regardless of scale, so the scale is purely a
+visual smoothness knob: scale < 1 produces a more "ease-in/ease-out" feel; scale = 1 is
+physically correct (apparent speed at tick boundaries equals actual NS velocity); scale > 1
+is disallowed by the clamp (clamped to the monotone limit). Start with `1.0f` and validate
+visually.
+
+### Stopped-queue spacing — deferred NS variant
+
+Red-light queues appear visually over-dense because the standard NS braking step allows
+`gap = 0` (bumper-to-bumper packing). Flowing traffic is not the problem — vehicles in motion
+naturally space out. The fix is to use `gap − 1` (clamped to 0) as the effective gap in the
+braking step regardless of velocity, so queued vehicles settle at 1 free cell between them.
+This is a domain change (maximum road density halves) and is **out of scope for this branch**.
+It should be implemented in a dedicated `[domain]` branch.
 
 ---
 
 ## Test Specifications
 
-All tests live in `composeApp/src/commonTest/kotlin/syncro/ui/game/`.
+All tests live in `composeApp/src/commonTest/kotlin/syncro/ui/game/` unless noted.
 
-### Road-to-intersection endpoint continuity (`LaneGeometryTest.kt`)
+### `LaneGeometryTest.kt`
 
-After the offset fix, the last `PathPoint` of a road-lane edge must coincide with the first
-`PathPoint` of the connected intersection internal-path edge (position within `1e-3f` tiles,
-heading within `1e-3f` radians).
+**Binary search equivalence**: for a sample `LaneGeometry` with 13 points, assert that
+`interpolate(p)` returns the same result before and after the binary-search refactor, for
+`p ∈ {0f, 0.1f, 0.5f, 0.9f, 1f}`.
+
+**Road-to-intersection endpoint continuity**: after the offset fix, the last `PathPoint` of
+a road-lane edge must coincide with the first `PathPoint` of the connected intersection
+internal-path edge (position within `1e-3f` tiles, heading within `1e-3f` radians).
 
 Required scenario: straight approach road → IntersectionX → straight departure road.
-Assert that `roadEdge.interpolate(1f)` matches `internalPathEdge.interpolate(0f)` in
-position and heading, and that `internalPathEdge.interpolate(1f)` matches the departure
-`roadEdge.interpolate(0f)`.
+Assert `roadEdge.interpolate(1f)` matches `internalPathEdge.interpolate(0f)`.
 
-### Hermite overshoot (`VehiclePainterTest.kt`)
+### `VehicleRenderedPathTest.kt`
 
-For all integer velocities `v ∈ [1, 5]` and the final value of `VELOCITY_TO_TANGENT_SCALE`,
-assert that `sameEdgeHermite` on a straight-lane edge produces `x(0.5)` that lies strictly
-between `x(0)` and `x(1)` (no overshoot along lane direction).
+**Arc-length monotonicity**: for a route with 3 edges [E1, E2, E3], assert
+`arcLengthAt(0, 0) < arcLengthAt(0, cellCount-1) < arcLengthAt(1, 0) < ... < arcLengthAt(2, cellCount-1)`.
 
-### v=0 ease-in (`VehiclePainterTest.kt`)
+**Edge index binary search**: `edgeIndexAt(edgeStartArcLengths[i] + epsilon) == i` for each i;
+`edgeIndexAt(totalArcLength - epsilon) == routeSize - 1`.
 
-Assert `sameEdgeHermite(prevVelocity=0, nextVelocity=1, prevCell=C, nextCell=C+1)`:
-- returns `p0` at `t=0` and `p1` at `t=1` (within float tolerance)
-- returns a frame strictly between `p0` and `p1` at `t=0.5` (smooth ease-in, no overshoot)
-- heading at `t=0` equals the lane heading at `p0`
+**Multi-edge arc-length**: for a straight road → intersection internal → straight road route,
+verify `arcLengthAt(1, 0)` equals the arc length of E1 (first road edge's `tileLength`).
+
+### `VehiclePainterTest.kt`
+
+**v=0 anti-overshoot guard**: `arcLengthHermite` with `prev.velocity=0, next.velocity=0,
+prevCell=C, nextCell=C` returns the same position at all `t ∈ {0f, 0.5f, 1f}`.
+
+**Velocity-0 departure ease-in**: `arcLengthHermite` with `prev.velocity=0, next.velocity=1`:
+- `t=0` returns position at `sN` (not `sNext`)
+- `t=1` returns position at `sNext`
+- `t=0.5` returns position strictly between `sN` and `sNext` (no overshoot)
+
+**Multi-edge interpolation correctness**: construct a route [E1(3 cells), E2(3 cells), E3(3 cells)]
+with known arc lengths. Set `prevCell=2` on E1, velocity=5, `nextCell=1` on E3 (crosses E1 and
+E2 entirely in one tick). Assert:
+- `t=0` → position on E1 at cell 2
+- `t=0.2` → position inside E2 (not on E1 or E3)
+- `t=1` → position on E3 at cell 1
+- Arc-length `s(t)` is monotone for all `t ∈ [0, 1]`
+
+**Monotone clamp**: `fritschCarlsonClamp` with `m0=10, m1=10, secant=1` returns both tangents
+scaled to produce a sum ≤ 3 × secant. Assert `s(t) ∈ [s0, s1]` for `t ∈ {0f, 0.25f, 0.5f, 0.75f, 1f}`.
 
 ---
 
 ## Edge Cases
 
-- **Straight-through intersection path**: `travelIn.opposite() == travelOut`, offset applied
-  to both entry and exit of the straight path. Position matches road lane endpoints. No arc
-  geometry involved.
-- **t_cross at or very near 0 or 1**: The existing `coerceIn(0f, 1f)` guard in `crossEdgeHermite`
-  handles degenerate tick velocities. The offset fix does not affect this logic.
-- **Vehicle at cell 0 of an internal path**: `cell=0` on an intersection internal-path edge.
-  After the offset fix, cell 0 starts at the corrected offset position, matching the road
-  edge's endpoint. No special handling needed.
+- **Vehicle parked at exactly the route start** (cell=0 of first edge): `arcLengthAt(0, 0) = 0.5 * arcLengthPerCell[0]`. Path lookup returns the first edge's geometry at `prog ≈ 0.5 / cellCount`.
+- **Route with a single edge** (vehicle spawns within one edge of its destination): `edgeStartArcLengths = [0f, edgeArcLength]`. `edgeIndexAt` always returns 0. Full path behaves like `sameEdgeHermite` in the old design.
+- **`arcLengthPerCell = 0`** (degenerate zero-length edge, should not occur given topology invariants): guard with `if (arcLengthPerCell[i] <= 0f) use 0.5f` to avoid divide-by-zero.
+- **`VehicleRenderedPath` stale during reroute**: the `update()` call blocks and replaces the entry before the next frame is drawn. The `null` path fallback in `drawVehicle` is not exercised during reroutes.
+- **`t_cross` at 0 or 1** (old concern): no longer relevant — the 1D formulation has no `tCross`.
+- **Roundabout internal paths**: the ring geometry gap (deferred from the old spec) still exists. The arc-length path passes through the roundabout geometry as-is; the visual gap is no worse than before this change.
+
+---
+
+## Out of Scope
+
+- **Roundabout ring geometry gap**: positional discontinuity between approach road and ring entry.
+  Deferred — requires redesigning ring entry/exit points.
+- **Stopped-queue spacing NS variant**: the visual problem is stopped vehicles in red-light queues
+  appearing bumper-to-bumper with no gaps. Flowing traffic is fine. The fix is a NS variant where
+  the braking step uses `gap − 1` as the effective gap (clamped to 0), applying even when
+  velocity = 0, so queued vehicles maintain one free cell between them at equilibrium. This halves
+  maximum road density from 1 vehicle/cell to 1 vehicle/2 cells. Domain change; separate
+  `[domain]` branch.
+- **`ticksPerInGameDay` departure probability rebalancing**: the NS tick rate and per-phase
+  departure params need co-tuning after the 1260→480 change. Deferred to a balance branch.
+- **`LaneGeometry.points` as primitive `FloatArray`s**: micro-optimisation for cache locality
+  during binary search; deferred.
+- **Path highlight rendering**: precomputed `VehicleRenderedPath` already contains all data needed
+  to draw a route highlight line (iterate `routeSignature` edges from current arc-length to end,
+  draw `laneGeometry` sample points). No data structure changes required when this feature is added.
 
 ---
 
 ## Assumptions
 
-- `LANE_OFFSET_TILES = 1f / 10f` (changed from `1f / 14f`). All geometry correctness proofs above
-  use this constant. Any change to this constant requires re-verifying the arc-center
-  equidistance property.
-- `ARC_SAMPLES_PER_QUARTER = 12` is sufficient; increasing it is not required for this branch.
-- The desktop app at `./gradlew :composeApp:run` is the primary vehicle for visual validation
-  of `VELOCITY_TO_TANGENT_SCALE`. The final value must be committed to `VehicleRenderConfig.kt`.
-- Roundabout ring geometry gap is out of scope; TODO comments are not required (no committed
-  code path forces the gap to be visible — roundabouts are an optional tile type).
+- `LANE_OFFSET_TILES = 1f / 10f`. Geometry proofs above use this constant.
+- `ARC_SAMPLES_PER_QUARTER = 12` is sufficient; not changed in this branch.
+- `VELOCITY_TO_TANGENT_SCALE = 1.0f` is the starting value; validated visually and left at `1.0f`
+  unless overshoot or sluggishness is observed. The Fritsch–Carlson clamp prevents overshoot at
+  any scale value, so visual validation only needs to check for smoothness, not correctness.
+- The desktop app (`./gradlew :composeApp:run`) is the primary target for visual validation.
+  Android performance is validated qualitatively by scrolling the city with 20 000+ vehicles.
 
 ---
 
@@ -197,7 +423,14 @@ Assert `sameEdgeHermite(prevVelocity=0, nextVelocity=1, prevCell=C, nextCell=C+1
 
 | File | Change |
 |---|---|
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `internalPathGeometry`: change `offset = 0f` → `offset = LANE_OFFSET_TILES` for entry/exit |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Set `VELOCITY_TO_TANGENT_SCALE` to the tuned value (placeholder `1.0f`) |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | Add road-to-intersection endpoint continuity test |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: overshoot test + v=0 ease-in test |
+| `domain/src/commonMain/kotlin/syncro/domain/simulation/BalanceConfig.kt` | `ticksPerInGameDay`: 1260 → 480 |
+| `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt` | `NORMAL_TICKS_PER_SEC`: 3 → 2 |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometry.kt` | `interpolate()`: replace `indexOfFirst` with binary search |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `internalPathGeometry`: `offset = 0f` → `offset = LANE_OFFSET_TILES` |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderedPath.kt` | New file: data class + `arcLengthAt` + `edgeIndexAt` |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePathCache.kt` | New file: async cache with `update()` |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Replace `sameEdgeHermite`/`crossEdgeHermite` with `arcLengthHermite`; add `renderedPath` param to `drawVehicle` |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Retain `VELOCITY_TO_TANGENT_SCALE`; remove now-unused constants if any |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | Binary search equivalence + road-to-intersection endpoint continuity |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehicleRenderedPathTest.kt` | New file: arc-length monotonicity + edge index binary search + multi-edge arc-length |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: v=0 guard + ease-in + multi-edge interpolation + monotone clamp |
