@@ -24,31 +24,40 @@ fun DrawScope.drawVehicle(
     topology: TopologyGraph,
     geometry: GeometryCache,
     tileSizePx: Float,
+    renderedPath: VehicleRenderedPath? = null,
 ) {
-    val halfTurn = (PI / 2.0).toFloat()
     when {
         prevState != null && nextState != null -> {
-            val frame = interpolateVehicle(prevState, nextState, t, topology, geometry) ?: return
+            val frame = if (renderedPath != null) {
+                val prevIdx = renderedPath.routeSignature.indexOf(prevState.position.edgeId)
+                val nextIdx = renderedPath.routeSignature.indexOf(nextState.position.edgeId)
+                if (prevIdx != -1 && nextIdx != -1)
+                    arcLengthHermite(prevState, nextState, prevIdx, nextIdx, t, renderedPath, geometry)
+                else
+                    frameForSingleState(nextState, topology, geometry)
+            } else {
+                frameForSingleState(nextState, topology, geometry)
+            } ?: return
             drawVehicleRect(frame, tileSizePx, alpha = 1f)
         }
         prevState != null && nextState == null -> {
-            // Arrival (FR-029, FR-031): fade out and rotate 90° toward building side over t ∈ [0,1].
+            // Arrival (FR-029, FR-031): fade out, rotate toward building, slide into building.
             val frame = frameForSingleState(prevState, topology, geometry) ?: return
             val side = geometry.buildingSideByEntrance[prevState.position]
             val rotSign = if (side == BuildingSideDirection.RIGHT) 1f else -1f
             drawVehicleRect(
-                frame = InterpolatedFrame(frame.x, frame.y, frame.heading + rotSign * halfTurn * t),
+                frame = buildingAnimFrame(frame, rotSign, t, arrival = true),
                 tileSizePx = tileSizePx,
                 alpha = 1f - t,
             )
         }
         prevState == null && nextState != null -> {
-            // Departure (FR-030, FR-031): fade in and rotate 90° away from building side over t ∈ [0,1].
+            // Departure (FR-030, FR-031): fade in, rotate to road heading, slide out of building.
             val frame = frameForSingleState(nextState, topology, geometry) ?: return
             val side = geometry.buildingSideByEntrance[nextState.position]
             val rotSign = if (side == BuildingSideDirection.RIGHT) 1f else -1f
             drawVehicleRect(
-                frame = InterpolatedFrame(frame.x, frame.y, frame.heading - rotSign * halfTurn * (1f - t)),
+                frame = buildingAnimFrame(frame, rotSign, t, arrival = false),
                 tileSizePx = tileSizePx,
                 alpha = t,
             )
@@ -67,142 +76,97 @@ private fun frameForSingleState(
     return InterpolatedFrame(p.x, p.y, p.heading)
 }
 
-internal fun interpolateVehicle(
+internal fun arcLengthHermite(
     prev: VehicleState.Moving,
     next: VehicleState.Moving,
+    prevRouteIdx: Int,
+    nextRouteIdx: Int,
     t: Float,
-    topology: TopologyGraph,
+    renderedPath: VehicleRenderedPath,
     geometry: GeometryCache,
-): InterpolatedFrame? {
-    val tc = t.coerceIn(0f, 1f)
-    if (prev.position.edgeId == next.position.edgeId) {
-        val edge = topology.edges[prev.position.edgeId] ?: return null
-        val geom = geometry.laneByEdge[edge.id] ?: return null
-        return sameEdgeHermite(
-            geom = geom,
-            prevCell = prev.position.cell,
-            nextCell = next.position.cell,
-            cellCount = edge.cellCount,
-            prevVelocity = prev.velocity,
-            nextVelocity = next.velocity,
-            t = tc,
-        )
-    }
-    val edgeFrom = topology.edges[prev.position.edgeId] ?: return null
-    val edgeTo = topology.edges[next.position.edgeId] ?: return null
-    val geomFrom = geometry.laneByEdge[edgeFrom.id] ?: return null
-    val geomTo = geometry.laneByEdge[edgeTo.id] ?: return null
-    return crossEdgeHermite(
-        geomFrom = geomFrom,
-        geomTo = geomTo,
-        prevCell = prev.position.cell,
-        nextCell = next.position.cell,
-        cellCountFrom = edgeFrom.cellCount,
-        cellCountTo = edgeTo.cellCount,
-        prevVelocity = prev.velocity,
-        nextVelocity = next.velocity,
-        t = tc,
-    )
-}
-
-internal fun sameEdgeHermite(
-    geom: LaneGeometry,
-    prevCell: Int,
-    nextCell: Int,
-    cellCount: Int,
-    prevVelocity: Int,
-    nextVelocity: Int,
-    t: Float,
 ): InterpolatedFrame {
-    val progPrev = (prevCell + 0.5f) / cellCount
-    val progNext = (nextCell + 0.5f) / cellCount
-    val p0 = geom.interpolate(progPrev)
-    val p1 = geom.interpolate(progNext)
-    // Scale: velocity (cells/tick) → tile-units/tick so the tangent magnitude matches
-    // the actual arc displacement. VELOCITY_TO_TANGENT_SCALE remains a fine-tuning knob.
-    val tilePerCell = geom.tileLength / cellCount
+    val sN = renderedPath.arcLengthAt(prevRouteIdx, prev.position.cell)
+    val sNext = renderedPath.arcLengthAt(nextRouteIdx, next.position.cell)
+    if (sNext == sN) return pathLookup(sN, prevRouteIdx, renderedPath, geometry)
     val scale = VehicleRenderConfig.VELOCITY_TO_TANGENT_SCALE
-    return hermitePoint(
-        x0 = p0.x, y0 = p0.y, h0 = p0.heading, m0 = prevVelocity * tilePerCell * scale,
-        x1 = p1.x, y1 = p1.y, h1 = p1.heading, m1 = nextVelocity * tilePerCell * scale,
-        t = t,
-    )
+    val mN = prev.velocity * renderedPath.arcLengthPerCell[prevRouteIdx] * scale
+    val mNext = next.velocity * renderedPath.arcLengthPerCell[nextRouteIdx] * scale
+    val (m0, m1) = fritschCarlsonClamp(mN, mNext, sNext - sN)
+    val s = hermite1D(sN, sNext, m0, m1, t.coerceIn(0f, 1f))
+    return pathLookup(s, renderedPath.edgeIndexAt(s), renderedPath, geometry)
 }
 
-internal fun crossEdgeHermite(
-    geomFrom: LaneGeometry,
-    geomTo: LaneGeometry,
-    prevCell: Int,
-    nextCell: Int,
-    cellCountFrom: Int,
-    cellCountTo: Int,
-    prevVelocity: Int,
-    nextVelocity: Int,
-    t: Float,
+private fun pathLookup(
+    s: Float,
+    edgeIdx: Int,
+    renderedPath: VehicleRenderedPath,
+    geometry: GeometryCache,
 ): InterpolatedFrame {
-    // remainingCellsOnE1 counts cells from `prevCell` (inclusive) to the end of E1.
-    // tickVelocity equals the NS cells moved this tick, derivable from cell positions.
-    val remainingCellsOnE1 = cellCountFrom - prevCell
-    val tickVelocity = remainingCellsOnE1 + nextCell
-    if (tickVelocity <= 0) {
-        val p = geomFrom.interpolate((prevCell + 0.5f) / cellCountFrom)
-        return InterpolatedFrame(p.x, p.y, p.heading)
-    }
-    val tCross = remainingCellsOnE1.toFloat() / tickVelocity.toFloat()
-    val scale = VehicleRenderConfig.VELOCITY_TO_TANGENT_SCALE
-    val tilePerCellFrom = geomFrom.tileLength / cellCountFrom
-    val tilePerCellTo = geomTo.tileLength / cellCountTo
-    return if (t <= tCross) {
-        val tLocal = if (tCross <= 0f) 0f else t / tCross
-        val progPrev = (prevCell + 0.5f) / cellCountFrom
-        val p0 = geomFrom.interpolate(progPrev)
-        val pEnd = geomFrom.interpolate(1f)
-        hermitePoint(
-            x0 = p0.x, y0 = p0.y, h0 = p0.heading, m0 = prevVelocity * tilePerCellFrom * scale,
-            x1 = pEnd.x, y1 = pEnd.y, h1 = pEnd.heading, m1 = tickVelocity * tilePerCellFrom * scale,
-            t = tLocal,
-        )
-    } else {
-        val tLocal = if (tCross >= 1f) 1f else (t - tCross) / (1f - tCross)
-        val pStart = geomTo.interpolate(0f)
-        val progNext = (nextCell + 0.5f) / cellCountTo
-        val p1 = geomTo.interpolate(progNext)
-        hermitePoint(
-            x0 = pStart.x, y0 = pStart.y, h0 = pStart.heading, m0 = tickVelocity * tilePerCellTo * scale,
-            x1 = p1.x, y1 = p1.y, h1 = p1.heading, m1 = nextVelocity * tilePerCellTo * scale,
-            t = tLocal,
-        )
-    }
+    val edgeId = renderedPath.routeSignature[edgeIdx]
+    val edgeStart = renderedPath.edgeStartArcLengths[edgeIdx]
+    val edgeArcLen = renderedPath.edgeStartArcLengths[edgeIdx + 1] - edgeStart
+    val localProg = if (edgeArcLen <= 0f) 0f else ((s - edgeStart) / edgeArcLen).coerceIn(0f, 1f)
+    val geom = geometry.laneByEdge[edgeId] ?: return InterpolatedFrame(0f, 0f, 0f)
+    val p = geom.interpolate(localProg)
+    return InterpolatedFrame(p.x, p.y, p.heading)
 }
 
-private fun hermitePoint(
-    x0: Float, y0: Float, h0: Float, m0: Float,
-    x1: Float, y1: Float, h1: Float, m1: Float,
-    t: Float,
-): InterpolatedFrame {
-    val t0x = m0 * cos(h0)
-    val t0y = m0 * sin(h0)
-    val t1x = m1 * cos(h1)
-    val t1y = m1 * sin(h1)
-
+internal fun hermite1D(s0: Float, s1: Float, m0: Float, m1: Float, t: Float): Float {
     val t2 = t * t
     val t3 = t2 * t
     val h00 = 2f * t3 - 3f * t2 + 1f
     val h10 = t3 - 2f * t2 + t
     val h01 = -2f * t3 + 3f * t2
     val h11 = t3 - t2
-    val x = h00 * x0 + h10 * t0x + h01 * x1 + h11 * t1x
-    val y = h00 * y0 + h10 * t0y + h01 * y1 + h11 * t1y
+    return h00 * s0 + h10 * m0 + h01 * s1 + h11 * m1
+}
 
-    val dh00 = 6f * t2 - 6f * t
-    val dh10 = 3f * t2 - 4f * t + 1f
-    val dh01 = -6f * t2 + 6f * t
-    val dh11 = 3f * t2 - 2f * t
-    val dx = dh00 * x0 + dh10 * t0x + dh01 * x1 + dh11 * t1x
-    val dy = dh00 * y0 + dh10 * t0y + dh01 * y1 + dh11 * t1y
+// Fritsch–Carlson clamp: scale tangents so the 1D Hermite is monotone in [s0, s1],
+// preventing backward movement along the arc-length path.
+internal fun fritschCarlsonClamp(m0: Float, m1: Float, secant: Float): Pair<Float, Float> {
+    if (secant == 0f) return Pair(0f, 0f)
+    val a0 = (m0 / secant).coerceIn(0f, 3f)
+    val a1 = (m1 / secant).coerceIn(0f, 3f)
+    val sum = a0 + a1
+    return if (sum > 3f) {
+        val scale = 3f / sum
+        Pair(a0 * scale * secant, a1 * scale * secant)
+    } else {
+        Pair(a0 * secant, a1 * secant)
+    }
+}
 
-    val heading = if (dx * dx + dy * dy < 1e-8f) lerpAngle(h0, h1, t) else atan2(dy, dx)
-    return InterpolatedFrame(x, y, heading)
+// Computes the InterpolatedFrame for the building entrance/exit animation.
+// Models the last BUILDING_ARC_VISIBLE_FRACTION of a 90° circular arc, same geometry as a turn tile.
+// Arc center is BUILDING_ARC_RADIUS units toward the building side from the road endpoint.
+// Departure (arrival=false): t=0 → 70% through arc (vehicle appears), t=1 → road position.
+// Arrival   (arrival=true):  t=0 → road position, t=1 → 70% through arc (vehicle fades out).
+// rotSign: +1 = right-side building (clockwise turn onto road), −1 = left-side (CCW).
+internal fun buildingAnimFrame(frame: InterpolatedFrame, rotSign: Float, t: Float, arrival: Boolean): InterpolatedFrame {
+    val R = VehicleRenderConfig.BUILDING_ARC_RADIUS
+    val visibleFraction = VehicleRenderConfig.BUILDING_ARC_VISIBLE_FRACTION
+    val h = frame.heading
+    val halfPi = (PI / 2.0).toFloat()
+
+    // Arc center: R units toward building side (perpendicular-right of heading, signed by rotSign).
+    val cx = frame.x + rotSign * R * (-sin(h))
+    val cy = frame.y + rotSign * R * cos(h)
+
+    // Clockwise sweep (+PI/2) for right-side buildings; CCW (−PI/2) for left.
+    val sweep = rotSign * halfPi
+    val endAngle = atan2((frame.y - cy).toDouble(), (frame.x - cx).toDouble()).toFloat()
+    val startAngle = endAngle - sweep
+
+    // u: arc parameter. Departure shows u=[0.7,1]; arrival shows u=[1,1.3] (continues forward).
+    val uStart = 1f - visibleFraction
+    val u = if (!arrival) uStart + visibleFraction * t else 1f + visibleFraction * t
+
+    val arcAngle = startAngle + sweep * u
+    return InterpolatedFrame(
+        x = cx + R * cos(arcAngle),
+        y = cy + R * sin(arcAngle),
+        heading = arcAngle + rotSign * halfPi,
+    )
 }
 
 private fun DrawScope.drawVehicleRect(frame: InterpolatedFrame, tileSizePx: Float, alpha: Float = 1f) {

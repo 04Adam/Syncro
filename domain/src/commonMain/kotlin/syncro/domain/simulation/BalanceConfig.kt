@@ -6,8 +6,8 @@ import syncro.domain.city.BuildingType
 
 @Serializable
 data class BalanceConfig(
-    // Simulation granularity: ticks per in-game day (1260 = 3 ticks/in-game-minute at 21 min/day)
-    val ticksPerInGameDay: Int = 1260,
+    // Simulation granularity: ticks per in-game day (480 = 2 ticks/sec × 240 sec = 4 real minutes per game day)
+    val ticksPerInGameDay: Int = 480,
 
     // NS physics globals (per-edge overrides deferred to a future branch)
     val vMax: Float = 5f,
@@ -32,7 +32,7 @@ data class BalanceConfig(
 
     // City & vehicle growth (both unbounded; vehicle density must increase over time)
     val newTilesPerNight: Int = 2,
-    val vehicleCountBase: Float = 20f,
+    val vehicleCountBase: Float = 500f,
     val vehicleCountGrowthPerDay: Float = 5f,
     val vehicleCountRngVariance: Float = 0.15f,
 
@@ -53,8 +53,8 @@ data class BalanceConfig(
 
     // Cell counts for road-lane and intersection-path edges (balance tuning without code changes)
     val cellsRoadStraight: Int = 3,
-    val cellsRoadTurnOuter: Int = 4,
-    val cellsRoadTurnInner: Int = 3,
+    val cellsRoadTurnOuter: Int = 3,
+    val cellsRoadTurnInner: Int = 2,
     val cellsInternalStraight: Int = 3,
     val cellsInternalRight: Int = 3,
     val cellsInternalLeft: Int = 4,
@@ -71,12 +71,12 @@ data class BalanceConfig(
 )
 
 fun defaultDepartureParams(): Map<DayPhase, DepartureParameters> = mapOf(
-    DayPhase.EARLY_MORNING to DepartureParameters(0.05f),
-    DayPhase.MORNING_RUSH  to DepartureParameters(0.25f),
-    DayPhase.MIDDAY        to DepartureParameters(0.08f),
-    DayPhase.MIDDAY_RUSH   to DepartureParameters(0.24f),
-    DayPhase.AFTERNOON     to DepartureParameters(0.08f),
-    DayPhase.EVENING_RUSH  to DepartureParameters(0.24f),
+    DayPhase.EARLY_MORNING to DepartureParameters(0.15f),
+    DayPhase.MORNING_RUSH  to DepartureParameters(0.85f),
+    DayPhase.MIDDAY        to DepartureParameters(0.28f),
+    DayPhase.MIDDAY_RUSH   to DepartureParameters(0.74f),
+    DayPhase.AFTERNOON     to DepartureParameters(0.48f),
+    DayPhase.EVENING_RUSH  to DepartureParameters(0.95f),
     DayPhase.LATE_EVENING  to DepartureParameters(0.00f),
     DayPhase.NIGHT         to DepartureParameters(0.00f),
 )

@@ -47,7 +47,9 @@ data class LaneGeometry(
         val p = progression.coerceIn(0f, 1f)
         if (p <= 0f) return points.first()
         if (p >= 1f) return points.last()
-        val upperIdx = points.indexOfFirst { it.progression >= p }
+        val raw = points.binarySearchBy(p) { it.progression }
+        // TODO: add hint cache if edge-lookup appears in profiling
+        val upperIdx = if (raw >= 0) raw else -(raw + 1)
         val upper = points[upperIdx]
         if (upper.progression == p || upperIdx == 0) return upper
         val lower = points[upperIdx - 1]

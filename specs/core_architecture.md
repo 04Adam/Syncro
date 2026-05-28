@@ -1002,11 +1002,11 @@ DaySimulation(EARLY_MORNING) → MORNING_RUSH → MIDDAY → MIDDAY_RUSH → AFT
 ## Rendering Pipeline
 
 **Layer boundary**: `ui` (rendering logic) reads `app` (`RenderFrame` from `GameViewModel.renderFrame`)
-**Module**: `app/src/commonMain/kotlin/syncro/app/game/` (`RenderFrame`); `ui/src/commonMain/kotlin/syncro/ui/game/` (geometry and vehicle drawing)
+**Module**: `app/src/commonMain/kotlin/syncro/app/game/` (`RenderFrame`); `composeApp/src/commonMain/kotlin/syncro/ui/game/` (geometry, path cache, and vehicle drawing)
 
-**What**: The rendering layer operates on exactly two consecutive `SessionState` snapshots and a real-time interpolation parameter `t ∈ [0, 1]`. Vehicle positions are interpolated using cubic Hermite interpolation along precomputed `LaneGeometry` paths, with NS velocity values as tangent magnitudes. A vehicle crossing a topology node during tick N is handled by splitting interpolation at `t_cross` between two geometry segments. **Why**: Decoupling the frame rate (≥60 Hz, up to 120+) from the simulation tick rate (6–8 ticks/sec) via snapshot interpolation means the simulation never changes to support higher refresh rates. Cubic Hermite makes velocity visually continuous at tick boundaries — no speed jerk.
+**What**: The rendering layer operates on exactly two consecutive `SessionState` snapshots and a real-time interpolation parameter `α ∈ [0, 1]`. Vehicle positions are interpolated using 1D cubic Hermite interpolation on arc-length along a precomputed per-vehicle route path (`VehicleRenderedPath`), with NS velocity values as tangent magnitudes and Fritsch–Carlson monotone clamping to prevent overshoot. Multi-edge crossings within a single tick are handled automatically — there is no `t_cross` split. **Why**: Decoupling the frame rate (≥60 Hz, up to 120+) from the simulation tick rate via snapshot interpolation means the simulation never changes to support higher refresh rates. 1D arc-length Hermite eliminates the structural bugs of 2D per-edge Hermite: it handles multi-edge traversals in a single tick, eliminates the v=0 lunge-and-return artifact, and removes velocity discontinuities at tile junctions.
 
-> **Deep dive**: `specs/components/rendering.md`
+> **Deep dive**: `specs/components/rendering.md` — why snapshot interpolation, why 2D per-edge Hermite fails, 1D arc-length design rationale, `VehicleRenderedPath` and `VehiclePathCache` design, the `wholeRoute`/`remainingRoute` distinction and the stutter bug it prevents, roundabout three-segment geometry, building arc animation, Fritsch–Carlson clamp, timing calibration.
 
 ```kotlin
 // app/game/RenderFrame.kt
@@ -1019,25 +1019,63 @@ data class RenderFrame(
 
 // Per-frame interpolation factor computed in the UI withFrameNanos loop:
 // α = clamp((frameNs − lastTickNs) / tickIntervalNs, 0.0, 1.0)
+
+// composeApp/ui/game/VehicleRenderedPath.kt
+// Precomputed arc-length index for one vehicle's whole scheduled route.
+// All arc lengths are in tile units (same coordinate space as LaneGeometry).
+data class VehicleRenderedPath(
+    val routeSignature: List<EdgeId>,      // === VehicleState.Moving.wholeRoute; O(1) staleness detection
+    val edgeStartArcLengths: FloatArray,   // prefix-sum; length = routeSignature.size + 1; last = totalArcLength
+    val arcLengthPerCell: FloatArray,      // edgeArcLength / cellCount per edge; length = routeSignature.size
+    val totalArcLength: Float,
+) {
+    fun arcLengthAt(routeIdx: Int, cell: Int): Float  // arc-length position of cell centre on route edge
+    fun edgeIndexAt(s: Float): Int                    // binary search over edgeStartArcLengths; O(log n)
+}
+
+// composeApp/ui/game/VehiclePathCache.kt
+class VehiclePathCache {
+    @Volatile var paths: Map<VehicleId, VehicleRenderedPath>  // replaced atomically after each tick
+    suspend fun update(vehicles: List<Vehicle>, topology: TopologyGraph, geometry: GeometryCache)
+}
 ```
 
 **Constraints**:
 - The renderer MUST NOT modify any simulation state. It reads snapshots; it never writes them.
-- `tickIntervalNs` MUST be the dynamically measured gap between two consecutive tick wall-clock timestamps. Using a fixed constant (e.g. `1_000_000_000L / 7`) produces wrong `α` values at any speed other than 1×.
+- `tickIntervalNs` MUST be the dynamically measured gap between two consecutive tick wall-clock timestamps. Using a fixed constant produces wrong `α` values at any speed other than 1×.
 - `LaneGeometry` paths MUST be precomputed once when the topology is built and cached for the lifetime of the `City`. They MUST NOT be recomputed per frame.
+- `VehicleRenderedPath` MUST be built from `VehicleState.Moving.wholeRoute` (not `remainingRoute`). Staleness detection is `existing.routeSignature === moving.wholeRoute` — reference equality. Using `remainingRoute` causes a 2-frame teleport at every intersection crossing.
+- `VehicleMovementEngineImpl.applyMove` MUST propagate `wholeRoute` by reference (`wholeRoute = moving.wholeRoute`). Constructing a new list — even with the same edges — breaks O(1) staleness detection and triggers O(vehicles × ticks) path rebuilds.
+- `VehiclePathCache` MUST live in `composeApp/ui`, not `app/`. Its arc-length computation depends on `LaneGeometry.tileLength`, which is only accessible in the composable layer.
 - Every vehicle spawn and despawn MUST be covered by a fade animation. No vehicle may appear or disappear instantaneously at any display frame.
-- For a vehicle whose edge differs between snapshots (node crossed during tick N), interpolation MUST split at `t_cross = remainingCellsOnE1 / tickNVelocity`, using E1's geometry for `t ∈ [0, t_cross]` and E2's for `t ∈ [t_cross, 1]`.
 
 **Test contract**:
 
 ```kotlin
-// Required tests (rendering module, ./gradlew :composeApp:check or equivalent):
-// - For a straight-edge vehicle at cell C in snapshot N-1 and cell C+v in snapshot N,
-//   interpolated position at t=0.5 lies at cell C + v*0.5 along the lane (within float tolerance).
-// - Heading at every sampled t is tangent to the LaneGeometry arc (dot product with arc tangent ≈ 1.0).
-// - Arc radii for turn tiles match the expected inner/outer lane distances from tile centre.
-// - Endpoint continuity: the interpolated position at t=1 of snapshot pair (N-1, N) equals
-//   the position at t=0 of snapshot pair (N, N+1) for a continuously moving vehicle.
+// Required tests (./gradlew :composeApp:check):
+
+// Arc-length monotonicity (T031): for a 3-edge route,
+//   arcLengthAt(0, 0) < arcLengthAt(0, cellCount-1) < arcLengthAt(1, 0) < ... < arcLengthAt(2, cellCount-1)
+
+// Edge index lookup (T032): edgeIndexAt(edgeStartArcLengths[i] + ε) == i for each i
+
+// v=0 anti-overshoot guard: arcLengthHermite with prev.velocity=0, next.velocity=0, prevCell=C, nextCell=C
+//   returns the same position at all t ∈ {0f, 0.5f, 1f}
+
+// Multi-edge interpolation (T037): route [E1(3), E2(3), E3(3)]; prevCell=2 on E1, velocity=5, nextCell=1 on E3.
+//   t=0 → position on E1 cell 2; t=0.2 → position inside E2 (not E1 or E3); t=1 → position on E3 cell 1.
+//   s(t) is monotone for all t ∈ [0, 1].
+
+// Monotone clamp (T038): fritschCarlsonClamp(m0=10, m1=10, secant=1) produces s(t) ∈ [s0, s1] for all t.
+
+// Road-to-intersection endpoint continuity (T030): last PathPoint of road-lane edge must coincide with
+//   first PathPoint of connected intersection internal-path edge (position ≤ 1e-3 tiles, heading ≤ 1e-3 rad).
+
+// Roundabout C0/C1 continuity (T039–T042): for all four approach arms, roundaboutEdge.interpolate(0f/1f)
+//   matches entryExitPoints(tilePos, ...) within 1e-3 tiles and heading within 1e-3 radians.
+
+// wholeRoute reference invalidation (T034): cache reused across edge advances (remainingRoute shrinks,
+//   wholeRoute reference unchanged); cache rebuilt only on genuine reroute (new wholeRoute reference).
 ```
 
 ---
@@ -1051,8 +1089,8 @@ data class RenderFrame(
 ```kotlin
 @Serializable
 data class BalanceConfig(
-    // Timing: one in-game day = ticksPerInGameDay NS ticks (calibrated to ≤3 real minutes at 7 ticks/sec)
-    val ticksPerInGameDay: Int = 1260,
+    // Timing: one in-game day = ticksPerInGameDay NS ticks (480 ticks ÷ 2 ticks/sec = 240 real seconds = 4 minutes)
+    val ticksPerInGameDay: Int = 480,
 
     // NS model physics (global; per-edge overrides deferred to road-upgrade branch)
     val vMax: Float = 5f,
@@ -1060,8 +1098,8 @@ data class BalanceConfig(
 
     // Cell counts per tile/path type (all six stored here; construction logic uses no magic numbers)
     val cellsRoadStraight: Int = 3,
-    val cellsRoadTurnOuter: Int = 4,
-    val cellsRoadTurnInner: Int = 3,
+    val cellsRoadTurnOuter: Int = 3,
+    val cellsRoadTurnInner: Int = 2,
     val cellsInternalStraight: Int = 3,
     val cellsInternalRight: Int = 3,
     val cellsInternalLeft: Int = 4,
@@ -1144,7 +1182,7 @@ Each file in `specs/components/` is the organ to this skeleton. Component files 
 | `specs/components/greenways.md` | The green-wave coordination idea; how implication graphs encode phase offsets; why conflict detection is necessary and what it prevents |
 | `specs/components/day-cycle.md` | How time-of-day shapes spawn pressure and destination choices; the midnight force-park rationale; the `GameTourPhase` state machine and why simulation ticks are suspended at night |
 | `specs/components/simulation-engine.md` | Tick ordering and why it matters; determinism model; how the NS pass, departure pipeline, and orchestrator fit together within one tick budget |
-| `specs/components/rendering.md` | Why snapshot interpolation decouples render rate from tick rate; cubic Hermite interpolation rationale; how node crossings mid-tick are handled; arrival/departure animation contracts |
+| `specs/components/rendering.md` | Why snapshot interpolation decouples render rate from tick rate; why 2D per-edge Hermite fails and how 1D arc-length Hermite fixes it structurally; `VehicleRenderedPath`/`VehiclePathCache` design; `wholeRoute` vs `remainingRoute` distinction and the stutter bug it prevents; roundabout three-segment geometry; building arc animation; Fritsch–Carlson monotone clamp; timing calibration rationale |
 | `specs/components/game-loop.md` | How player actions flow from UI to domain state; validation philosophy; feedback emission semantics |
 | `specs/components/persistence.md` | Atomic write rationale; schema incompatibility policy; what "silently discard" means for player experience |
 | `specs/components/upgrades-economy.md` | The economy loop and why it creates natural spending pressure as the city grows; trip value formula rationale; daily income cap motivation |
