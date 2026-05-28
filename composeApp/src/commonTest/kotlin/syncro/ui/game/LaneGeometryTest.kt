@@ -8,7 +8,9 @@ import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import syncro.domain.city.CardinalDir
 import syncro.domain.city.City
+import syncro.domain.city.EdgeId
 import syncro.domain.city.TilePos
 import syncro.domain.city.TileType
 import syncro.domain.simulation.BalanceConfig
@@ -149,6 +151,72 @@ class LaneGeometryTest {
         assertEquals(expectedX, tail.x, 1e-3f, "edge-end x")
         assertEquals(expectedY, tail.y, 1e-3f, "edge-end y")
         assertEquals(0f, tail.heading, 1e-3f, "edge-end heading is east (0)")
+    }
+
+    // T029: interpolate() using binary search returns results identical to the previous
+    //       linear-scan implementation. Verified by checking analytically known values on a
+    //       13-point geometry with equally-spaced progressions along a diagonal path.
+    @Test
+    fun interpolateBinarySearchProducesCorrectResults() {
+        val n = 12
+        val points = (0..n).map { i ->
+            val p = i.toFloat() / n
+            PathPoint(progression = p, x = p * 4f, y = p * 6f, heading = p * 0.8f)
+        }
+        val geometry = LaneGeometry(EdgeId("test-edge"), points)
+
+        for (p in listOf(0f, 0.1f, 0.5f, 0.9f, 1f)) {
+            val result = geometry.interpolate(p)
+            assertEquals(p * 4f, result.x, 1e-4f, "x at progression $p")
+            assertEquals(p * 6f, result.y, 1e-4f, "y at progression $p")
+        }
+        // Between-sample interpolation: p=0.04167 lies between points 0 (p=0) and 1 (p=1/12).
+        val midProg = 0.5f / n
+        val mid = geometry.interpolate(midProg)
+        assertEquals(midProg * 4f, mid.x, 1e-4f, "x interpolated between samples")
+        assertEquals(midProg * 6f, mid.y, 1e-4f, "y interpolated between samples")
+    }
+
+    // T030: The last PathPoint of a road-lane edge coincides with the first PathPoint of
+    //       the connected intersection internal-path edge (road-to-intersection endpoint
+    //       continuity). Without this, the precomputed arc-length path has a gap at every
+    //       road/intersection boundary. Scenario: straight approach road → IntersectionX
+    //       → right-turn internal path.
+    @Test
+    fun roadToIntersectionEndpointContinuity() {
+        val tiles = mapOf(
+            TilePos(0, 0) to TileType.IntersectionX,
+            TilePos(1, 0) to TileType.StraightH,
+            TilePos(2, 0) to TileType.IntersectionX,
+            TilePos(2, 1) to TileType.StraightV,
+            TilePos(2, 2) to TileType.IntersectionX,
+        )
+        val config = BalanceConfig()
+        val city = City.create(tiles, emptyMap(), day = 1, config = config)
+        val cache = LaneGeometryBuilder.build(city.topology, city.tiles, emptyMap(), config)
+
+        // Road edge going east: IntersectionX(0,0) → IntersectionX(2,0) through StraightH(1,0).
+        val roadEdge = city.topology.edges.values.single { e ->
+            !e.isIntersectionPath &&
+                city.topology.nodes.getValue(e.from).intersectionId.tilePos == TilePos(0, 0) &&
+                city.topology.nodes.getValue(e.to).intersectionId.tilePos == TilePos(2, 0)
+        }
+
+        // Any internal path in IntersectionX(2,0) from the W arm shares the same entry point
+        // (all W-arm paths start at the W-input node), so first{} is sufficient.
+        val internalEdge = city.topology.edges.values.first { e ->
+            e.isIntersectionPath &&
+                city.topology.nodes.getValue(e.from).let { n ->
+                    n.intersectionId.tilePos == TilePos(2, 0) && n.direction == CardinalDir.W
+                }
+        }
+
+        val roadEnd = cache.laneByEdge.getValue(roadEdge.id).interpolate(1f)
+        val internalStart = cache.laneByEdge.getValue(internalEdge.id).interpolate(0f)
+
+        assertEquals(roadEnd.x, internalStart.x, 1e-3f, "x at road/intersection boundary")
+        assertEquals(roadEnd.y, internalStart.y, 1e-3f, "y at road/intersection boundary")
+        assertEquals(roadEnd.heading, internalStart.heading, 1e-3f, "heading at road/intersection boundary")
     }
 
     private fun angularDelta(a: Float, b: Float): Float {
