@@ -4,6 +4,27 @@ In *Syncro*, you manage a dynamically growing city where vehicles move between h
 
 The challenge is to reduce congestion, prevent gridlocks, and maintain smooth traffic during peak hours.
 
+## Building
+
+```bash
+gardle wrapper
+./gradlew check             # run unit tests
+./gradlew :composeApp:run   # desktop target
+```
+
+Packaging for Android:
+
+```bash
+./gradlew :composeApp:assembleRelease
+```
+> results in `composeApp/build/outputs/apk/release/composeApp-release-unsigned.apk`
+
+Requirements:
+
+- Kotlin 2.3
+- JRE 26 (although current output is JRE 25 bytecode)
+- Android SDK version 36
+
 ## Gameplay
 
 ### Traffic Light System
