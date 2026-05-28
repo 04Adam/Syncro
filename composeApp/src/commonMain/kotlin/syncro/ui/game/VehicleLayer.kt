@@ -3,6 +3,7 @@ package syncro.ui.game
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -11,6 +12,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import syncro.app.game.GameViewModel
 import syncro.domain.city.VehicleId
 import syncro.domain.vehicle.VehicleState
@@ -36,6 +39,14 @@ fun VehicleLayer(
 
     val geometry = remember(city, balance) {
         LaneGeometryBuilder.build(city.topology, city.tiles, city.buildings, balance)
+    }
+
+    val pathCache = remember { VehiclePathCache() }
+    val nextSnapshot = renderFrame.nextSnapshot
+    LaunchedEffect(nextSnapshot) {
+        withContext(Dispatchers.Default) {
+            pathCache.update(nextSnapshot.vehicles, nextSnapshot.city.topology, geometry)
+        }
     }
 
     val t = ((frameNs - renderFrame.lastTickNs).toDouble() / renderFrame.tickIntervalNs.toDouble())

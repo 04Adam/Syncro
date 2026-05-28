@@ -2,8 +2,23 @@
 
 **Branch**: `feat/vehicle-movement-rendering`
 **Created**: 2026-05-26
-**Status**: Draft
+**Status**: In progress — §1–5 implemented; §5 (arc-length Hermite + Fritsch–Carlson) remaining
 **Scope**: Rendering architecture redesign — `composeApp/` (primary), `app/` (`GameLoop`), `domain/` (`BalanceConfig`).
+
+## Implementation Progress
+
+| § | Description | Status |
+|---|---|---|
+| 1 | Timing calibration (`ticksPerInGameDay` 480, `NORMAL_TICKS_PER_SEC` 2) | ✅ Done |
+| 2 | Road-to-intersection lane geometry continuity (offset fix already in place; T030 test added) | ✅ Done |
+| 3 | `LaneGeometry.interpolate()` binary search; T029 test added | ✅ Done |
+| 4 | `VehicleRenderedPath` data class + `VehiclePathCache`; T031–T034 tests added | ✅ Done |
+| 5 | `VehiclePathCache` wired into `VehicleLayer` via `LaunchedEffect`; verified no GameLoop lag | ✅ Done |
+| 6 | `arcLengthHermite` + Fritsch–Carlson clamp; replace `sameEdgeHermite`/`crossEdgeHermite` | ⬜ Next |
+
+**Notes on §2**: the `offset = LANE_OFFSET_TILES` fix was already applied in commit `e52626f` on the previous branch. No code change was needed; only the endpoint-continuity test was added.
+
+**Notes on §5 wiring**: `VehiclePathCache` lives in `composeApp/ui` (arc-length data derives from `LaneGeometry`, which is inaccessible to the `app` layer). Wiring is done in `VehicleLayer` via `LaunchedEffect(nextSnapshot)` + `withContext(Dispatchers.Default)`. The old `sameEdgeHermite`/`crossEdgeHermite` interpolation is still active; `pathCache.paths` is populated but not yet consumed by the renderer.
 
 ## Context
 
@@ -421,16 +436,17 @@ scaled to produce a sum ≤ 3 × secant. Assert `s(t) ∈ [s0, s1]` for `t ∈ {
 
 ## Files Changed
 
-| File | Change |
-|---|---|
-| `domain/src/commonMain/kotlin/syncro/domain/simulation/BalanceConfig.kt` | `ticksPerInGameDay`: 1260 → 480 |
-| `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt` | `NORMAL_TICKS_PER_SEC`: 3 → 2 |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometry.kt` | `interpolate()`: replace `indexOfFirst` with binary search |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `internalPathGeometry`: `offset = 0f` → `offset = LANE_OFFSET_TILES` |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderedPath.kt` | New file: data class + `arcLengthAt` + `edgeIndexAt` |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePathCache.kt` | New file: async cache with `update()` |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Replace `sameEdgeHermite`/`crossEdgeHermite` with `arcLengthHermite`; add `renderedPath` param to `drawVehicle` |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Retain `VELOCITY_TO_TANGENT_SCALE`; remove now-unused constants if any |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | Binary search equivalence + road-to-intersection endpoint continuity |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehicleRenderedPathTest.kt` | New file: arc-length monotonicity + edge index binary search + multi-edge arc-length |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: v=0 guard + ease-in + multi-edge interpolation + monotone clamp |
+| File | Change | Status |
+|---|---|---|
+| `domain/src/commonMain/kotlin/syncro/domain/simulation/BalanceConfig.kt` | `ticksPerInGameDay`: 1260 → 480 | ✅ |
+| `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt` | `NORMAL_TICKS_PER_SEC`: 3 → 2 | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometry.kt` | `interpolate()`: replace `indexOfFirst` with binary search | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `internalPathGeometry`: offset fix already present (commit `e52626f`) | ✅ no-op |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderedPath.kt` | New file: data class + `arcLengthAt` + `edgeIndexAt` | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePathCache.kt` | New file: async cache with `update()` | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleLayer.kt` | Wire `VehiclePathCache` via `LaunchedEffect` + `withContext(Default)` | ✅ |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | T029 binary search correctness + T030 road-to-intersection continuity | ✅ |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehicleRenderedPathTest.kt` | New file: T031 monotonicity + T032 edge-index search + T033 prefix sums + T034 cache reuse | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Replace `sameEdgeHermite`/`crossEdgeHermite` with `arcLengthHermite`; add `renderedPath` param | ⬜ §6 |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Retain `VELOCITY_TO_TANGENT_SCALE`; remove now-unused constants if any | ⬜ §6 |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: v=0 guard + ease-in + multi-edge interpolation + monotone clamp | ⬜ §6 |
