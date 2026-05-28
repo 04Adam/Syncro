@@ -7,6 +7,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import syncro.domain.city.TopologyGraph
 import syncro.domain.vehicle.VehicleState
 
@@ -23,7 +26,6 @@ fun DrawScope.drawVehicle(
     tileSizePx: Float,
     renderedPath: VehicleRenderedPath? = null,
 ) {
-    val halfTurn = (PI / 2.0).toFloat()
     when {
         prevState != null && nextState != null -> {
             val frame = if (renderedPath != null) {
@@ -39,23 +41,23 @@ fun DrawScope.drawVehicle(
             drawVehicleRect(frame, tileSizePx, alpha = 1f)
         }
         prevState != null && nextState == null -> {
-            // Arrival (FR-029, FR-031): fade out and rotate 90° toward building side over t ∈ [0,1].
+            // Arrival (FR-029, FR-031): fade out, rotate toward building, slide into building.
             val frame = frameForSingleState(prevState, topology, geometry) ?: return
             val side = geometry.buildingSideByEntrance[prevState.position]
             val rotSign = if (side == BuildingSideDirection.RIGHT) 1f else -1f
             drawVehicleRect(
-                frame = InterpolatedFrame(frame.x, frame.y, frame.heading + rotSign * halfTurn * t),
+                frame = buildingAnimFrame(frame, rotSign, t, arrival = true),
                 tileSizePx = tileSizePx,
                 alpha = 1f - t,
             )
         }
         prevState == null && nextState != null -> {
-            // Departure (FR-030, FR-031): fade in and rotate 90° away from building side over t ∈ [0,1].
+            // Departure (FR-030, FR-031): fade in, rotate to road heading, slide out of building.
             val frame = frameForSingleState(nextState, topology, geometry) ?: return
             val side = geometry.buildingSideByEntrance[nextState.position]
             val rotSign = if (side == BuildingSideDirection.RIGHT) 1f else -1f
             drawVehicleRect(
-                frame = InterpolatedFrame(frame.x, frame.y, frame.heading - rotSign * halfTurn * (1f - t)),
+                frame = buildingAnimFrame(frame, rotSign, t, arrival = false),
                 tileSizePx = tileSizePx,
                 alpha = t,
             )
@@ -132,6 +134,39 @@ internal fun fritschCarlsonClamp(m0: Float, m1: Float, secant: Float): Pair<Floa
     } else {
         Pair(a0 * secant, a1 * secant)
     }
+}
+
+// Computes the InterpolatedFrame for the building entrance/exit animation.
+// Models the last BUILDING_ARC_VISIBLE_FRACTION of a 90° circular arc, same geometry as a turn tile.
+// Arc center is BUILDING_ARC_RADIUS units toward the building side from the road endpoint.
+// Departure (arrival=false): t=0 → 70% through arc (vehicle appears), t=1 → road position.
+// Arrival   (arrival=true):  t=0 → road position, t=1 → 70% through arc (vehicle fades out).
+// rotSign: +1 = right-side building (clockwise turn onto road), −1 = left-side (CCW).
+internal fun buildingAnimFrame(frame: InterpolatedFrame, rotSign: Float, t: Float, arrival: Boolean): InterpolatedFrame {
+    val R = VehicleRenderConfig.BUILDING_ARC_RADIUS
+    val visibleFraction = VehicleRenderConfig.BUILDING_ARC_VISIBLE_FRACTION
+    val h = frame.heading
+    val halfPi = (PI / 2.0).toFloat()
+
+    // Arc center: R units toward building side (perpendicular-right of heading, signed by rotSign).
+    val cx = frame.x + rotSign * R * (-sin(h))
+    val cy = frame.y + rotSign * R * cos(h)
+
+    // Clockwise sweep (+PI/2) for right-side buildings; CCW (−PI/2) for left.
+    val sweep = rotSign * halfPi
+    val endAngle = atan2((frame.y - cy).toDouble(), (frame.x - cx).toDouble()).toFloat()
+    val startAngle = endAngle - sweep
+
+    // u: arc parameter. Departure shows u=[0.7,1]; arrival shows u=[1,1.3] (continues forward).
+    val uStart = 1f - visibleFraction
+    val u = if (!arrival) uStart + visibleFraction * t else 1f + visibleFraction * t
+
+    val arcAngle = startAngle + sweep * u
+    return InterpolatedFrame(
+        x = cx + R * cos(arcAngle),
+        y = cy + R * sin(arcAngle),
+        heading = arcAngle + rotSign * halfPi,
+    )
 }
 
 private fun DrawScope.drawVehicleRect(frame: InterpolatedFrame, tileSizePx: Float, alpha: Float = 1f) {

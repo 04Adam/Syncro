@@ -1,5 +1,9 @@
 package syncro.ui.game
 
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -139,6 +143,76 @@ class VehiclePainterTest {
             val s = hermite1D(sN, sNext, m0, m1, tVal)
             assertTrue(s >= prevS, "s(t) must be non-decreasing at t=$tVal: $s >= $prevS")
             prevS = s
+        }
+    }
+
+    // T044–T048: building entrance/exit lateral offset (§8).
+    // Tests call buildingAnimFrame directly; DrawScope is not needed.
+
+    // T044: Departure (arrival=false) at t=0 — vehicle starts offset inside building side.
+    @Test
+    fun departureTzeroIsOffsetBuildingSide() {
+        val frame = InterpolatedFrame(1f, 2f, 0f)  // heading East
+        val rotSign = 1f  // RIGHT building
+        val result = buildingAnimFrame(frame, rotSign, t = 0f, arrival = false)
+        // At t=0, lateralOffset = BUILDING_FORWARD_TILES * (1-0) = BUILDING_FORWARD_TILES.
+        // bx = +1*(-sin(0)) = 0, by = +1*cos(0) = 1 → offset = (0, BUILDING_FORWARD_TILES)
+        val d = VehicleRenderConfig.BUILDING_FORWARD_TILES
+        assertEquals(frame.x, result.x, 1e-5f, "departure t=0 x unchanged for East heading")
+        assertEquals(frame.y + d, result.y, 1e-5f, "departure t=0 y offset by BUILDING_FORWARD_TILES southward")
+    }
+
+    // T045: Departure at t=1 — vehicle is back at lane centre, no offset.
+    @Test
+    fun departureToneIsAtLaneCentre() {
+        val frame = InterpolatedFrame(1f, 2f, 0f)
+        val result = buildingAnimFrame(frame, rotSign = 1f, t = 1f, arrival = false)
+        // lateralOffset = BUILDING_FORWARD_TILES * (1-1) = 0
+        assertEquals(frame.x, result.x, 1e-5f, "departure t=1 x = lane centre")
+        assertEquals(frame.y, result.y, 1e-5f, "departure t=1 y = lane centre")
+    }
+
+    // T046: Arrival (arrival=true) at t=1 — vehicle ends offset inside building side.
+    @Test
+    fun arrivalToneIsOffsetBuildingSide() {
+        val frame = InterpolatedFrame(1f, 2f, 0f)
+        val rotSign = 1f
+        val result = buildingAnimFrame(frame, rotSign, t = 1f, arrival = true)
+        val d = VehicleRenderConfig.BUILDING_FORWARD_TILES
+        assertEquals(frame.x, result.x, 1e-5f, "arrival t=1 x unchanged for East heading")
+        assertEquals(frame.y + d, result.y, 1e-5f, "arrival t=1 y offset by BUILDING_FORWARD_TILES southward")
+    }
+
+    // T047: Arrival at t=0 — vehicle starts at lane centre, no offset.
+    @Test
+    fun arrivalTzeroIsAtLaneCentre() {
+        val frame = InterpolatedFrame(1f, 2f, 0f)
+        val result = buildingAnimFrame(frame, rotSign = 1f, t = 0f, arrival = true)
+        assertEquals(frame.x, result.x, 1e-5f, "arrival t=0 x = lane centre")
+        assertEquals(frame.y, result.y, 1e-5f, "arrival t=0 y = lane centre")
+    }
+
+    // T048: Perpendicular direction formula for all four headings × both building sides.
+    // bx = rotSign * −sin(heading),  by = rotSign * cos(heading)
+    // Must point toward the building side: right of travel for RIGHT, left for LEFT.
+    @Test
+    fun buildingPerpDirectionFormula() {
+        data class Case(val heading: Float, val rotSign: Float, val expBx: Float, val expBy: Float)
+        val halfPi = (PI / 2.0).toFloat()
+        val cases = listOf(
+            Case(0f,      +1f,  0f,  1f),   // East heading, RIGHT building → South (+Y)
+            Case(halfPi,  +1f, -1f,  0f),   // South heading, RIGHT building → West (−X)
+            Case(PI.toFloat(), +1f, 0f, -1f), // West heading, RIGHT building → North (−Y)
+            Case(-halfPi, +1f,  1f,  0f),   // North heading, RIGHT building → East (+X)
+            Case(0f,      -1f,  0f, -1f),   // East heading, LEFT building → North (−Y)
+        )
+        for (c in cases) {
+            val frame = InterpolatedFrame(0f, 0f, c.heading)
+            // Compute bx/by via departure at t=0 (full offset applied).
+            val result = buildingAnimFrame(frame, c.rotSign, t = 0f, arrival = false)
+            val d = VehicleRenderConfig.BUILDING_FORWARD_TILES
+            assertEquals(c.expBx * d, result.x, 1e-4f, "bx for heading=${c.heading} rotSign=${c.rotSign}")
+            assertEquals(c.expBy * d, result.y, 1e-4f, "by for heading=${c.heading} rotSign=${c.rotSign}")
         }
     }
 

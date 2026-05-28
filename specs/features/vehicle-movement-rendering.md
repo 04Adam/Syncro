@@ -426,77 +426,78 @@ Apply `dedupeAndClamp` as usual to fix boundary values and remove duplicates.
 
 ---
 
-### 8. Building entrance/exit lateral movement
+### 8. Building entrance/exit arc animation
 
 **File**: `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt`,
 `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt`
 
 #### Problem
 
-The current departure/arrival animation rotates the vehicle heading and fades alpha, but keeps
-position fixed at `frame.pos`. The result looks like a car that spins in place while materialising
-or dematerialising — there is no sense of a vehicle physically pulling out of or into a building.
+The original departure/arrival animation kept position fixed at `frame.pos` while rotating
+heading and fading alpha — the car appeared to spin in place. Subsequent attempts to add a
+lateral perpendicular offset still produced wrong angles and incorrect turn direction.
 
 #### Fix
 
-Add a lateral offset perpendicular to the road lane, toward the building side, that animates
-from `BUILDING_FORWARD_TILES` to 0 (departure) or 0 to `BUILDING_FORWARD_TILES` (arrival).
+Replace the lateral-offset approach with a proper circular arc, identical in construction to
+an intersection turn tile arc. Only the last `BUILDING_ARC_VISIBLE_FRACTION` (30%) of the arc
+is shown, fading in for departure and fading out for arrival. This produces the appearance of a
+vehicle completing a right-hand turn out of (or into) a driveway, exactly matching the geometry
+of turn tiles.
 
-**Building-perpendicular direction** (derivable from existing `frame.heading` and `rotSign`):
+#### Arc geometry
 
-```kotlin
-// Points from lane center toward the building side, in tile units.
-// rotSign = +1 for RIGHT building, −1 for LEFT building.
-val bx = rotSign * (-sin(frame.heading))
-val by = rotSign * cos(frame.heading)
+The road endpoint is `(frame.x, frame.y, frame.heading)` as returned by `frameForSingleState`.
+
+**Arc center**: `BUILDING_ARC_RADIUS` units toward the building side from the road endpoint.
+Right-side buildings = clockwise arc (rotSign = +1); left-side = CCW (rotSign = −1).
+
+```
+perpRight(h) = (−sin h, cos h)    // unit vector perpendicular-right of heading
+center = (frame.x + rotSign·R·(−sin h),  frame.y + rotSign·R·cos h)
 ```
 
-Verification: heading = 0 (East), RIGHT building → `(0, 1)` = South (right-hand side of East) ✓.
-Heading = π/2 (South), RIGHT building → `(−1, 0)` = West (right-hand side of South) ✓.
+For right building, heading East: center = `(frame.x, frame.y + R)` (South of road point) ✓  
+For left building, heading East: center = `(frame.x, frame.y − R)` (North of road point) ✓
 
-**Departure** (`prevState == null`):
+**Full 90° sweep**: clockwise for right buildings, CCW for left:
+```
+sweep = rotSign * PI/2
+endAngle = atan2(frame.y − cy, frame.x − cx)
+startAngle = endAngle − sweep
+```
+
+Verification (right building, heading East):
+- endAngle = atan2(−R, 0) = −PI/2; startAngle = −PI
+- At u=0: position = (frame.x − R, frame.y + R), heading = North (vehicle exits building heading toward road) ✓
+- At u=1: position = (frame.x, frame.y), heading = East (road heading) ✓
+
+**Visible portion**: only the last `BUILDING_ARC_VISIBLE_FRACTION` (= 0.3) of the arc is shown.
 
 ```kotlin
-val lateralOffset = VehicleRenderConfig.BUILDING_FORWARD_TILES * (1f - t)
-drawVehicleRect(
-    frame = InterpolatedFrame(
-        frame.x + lateralOffset * bx,
-        frame.y + lateralOffset * by,
-        frame.heading - rotSign * halfTurn * (1f - t),
-    ),
-    tileSizePx = tileSizePx,
-    alpha = t,
+val uStart = 1f - BUILDING_ARC_VISIBLE_FRACTION   // = 0.7
+// Departure (arrival=false): t=0 → u=0.7 (alpha=0), t=1 → u=1.0 (road position, alpha=1)
+// Arrival   (arrival=true):  t=0 → u=1.0 (road position, alpha=1), t=1 → u=1.3 (alpha=0)
+// Arrival uses u>1, continuing the arc FORWARD past the road endpoint into the building.
+// (u<1 would reverse the vehicle back along the arc — wrong direction.)
+val u = if (!arrival) uStart + BUILDING_ARC_VISIBLE_FRACTION * t
+        else          1f + BUILDING_ARC_VISIBLE_FRACTION * t
+
+val arcAngle = startAngle + sweep * u
+InterpolatedFrame(
+    x       = cx + R * cos(arcAngle),
+    y       = cy + R * sin(arcAngle),
+    heading = arcAngle + rotSign * PI/2,   // arc tangent direction
 )
 ```
 
-At `t=0` the vehicle is offset `BUILDING_FORWARD_TILES` into the building side, facing
-perpendicular to the road. At `t=1` it is at the lane centre, aligned with the road, fully
-visible. The combined effect: the vehicle simultaneously straightens, fades in, and slides out
-of the building onto the lane.
+Alpha is still `t` (departure) / `1−t` (arrival), applied outside `buildingAnimFrame`.
 
-**Arrival** (`nextState == null`):
+**New constants** in `VehicleRenderConfig`:
 
 ```kotlin
-val lateralOffset = VehicleRenderConfig.BUILDING_FORWARD_TILES * t
-drawVehicleRect(
-    frame = InterpolatedFrame(
-        frame.x + lateralOffset * bx,
-        frame.y + lateralOffset * by,
-        frame.heading + rotSign * halfTurn * t,
-    ),
-    tileSizePx = tileSizePx,
-    alpha = 1f - t,
-)
-```
-
-At `t=0` the vehicle is at the lane centre, aligned with the road. At `t=1` it is offset
-`BUILDING_FORWARD_TILES` into the building side, perpendicular to the road, fully transparent.
-
-**New constant** in `VehicleRenderConfig`:
-
-```kotlin
-const val BUILDING_FORWARD_TILES = 0.15f
-// ≈ half vehicle length (SCALE_TILES = 0.32f); increase to 0.20f if too subtle.
+const val BUILDING_ARC_RADIUS = 0.5f              // matches intersection turn-tile arc feel
+const val BUILDING_ARC_VISIBLE_FRACTION = 0.3f    // show last 30% of 90° arc (27°)
 ```
 
 No changes to data structures; `frame` is still `frameForSingleState(state, topology, geometry)`.
@@ -645,21 +646,29 @@ at 20 evenly spaced progression values spanning the ring segment (approximately
 `arc_e/total` to `(arc_e + arc_r)/total`). Assert headings decrease monotonically
 (counterclockwise = decreasing angle), with each successive heading ≤ previous.
 
-### §8 — Building lateral offset (`VehiclePainterTest.kt`)
+### §8 — Building arc animation (`VehiclePainterTest.kt`)
 
-**T044 Departure starts building-side**: `drawVehicle(prevState=null, nextState=state, t=0f)`:
-capture the position passed to `drawVehicleRect`. Assert it is offset from `frame.pos` by
-`BUILDING_FORWARD_TILES` in the building-perpendicular direction (within 1e-4 tiles).
+**T044 Departure ends at road position**: `buildingAnimFrame(frame, rotSign=+1f, t=1f, arrival=false)`:
+assert returned position == `frame.pos` and heading == `frame.heading` (within 1e-4).
 
-**T045 Departure ends at lane centre**: same setup, `t=1f`. Assert position == `frame.pos`.
+**T045 Departure starts off road position**: same, `t=0f`. Assert position ≠ `frame.pos`
+(vehicle is 30% before road endpoint on the arc). Distance from `frame.pos` ≈
+`2 * R * sin(0.3 * PI/4)` (chord of 27° arc at radius R).
 
-**T046 Arrival ends building-side**: `drawVehicle(prevState=state, nextState=null, t=1f)`:
-assert position is offset by `BUILDING_FORWARD_TILES` in the building-perpendicular direction.
+**T046 Arrival starts at road position**: `buildingAnimFrame(frame, rotSign=+1f, t=0f, arrival=true)`:
+assert returned position == `frame.pos` and heading == `frame.heading` (within 1e-4).
 
-**T047 Arrival starts at lane centre**: same, `t=0f`. Assert position == `frame.pos`.
+**T047 Arrival ends past road position**: same, `t=1f`. Assert position ≠ `frame.pos` and that
+it is further along the arc (past the road endpoint), not behind it — verify the vehicle has
+moved forward into the building side (for heading=0 East, right building: x increases, y increases).
 
-**T048 Perpendicular direction formula**: for heading=0 (East) and RIGHT building,
-assert `bx = 0, by = 1` (≈ South). For heading=π/2 (South) and RIGHT, assert `bx = −1, by = 0`.
+**T048 Arc center on building side**: for heading=0 (East), RIGHT building (rotSign=+1),
+assert arc center = `(frame.x, frame.y + BUILDING_ARC_RADIUS)` (South of road point, within 1e-4).
+For LEFT building (rotSign=−1), assert center = `(frame.x, frame.y − BUILDING_ARC_RADIUS)` (North).
+
+**T049 Heading at t=0 departure toward road**: for heading=0 (East), RIGHT building, `t=0f`:
+returned heading is in `(−PI/2, 0)` — the vehicle faces between North and East, approaching the
+road from the building side.
 
 ### `VehiclePainterTest.kt`
 
@@ -745,7 +754,7 @@ scaled to produce a sum ≤ 3 × secant. Assert `s(t) ∈ [s0, s1]` for `t ∈ {
 | `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Retain `VELOCITY_TO_TANGENT_SCALE`; no unused constants | ✅ no-op |
 | `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: T035 v=0 guard + T036 ease-in + T037 multi-edge interpolation + T038 monotone clamp | ✅ |
 | `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `roundaboutArc()`: three-segment Hermite-connector + ring arc + Hermite-connector path | ✅ |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Add `BUILDING_FORWARD_TILES = 0.15f` | ✅ |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Add `buildingAnimFrame()` + wire into departure/arrival branches | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Add `BUILDING_ARC_RADIUS = 0.5f`, `BUILDING_ARC_VISIBLE_FRACTION = 0.3f` | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | `buildingAnimFrame()`: circular arc geometry; last 30% of 90° turn with fade | ✅ |
 | `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | Add T039–T043 roundabout continuity + heading monotone tests | ✅ |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | Add T044–T048 building lateral offset tests | ✅ |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | Add T044–T049 building lateral offset + heading-direction tests | ✅ |
