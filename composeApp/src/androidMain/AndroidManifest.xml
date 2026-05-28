@@ -7,7 +7,9 @@
         <activity
             android:name="syncro.MainActivity"
             android:exported="true"
-            android:label="Syncro">
+            android:label="Syncro"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
