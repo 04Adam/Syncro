@@ -52,6 +52,6 @@ class GameLoop(
     }
 
     private companion object {
-        const val NORMAL_TICKS_PER_SEC = 7
+        const val NORMAL_TICKS_PER_SEC = 2
     }
 }
