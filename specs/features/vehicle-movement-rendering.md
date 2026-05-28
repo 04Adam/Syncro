@@ -2,7 +2,7 @@
 
 **Branch**: `feat/vehicle-movement-rendering`
 **Created**: 2026-05-26
-**Status**: In progress — §1–5 implemented; §5 (arc-length Hermite + Fritsch–Carlson) remaining
+**Status**: Complete — all §1–6 implemented
 **Scope**: Rendering architecture redesign — `composeApp/` (primary), `app/` (`GameLoop`), `domain/` (`BalanceConfig`).
 
 ## Implementation Progress
@@ -14,11 +14,13 @@
 | 3 | `LaneGeometry.interpolate()` binary search; T029 test added | ✅ Done |
 | 4 | `VehicleRenderedPath` data class + `VehiclePathCache`; T031–T034 tests added | ✅ Done |
 | 5 | `VehiclePathCache` wired into `VehicleLayer` via `LaunchedEffect`; verified no GameLoop lag | ✅ Done |
-| 6 | `arcLengthHermite` + Fritsch–Carlson clamp; replace `sameEdgeHermite`/`crossEdgeHermite` | ⬜ Next |
+| 6 | `arcLengthHermite` + Fritsch–Carlson clamp; replace `sameEdgeHermite`/`crossEdgeHermite` | ✅ Done |
 
 **Notes on §2**: the `offset = LANE_OFFSET_TILES` fix was already applied in commit `e52626f` on the previous branch. No code change was needed; only the endpoint-continuity test was added.
 
 **Notes on §5 wiring**: `VehiclePathCache` lives in `composeApp/ui` (arc-length data derives from `LaneGeometry`, which is inaccessible to the `app` layer). Wiring is done in `VehicleLayer` via `LaunchedEffect(nextSnapshot)` + `withContext(Dispatchers.Default)`. The old `sameEdgeHermite`/`crossEdgeHermite` interpolation is still active; `pathCache.paths` is populated but not yet consumed by the renderer.
+
+**Notes on §6 implementation**: A post-implementation bug was discovered and fixed: vehicles stuttered for 2 ticks on every intersection crossing because `remainingRoute` drops consumed edges on each edge advance (`dropWhile { it != targetEdgeId }`), causing `prevState.position.edgeId` to be absent from the current `renderedPath.routeSignature` → `prevIdx == -1` → fallback to `frameForSingleState`. Fix: `VehicleState.Moving` received a new upstream `wholeRoute: List<EdgeId>` field (set once at schedule/reroute time, same reference propagated by `applyMove`). `routeSignature` now holds `wholeRoute` (the full scheduled route). Cache invalidation is `existing.routeSignature === moving.wholeRoute` — O(1) reference equality. `prevState.position.edgeId` is now always found in `routeSignature` during normal driving.
 
 ## Context
 
@@ -100,10 +102,10 @@ index-returning lower-bound idiom.
 **New file**: `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderedPath.kt`
 
 ```kotlin
-// Precomputed arc-length index for one vehicle's current route.
+// Precomputed arc-length index for one vehicle's whole scheduled route.
 // All arc lengths are in tile units (same coordinate space as LaneGeometry).
 data class VehicleRenderedPath(
-    // For staleness detection: equals vehicle.state.remainingRoute when computed.
+    // Same reference as VehicleState.Moving.wholeRoute; used for O(1) staleness detection.
     val routeSignature: List<EdgeId>,
     // Cumulative arc length from the start of the route to the start of each edge.
     // Length = routeSignature.size + 1; last entry = totalArcLength.
@@ -152,11 +154,10 @@ in `composeApp`. The `app` layer cannot hold this data without importing `LaneGe
 and `arcLengthPerCell = edgeArcLength / edge.cellCount`. The `edgeStartArcLengths` array is
 a prefix sum of edge arc lengths.
 
-**Staleness detection**: compare `vehicleRenderedPath.routeSignature` with
-`vehicle.state.remainingRoute` (as `List<EdgeId>`). A new `Vehicle` object with a different
-`remainingRoute` is produced on every reroute by the NS engine (immutable domain entities),
-so a reference equality check on `remainingRoute` works when the path is
-computed from the same `Vehicle` instance. List equality is used as the fallback.
+**Staleness detection**: `existing.routeSignature === moving.wholeRoute` (reference equality, O(1)).
+`wholeRoute` is set once at schedule/reroute time (`SimulationEngineImpl`: `wholeRoute = decision.route`) and the same reference is preserved by `VehicleMovementEngineImpl.applyMove` (`wholeRoute = moving.wholeRoute`) on every tick. The reference only changes on a genuine reroute — not on normal edge advancement. Paths are therefore built from `wholeRoute` (the full planned route from spawn/reroute to destination), covering all edges the vehicle will ever traverse under this schedule.
+
+**Why not `remainingRoute`**: `remainingRoute` shrinks on every edge crossing (`dropWhile { it != targetEdgeId }`). Using it as the cache key caused O(vehicles × ticks) path rebuilds and — more critically — caused `prevState.position.edgeId` to fall off the path on every edge transition, producing 2-tick stutter at each intersection crossing (see Research section).
 
 **Parallelisation**: `update()` uses `coroutineScope { vehicles.map { async { ... } }.awaitAll() }`
 on `Dispatchers.Default` to compute all new paths concurrently.
@@ -329,6 +330,20 @@ physically correct (apparent speed at tick boundaries equals actual NS velocity)
 is disallowed by the clamp (clamped to the monotone limit). Start with `1.0f` and validate
 visually.
 
+### Intersection stutter root cause and fix
+
+After §6 was implemented, vehicles stuttered for exactly 2 consecutive ticks on every intersection crossing. Root cause:
+
+`VehicleMovementEngineImpl.applyMove` drops consumed edges with:
+```kotlin
+moving.remainingRoute.dropWhile { it != intent.targetPos.edgeId }
+```
+So `remainingRoute` always starts with the current edge. When a vehicle crosses from E_road into E_internal, the next snapshot has `remainingRoute = [E_internal, E_road_next]`. The path cache was built from `remainingRoute`, so `routeSignature = [E_internal, E_road_next]`. In `drawVehicle`, `prevState.position.edgeId = E_road` → `indexOf(E_road)` in `[E_internal, E_road_next]` = -1 → fallback to `frameForSingleState(next)` — vehicle teleports to next tick's position for the entire tick. Two edge transitions per intersection (enter + exit) = 2 stuttery ticks.
+
+**Fix**: `VehicleState.Moving` gained `wholeRoute: List<EdgeId>` upstream. `routeSignature` is now set to `moving.wholeRoute` (the full planned route from scheduling). `prevState.position.edgeId` is always in `routeSignature` during normal driving, so `prevIdx != -1` and `arcLengthHermite` runs correctly across all edge transitions.
+
+**Rejected intermediate approach**: a suffix-check `isCurrent(remainingRoute)` (O(n) per tick) was implemented and then discarded when `wholeRoute` was introduced upstream.
+
 ### Stopped-queue spacing — deferred NS variant
 
 Red-light queues appear visually over-dense because the standard NS braking step allows
@@ -359,14 +374,19 @@ Assert `roadEdge.interpolate(1f)` matches `internalPathEdge.interpolate(0f)`.
 
 ### `VehicleRenderedPathTest.kt`
 
-**Arc-length monotonicity**: for a route with 3 edges [E1, E2, E3], assert
+**T031 Arc-length monotonicity**: for a route with 3 edges [E1, E2, E3], assert
 `arcLengthAt(0, 0) < arcLengthAt(0, cellCount-1) < arcLengthAt(1, 0) < ... < arcLengthAt(2, cellCount-1)`.
 
-**Edge index binary search**: `edgeIndexAt(edgeStartArcLengths[i] + epsilon) == i` for each i;
+**T032 Edge index binary search**: `edgeIndexAt(edgeStartArcLengths[i] + epsilon) == i` for each i;
 `edgeIndexAt(totalArcLength - epsilon) == routeSize - 1`.
 
-**Multi-edge arc-length**: for a straight road → intersection internal → straight road route,
+**T033 Multi-edge arc-length**: for a straight road → intersection internal → straight road route,
 verify `arcLengthAt(1, 0)` equals the arc length of E1 (first road edge's `tileLength`).
+
+**T034 Cache invalidates on `wholeRoute` reference change**: spawn vehicle with `wholeRoute = W`.
+Advance across E1 → E2 → E3 (each tick `remainingRoute` shrinks, `wholeRoute` reference unchanged)
+— path reused (reference equality holds). Simulate reroute by assigning new `wholeRoute` reference
+— path rebuilt.
 
 ### `VehiclePainterTest.kt`
 
@@ -439,14 +459,17 @@ scaled to produce a sum ≤ 3 × secant. Assert `s(t) ∈ [s0, s1]` for `t ∈ {
 | File | Change | Status |
 |---|---|---|
 | `domain/src/commonMain/kotlin/syncro/domain/simulation/BalanceConfig.kt` | `ticksPerInGameDay`: 1260 → 480 | ✅ |
+| `domain/src/commonMain/kotlin/syncro/domain/vehicle/VehicleState.kt` | Add `wholeRoute: List<EdgeId>` to `Moving`; set once at schedule, propagated by reference | ✅ |
+| `domain/src/commonMain/kotlin/syncro/domain/simulation/VehicleMovementEngineImpl.kt` | `applyMove`: pass `wholeRoute = moving.wholeRoute` | ✅ |
 | `app/src/commonMain/kotlin/syncro/app/game/GameLoop.kt` | `NORMAL_TICKS_PER_SEC`: 3 → 2 | ✅ |
+| `app/src/commonMain/kotlin/syncro/app/game/SimulationEngineImpl.kt` | Spawn: set `wholeRoute = decision.route` (same reference as `remainingRoute`) | ✅ |
 | `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometry.kt` | `interpolate()`: replace `indexOfFirst` with binary search | ✅ |
 | `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `internalPathGeometry`: offset fix already present (commit `e52626f`) | ✅ no-op |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderedPath.kt` | New file: data class + `arcLengthAt` + `edgeIndexAt` | ✅ |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePathCache.kt` | New file: async cache with `update()` | ✅ |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleLayer.kt` | Wire `VehiclePathCache` via `LaunchedEffect` + `withContext(Default)` | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderedPath.kt` | New file: data class + `arcLengthAt` + `edgeIndexAt`; `routeSignature` = `wholeRoute` ref | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePathCache.kt` | New file: async cache; invalidation via `routeSignature === wholeRoute` (O(1)) | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleLayer.kt` | Wire `VehiclePathCache` via `LaunchedEffect` + `withContext(Default)`; pass `renderedPath` | ✅ |
 | `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | T029 binary search correctness + T030 road-to-intersection continuity | ✅ |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehicleRenderedPathTest.kt` | New file: T031 monotonicity + T032 edge-index search + T033 prefix sums + T034 cache reuse | ✅ |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Replace `sameEdgeHermite`/`crossEdgeHermite` with `arcLengthHermite`; add `renderedPath` param | ⬜ §6 |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Retain `VELOCITY_TO_TANGENT_SCALE`; remove now-unused constants if any | ⬜ §6 |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: v=0 guard + ease-in + multi-edge interpolation + monotone clamp | ⬜ §6 |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehicleRenderedPathTest.kt` | New file: T031–T033 arc-length correctness; T034 `wholeRoute` reference invalidation | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Replace `sameEdgeHermite`/`crossEdgeHermite` with `arcLengthHermite`; add `renderedPath` param | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Retain `VELOCITY_TO_TANGENT_SCALE`; no unused constants | ✅ no-op |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: T035 v=0 guard + T036 ease-in + T037 multi-edge interpolation + T038 monotone clamp | ✅ |

@@ -72,6 +72,7 @@ fun VehicleLayer(
                     topology = city.topology,
                     geometry = geometry,
                     tileSizePx = tileSizePx,
+                    renderedPath = pathCache.paths[id],
                 )
             }
         }

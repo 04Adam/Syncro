@@ -2,10 +2,10 @@ package syncro.ui.game
 
 import syncro.domain.city.EdgeId
 
-// Precomputed arc-length index for one vehicle's current route.
+// Precomputed arc-length index for one vehicle's whole scheduled route.
 // All arc lengths are in tile units (same coordinate space as LaneGeometry).
 data class VehicleRenderedPath(
-    // Equals vehicle.state.remainingRoute when computed; used for staleness detection.
+    // Same reference as VehicleState.Moving.wholeRoute; used for O(1) staleness detection.
     val routeSignature: List<EdgeId>,
     // Cumulative arc length from route start to the start of each edge.
     // Length = routeSignature.size + 1; last entry = totalArcLength.

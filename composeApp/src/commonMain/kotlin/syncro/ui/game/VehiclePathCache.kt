@@ -28,10 +28,10 @@ class VehiclePathCache {
                 val moving = vehicle.state as? VehicleState.Moving ?: return@mapNotNull null
                 async {
                     val existing = current[vehicle.id]
-                    val path = if (existing != null && existing.routeSignature == moving.remainingRoute) {
+                    val path = if (existing != null && existing.routeSignature === moving.wholeRoute) {
                         existing
                     } else {
-                        buildPath(moving.remainingRoute, topology, geometry)
+                        buildPath(moving.wholeRoute, topology, geometry)
                     }
                     vehicle.id to path
                 }

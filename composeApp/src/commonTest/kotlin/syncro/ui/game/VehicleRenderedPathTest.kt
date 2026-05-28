@@ -107,6 +107,7 @@ class VehicleRenderedPathTest {
             state = VehicleState.Moving(
                 position = CellPos(e1.id, 0),
                 remainingRoute = route,
+                wholeRoute = route,
             ),
         )
 
@@ -125,13 +126,16 @@ class VehicleRenderedPathTest {
         assertEquals(path.totalArcLength,   path.edgeStartArcLengths[3], 1e-4f, "last entry == totalArcLength")
     }
 
-    // T034: Paths are reused when routeSignature is unchanged, and recomputed when it changes.
+    // T034: Path is reused when wholeRoute reference is the same (vehicle advancing); rebuilt when
+    //       wholeRoute reference changes (reroute). O(1) invalidation check.
     @Test
-    fun pathCacheReusesUnchangedRoutes() = runTest {
+    fun pathCacheInvalidatesOnWholeRouteReferenceChange() = runTest {
         val tiles = mapOf(
             TilePos(0, 0) to TileType.IntersectionX,
             TilePos(1, 0) to TileType.StraightH,
             TilePos(2, 0) to TileType.IntersectionX,
+            TilePos(2, 1) to TileType.StraightV,
+            TilePos(2, 2) to TileType.IntersectionX,
         )
         val config = BalanceConfig()
         val city = City.create(tiles, emptyMap(), day = 1, config = config)
@@ -142,44 +146,54 @@ class VehicleRenderedPathTest {
                 city.topology.nodes.getValue(e.from).intersectionId.tilePos == TilePos(0, 0) &&
                 city.topology.nodes.getValue(e.to).intersectionId.tilePos == TilePos(2, 0)
         }
-        val route = listOf(e1.id)
-        fun makeVehicle(cell: Int) = Vehicle(
+        val e2 = city.topology.edges.values.single { e ->
+            e.isIntersectionPath &&
+                city.topology.nodes.getValue(e.from).let { n ->
+                    n.intersectionId.tilePos == TilePos(2, 0) && n.direction == CardinalDir.W
+                } &&
+                city.topology.nodes.getValue(e.to).let { n ->
+                    n.intersectionId.tilePos == TilePos(2, 0) && n.direction == CardinalDir.S
+                }
+        }
+        val e3 = city.topology.edges.values.single { e ->
+            !e.isIntersectionPath &&
+                city.topology.nodes.getValue(e.from).intersectionId.tilePos == TilePos(2, 0) &&
+                city.topology.nodes.getValue(e.to).intersectionId.tilePos == TilePos(2, 2)
+        }
+
+        // wholeRoute is set once at schedule time and the same reference is carried across ticks.
+        val wholeRoute = listOf(e1.id, e2.id, e3.id)
+
+        fun vehicleAt(edgeId: EdgeId, cell: Int, remaining: List<EdgeId>, whole: List<EdgeId>) = Vehicle(
             id = VehicleId("v1"),
             homeBuilding = BuildingId("b1"),
-            currentDestination = CellPos(e1.id, e1.cellCount - 1),
-            state = VehicleState.Moving(position = CellPos(e1.id, cell), remainingRoute = route),
+            currentDestination = CellPos(e3.id, e3.cellCount - 1),
+            state = VehicleState.Moving(
+                position = CellPos(edgeId, cell),
+                remainingRoute = remaining,
+                wholeRoute = whole,
+            ),
         )
 
         val cache = VehiclePathCache()
 
-        cache.update(listOf(makeVehicle(0)), city.topology, geometry)
-        val first = cache.paths[VehicleId("v1")]!!
+        // Spawn on E1; path built from wholeRoute.
+        cache.update(listOf(vehicleAt(e1.id, 0, wholeRoute, wholeRoute)), city.topology, geometry)
+        val original = cache.paths[VehicleId("v1")]!!
+        assertEquals(3, original.routeSignature.size, "path covers whole 3-edge route")
+        assertTrue(original.routeSignature === wholeRoute, "routeSignature is wholeRoute reference")
 
-        // Same route: path object must be reused (reference equality).
-        cache.update(listOf(makeVehicle(1)), city.topology, geometry)
-        val second = cache.paths[VehicleId("v1")]!!
-        assertTrue(first === second, "path must be reused when route is unchanged")
+        // Advance to E2: remainingRoute shrinks but wholeRoute reference unchanged → reused.
+        cache.update(listOf(vehicleAt(e2.id, 0, listOf(e2.id, e3.id), wholeRoute)), city.topology, geometry)
+        assertTrue(cache.paths[VehicleId("v1")]!! === original, "path reused after crossing into E2")
 
-        // Different route (shortened after one cell consumed): new path computed.
-        val shorterRoute = emptyList<EdgeId>()
-        val rerouted = Vehicle(
-            id = VehicleId("v1"),
-            homeBuilding = BuildingId("b1"),
-            currentDestination = CellPos(e1.id, e1.cellCount - 1),
-            state = VehicleState.Moving(position = CellPos(e1.id, 2), remainingRoute = listOf(e1.id).drop(1) + listOf()),
-        )
-        // Route changed to empty — vehicle would be arriving, so update removes it.
-        val rerouted2 = Vehicle(
-            id = VehicleId("v1"),
-            homeBuilding = BuildingId("b1"),
-            currentDestination = CellPos(e1.id, e1.cellCount - 1),
-            state = VehicleState.Moving(
-                position = CellPos(e1.id, 2),
-                remainingRoute = listOf(e1.id, e1.id),  // artificially different route
-            ),
-        )
-        cache.update(listOf(rerouted2), city.topology, geometry)
-        val third = cache.paths[VehicleId("v1")]!!
-        assertTrue(first !== third, "path must be recomputed when route changes")
+        // Advance to E3: remainingRoute shrinks further, wholeRoute still same reference → reused.
+        cache.update(listOf(vehicleAt(e3.id, 0, listOf(e3.id), wholeRoute)), city.topology, geometry)
+        assertTrue(cache.paths[VehicleId("v1")]!! === original, "path reused after crossing into E3")
+
+        // Reroute: new wholeRoute reference assigned → path rebuilt.
+        val reroutedWholeRoute = listOf(e3.id, e1.id)
+        cache.update(listOf(vehicleAt(e3.id, 0, reroutedWholeRoute, reroutedWholeRoute)), city.topology, geometry)
+        assertTrue(cache.paths[VehicleId("v1")]!! !== original, "path rebuilt after reroute")
     }
 }
