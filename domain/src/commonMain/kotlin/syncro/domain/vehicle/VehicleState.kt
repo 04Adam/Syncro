@@ -16,6 +16,9 @@ sealed interface VehicleState {
         val position: CellPos,
         val velocity: Int = 1,
         val stationaryTicks: Int = 0,
-        val remainingRoute: List<EdgeId>,
+        val remainingRoute: List<EdgeId>,  // non-empty; remainingRoute[0] == position.edgeId always
+        // Set once at schedule/reschedule time to the same reference as remainingRoute.
+        // Never changes within a schedule lifetime — rendering caches are invalidated only when this reference changes.
+        val wholeRoute: List<EdgeId>,
     ) : VehicleState
 }
