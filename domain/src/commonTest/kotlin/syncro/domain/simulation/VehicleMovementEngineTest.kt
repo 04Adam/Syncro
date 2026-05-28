@@ -479,6 +479,7 @@ class VehicleMovementEngineTest {
             velocity = velocity,
             stationaryTicks = 0,
             remainingRoute = route,
+            wholeRoute = route,
         ),
     )
 
@@ -497,6 +498,7 @@ class VehicleMovementEngineTest {
             velocity = velocity,
             stationaryTicks = 0,
             remainingRoute = route,
+            wholeRoute = route,
         ),
     )
 

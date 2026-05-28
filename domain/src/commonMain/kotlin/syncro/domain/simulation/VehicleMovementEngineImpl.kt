@@ -113,6 +113,7 @@ class VehicleMovementEngineImpl(
                 velocity = intent.velocity,
                 stationaryTicks = if (advanced) 0 else moving.stationaryTicks + 1,
                 remainingRoute = newRoute,
+                wholeRoute = moving.wholeRoute,
             ),
         )
     }

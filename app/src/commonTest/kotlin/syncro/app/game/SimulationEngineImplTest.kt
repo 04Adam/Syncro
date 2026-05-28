@@ -91,6 +91,7 @@ class SimulationEngineImplTest {
                     velocity = 0,
                     stationaryTicks = stationaryFn(idx),
                     remainingRoute = route,
+                    wholeRoute = route,
                 ),
             )
         }

@@ -94,6 +94,7 @@ class SimulationEngineImpl(
                     velocity = 1,
                     stationaryTicks = 0,
                     remainingRoute = decision.route,
+                    wholeRoute = decision.route,
                 ),
             )
         }
