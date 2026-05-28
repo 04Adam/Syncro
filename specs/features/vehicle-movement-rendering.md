@@ -15,8 +15,8 @@
 | 4 | `VehicleRenderedPath` data class + `VehiclePathCache`; T031–T034 tests added | ✅ Done |
 | 5 | `VehiclePathCache` wired into `VehicleLayer` via `LaunchedEffect`; verified no GameLoop lag | ✅ Done |
 | 6 | `arcLengthHermite` + Fritsch–Carlson clamp; replace `sameEdgeHermite`/`crossEdgeHermite` | ✅ Done |
-| 7 | Roundabout smooth entry/exit: three-segment path (right-turn connector → ring arc → right-turn connector) | 🔲 Planned |
-| 8 | Building entrance/exit lateral offset: slight perpendicular pull-out/pull-in movement accompanying rotation | 🔲 Planned |
+| 7 | Roundabout smooth entry/exit: three-segment path (right-turn connector → ring arc → right-turn connector) | ✅ Done |
+| 8 | Building entrance/exit lateral offset: slight perpendicular pull-out/pull-in movement accompanying rotation | ✅ Done |
 
 **Notes on §2**: the `offset = LANE_OFFSET_TILES` fix was already applied in commit `e52626f` on the previous branch. No code change was needed; only the endpoint-continuity test was added.
 
@@ -292,9 +292,9 @@ Replace `roundaboutArc()` with a path built from three segments concatenated int
 road exit ──[entry connector, right turn]── ring entry ──[ring arc, left turn]── ring exit ──[exit connector, right turn]── road entry
 ```
 
-**"Right turn"** at entry/exit: for all four approach arms, the net heading change from road
-heading to CCW ring heading is +π/2 (clockwise on screen = right turn in right-hand drive).
-For the S arm: road heading N (−π/2) → ring heading E (0) = +π/2. ✓  Symmetric for all arms.
+**"Right turn"** at entry/exit: the connector curves clockwise (right-hand drive). With the
+45° ring offset the heading change in each connector is ~π/4 rather than π/2, giving a
+gentler curve. The remaining π/4 heading change is absorbed by the ring arc at each end.
 
 **"Left turn"** on ring: the ring is counterclockwise; the Hermite tangents at both ring endpoints
 already align with the CCW ring tangent, so the arc continues leftward by construction.
@@ -315,30 +315,41 @@ P_road_exit    = entryExitPoints(tilePos, travelOut).second
 h_road_exit    = directionHeading(travelOut)
 ```
 
-**Ring tangent points** — unchanged snap formula, now used as Hermite endpoints rather than
-arc start/end:
+**Ring tangent points** — snapped to arm angle and then offset by 45° (π/4) along the ring to
+prevent S-curve artifacts in the connectors. Without the offset, the Hermite connector must
+turn 90° (from road heading to CCW ring heading) in a very short distance, which causes it
+to swing outward through the inner lane before correcting — a visible S-curve. Advancing the
+entry point and retreating the exit point by 45° reduces each connector's heading change to
+~45°, distributing the turn more gently. The ring arc absorbs the extra 45° at each end.
 
 ```kotlin
-val a_entry = armAngle(fromNode.direction)
-val P_ring_entry = TileF(center.x + R * cos(a_entry), center.y + R * sin(a_entry))
-val h_ring_entry = normaliseAngle(a_entry - PI / 2)   // CCW tangent at entry
+val aEntry = armAngle(fromNode.direction)
+val aExit  = armAngle(toNode.direction)
 
-val a_exit = armAngle(toNode.direction)
-val P_ring_exit = TileF(center.x + R * cos(a_exit),  center.y + R * sin(a_exit))
-val h_ring_exit = normaliseAngle(a_exit - PI / 2)     // CCW tangent at exit
+// Advance entry 45° CCW (subtract; CCW is negative sweep) and retreat exit 45°.
+val snapOffset = (PI / 4.0).toFloat()
+val adjustedAEntry = aEntry - snapOffset
+val adjustedAExit  = aExit  + snapOffset
+
+val pRingEntry = TileF(center.x + R * cos(adjustedAEntry), center.y + R * sin(adjustedAEntry))
+val hRingEntry = normaliseAngle(adjustedAEntry - PI / 2)   // CCW tangent at adjusted entry
+
+val pRingExit  = TileF(center.x + R * cos(adjustedAExit),  center.y + R * sin(adjustedAExit))
+val hRingExit  = normaliseAngle(adjustedAExit  - PI / 2)   // CCW tangent at adjusted exit
 ```
 
 ---
 
 #### Segment 1 — entry connector (2D Hermite, right turn)
 
-Start: `(P_road_entry, h_road_entry)`. End: `(P_ring_entry, h_ring_entry)`.
+Start: `(pRoadEntry, hRoadEntry)`. End: `(pRingEntry, hRingEntry)`.
 
-Control tangent scale: `s = distance(P_road_entry, P_ring_entry) / 3`
+Control tangent scale: `s = distance(pRoadEntry, pRingEntry) * 0.6`
+(empirically chosen; `1/3` produces too tight a curve when the connector spans ~0.22 tiles)
 
 ```kotlin
-val m0 = TileF(s * cos(h_road_entry), s * sin(h_road_entry))
-val m1 = TileF(s * cos(h_ring_entry), s * sin(h_ring_entry))
+val m0 = TileF(s * cos(hRoadEntry), s * sin(hRoadEntry))
+val m1 = TileF(s * cos(hRingEntry), s * sin(hRingEntry))
 ```
 
 Position at parameter `u ∈ [0, 1]`:
@@ -358,14 +369,15 @@ Sample count: `ARC_SAMPLES_PER_QUARTER / 2` (= 6). Keeps connector cost proporti
 
 #### Segment 2 — ring arc (CCW circular arc, left turn)
 
-Unchanged formula from current `roundaboutArc()`: counterclockwise sweep from `a_entry` to
-`a_exit` using `counterClockwiseSweep`. Sample count: `ARC_SAMPLES_PER_QUARTER * 2`.
+Counterclockwise sweep from `adjustedAEntry` to `adjustedAExit` using `counterClockwiseSweep`.
+The ring arc therefore covers the full angular span between the two adjusted snap points,
+including the extra 45° absorbed from each connector. Sample count: `ARC_SAMPLES_PER_QUARTER * 2`.
 
 #### Segment 3 — exit connector (2D Hermite, right turn)
 
-Start: `(P_ring_exit, h_ring_exit)`. End: `(P_road_exit, h_road_exit)`.
+Start: `(pRingExit, hRingExit)`. End: `(pRoadExit, hRoadExit)`.
 
-Same Hermite formula as segment 1 with `P0 = P_ring_exit`, `P1 = P_road_exit`.
+Same Hermite formula as segment 1 (`tangentScale = 0.6`) with `P0 = pRingExit`, `P1 = pRoadExit`.
 
 ---
 
@@ -396,9 +408,9 @@ Apply `dedupeAndClamp` as usual to fix boundary values and remove duplicates.
 - **C1 entry**: Hermite tangent at `P_road_entry` = `(cos(h_road_entry), sin(h_road_entry))`
   = heading of road edge endpoint. Heading matches to float precision.
 - Same guarantees hold at the exit boundary.
-- **Ring continuity**: Hermite endpoint at `P_ring_entry` has tangent `h_ring_entry` which
-  equals `armAngle − π/2`, the CCW tangent of the ring circle at that point. The ring arc
-  starts with the same tangent. C1 at the connector–ring junction.
+- **Ring continuity**: Hermite endpoint at `pRingEntry` has tangent `hRingEntry` which
+  equals `adjustedAEntry − π/2`, the CCW tangent of the ring circle at that adjusted point.
+  The ring arc starts with the same tangent. C1 at the connector–ring junction.
 
 ---
 
@@ -732,8 +744,8 @@ scaled to produce a sum ≤ 3 × secant. Assert `s(t) ∈ [s0, s1]` for `t ∈ {
 | `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Replace `sameEdgeHermite`/`crossEdgeHermite` with `arcLengthHermite`; add `renderedPath` param | ✅ |
 | `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Retain `VELOCITY_TO_TANGENT_SCALE`; no unused constants | ✅ no-op |
 | `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | New file: T035 v=0 guard + T036 ease-in + T037 multi-edge interpolation + T038 monotone clamp | ✅ |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `roundaboutArc()`: three-segment Hermite-connector + ring arc + Hermite-connector path | 🔲 |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Add `BUILDING_FORWARD_TILES = 0.15f` | 🔲 |
-| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Add lateral offset to departure/arrival animation branches | 🔲 |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | Add T039–T043 roundabout continuity + heading monotone tests | 🔲 |
-| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | Add T044–T048 building lateral offset tests | 🔲 |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/LaneGeometryBuilder.kt` | `roundaboutArc()`: three-segment Hermite-connector + ring arc + Hermite-connector path | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehicleRenderConfig.kt` | Add `BUILDING_FORWARD_TILES = 0.15f` | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/VehiclePainter.kt` | Add `buildingAnimFrame()` + wire into departure/arrival branches | ✅ |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/LaneGeometryTest.kt` | Add T039–T043 roundabout continuity + heading monotone tests | ✅ |
+| `composeApp/src/commonTest/kotlin/syncro/ui/game/VehiclePainterTest.kt` | Add T044–T048 building lateral offset tests | ✅ |

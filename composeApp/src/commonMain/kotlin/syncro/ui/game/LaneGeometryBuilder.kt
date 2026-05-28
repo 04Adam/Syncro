@@ -1,6 +1,7 @@
 package syncro.ui.game
 
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import syncro.domain.city.Building
@@ -179,8 +180,14 @@ object LaneGeometryBuilder {
         }
     }
 
-    // Roundabout internal path: a clockwise (screen) circular arc on the ring around the
-    // tile center. Entry and exit are snapped onto the ring at the arm's angle.
+    // Roundabout internal path: three segments concatenated into one LaneGeometry.
+    //   1. Entry connector (2D Hermite, right turn): road tile boundary → ring tangent point.
+    //   2. Ring arc (CCW circular arc, left turn): ring entry angle → ring exit angle.
+    //   3. Exit connector (2D Hermite, right turn): ring tangent point → road tile boundary.
+    //
+    // Ring snap points are offset angularly by 45 degrees (PI/4) along the ring.
+    // This ensures the Hermite connectors form smooth right-hand turns without swinging
+    // into the left lane (S-curve) to match tangents.
     private fun roundaboutArc(
         edgeId: EdgeId,
         tilePos: TilePos,
@@ -189,20 +196,145 @@ object LaneGeometryBuilder {
     ): LaneGeometry {
         val center = tileCenter(tilePos)
         val radius = ROUNDABOUT_RING_RADIUS
-        val entryAngle = armAngle(fromNode.direction)
-        val exitAngle = armAngle(toNode.direction)
-        val sweep = counterClockwiseSweep(entryAngle, exitAngle)
-        val samples = ARC_SAMPLES_PER_QUARTER * 2
-        val result = ArrayList<PathPoint>(samples + 1)
-        for (i in 0..samples) {
-            val t = i.toFloat() / samples
-            val angle = entryAngle + sweep * t
+        val travelIn = fromNode.direction.opposite()
+        val travelOut = toNode.direction
+
+        // Road boundary points — match adjacent road edge endpoints exactly.
+        val pRoadEntry = entryExitPoints(tilePos, travelIn).first
+        val hRoadEntry = directionHeading(travelIn)
+        val pRoadExit = entryExitPoints(tilePos, travelOut).second
+        val hRoadExit = directionHeading(travelOut)
+
+        val halfPi = (PI / 2.0).toFloat()
+
+        // Arm snap angles on the ring centerline.
+        val aEntry = armAngle(fromNode.direction)
+        val aExit  = armAngle(toNode.direction)
+
+        // To ensure smooth right-hand turns into and out of the CCW flow, we advance
+        // the entry point and retreat the exit point along the ring by 45 degrees.
+        // CCW is negative sweep, so we subtract for entry and add for exit.
+        val snapOffset = (PI / 4.0).toFloat()
+        val adjustedAEntry = aEntry - snapOffset
+        val adjustedAExit  = aExit + snapOffset
+
+        // True points on the roundabout ring circle.
+        val pRingEntry = TileF(
+            center.x + radius * cos(adjustedAEntry),
+            center.y + radius * sin(adjustedAEntry),
+        )
+        val pRingExit = TileF(
+            center.x + radius * cos(adjustedAExit),
+            center.y + radius * sin(adjustedAExit),
+        )
+
+        // CCW tangent at the offset ring points.
+        val hRingEntry = normaliseAngle(adjustedAEntry - halfPi)
+        val hRingExit  = normaliseAngle(adjustedAExit  - halfPi)
+
+        // Segment 1: entry connector.
+        val connectorSamples = ARC_SAMPLES_PER_QUARTER / 2
+        val seg1 = hermiteConnectorPoints(pRoadEntry, hRoadEntry, pRingEntry, hRingEntry, connectorSamples, tangentScale = 0.6f)
+
+        // Segment 2: ring arc (CCW), sampled strictly on the true radius.
+        val sweep = counterClockwiseSweep(adjustedAEntry, adjustedAExit)
+        val ringSamples = ARC_SAMPLES_PER_QUARTER * 2
+        val seg2 = ArrayList<PathPoint>(ringSamples + 1)
+        for (i in 0..ringSamples) {
+            val u = i.toFloat() / ringSamples
+            val angle = adjustedAEntry + sweep * u
             val px = center.x + radius * cos(angle)
             val py = center.y + radius * sin(angle)
-            val heading = angle - (PI / 2.0).toFloat()
-            result += PathPoint(t, px, py, normaliseAngle(heading))
+            seg2 += PathPoint(u, px, py, normaliseAngle(angle - halfPi))
         }
-        return LaneGeometry(edgeId, result)
+
+        // Segment 3: exit connector.
+        val seg3 = hermiteConnectorPoints(pRingExit, hRingExit, pRoadExit, hRoadExit, connectorSamples, tangentScale = 0.6f)
+
+        return LaneGeometry(edgeId, combineSegmentsByArcLength(seg1, seg2, seg3))
+    }
+
+    // 2D cubic Hermite connector between two points with specified heading directions.
+    // Control tangent magnitude = distance(p0, p1) / 3 (natural handle scale).
+    // Heading at each sample is derived from the curve tangent via atan2.
+    private fun hermiteConnectorPoints(
+        p0: TileF, h0: Float,
+        p1: TileF, h1: Float,
+        samples: Int,
+        tangentScale: Float = 1f / 3f,
+    ): List<PathPoint> {
+        val s = distance(p0, p1) * tangentScale
+        val m0x = s * cos(h0); val m0y = s * sin(h0)
+        val m1x = s * cos(h1); val m1y = s * sin(h1)
+        val result = ArrayList<PathPoint>(samples + 1)
+        for (i in 0..samples) {
+            val u = i.toFloat() / samples
+            val u2 = u * u; val u3 = u2 * u
+            val h00 = 2f * u3 - 3f * u2 + 1f
+            val h10 = u3 - 2f * u2 + u
+            val h01 = -2f * u3 + 3f * u2
+            val h11 = u3 - u2
+            val px = h00 * p0.x + h10 * m0x + h01 * p1.x + h11 * m1x
+            val py = h00 * p0.y + h10 * m0y + h01 * p1.y + h11 * m1y
+            // Tangent derivatives for heading.
+            val dh00 = 6f * u2 - 6f * u
+            val dh10 = 3f * u2 - 4f * u + 1f
+            val dh01 = -6f * u2 + 6f * u
+            val dh11 = 3f * u2 - 2f * u
+            val dx = dh00 * p0.x + dh10 * m0x + dh01 * p1.x + dh11 * m1x
+            val dy = dh00 * p0.y + dh10 * m0y + dh01 * p1.y + dh11 * m1y
+            val heading = if (dx == 0f && dy == 0f) h0
+                          else normaliseAngle(atan2(dy.toDouble(), dx.toDouble()).toFloat())
+            result += PathPoint(u, px, py, heading)
+        }
+        return result
+    }
+
+    // Combine three PathPoint segments into one list with progressions normalised by arc length.
+    // The first point of seg2 and seg3 are skipped (they duplicate the last point of seg1/seg2).
+    private fun combineSegmentsByArcLength(
+        seg1: List<PathPoint>,
+        seg2: List<PathPoint>,
+        seg3: List<PathPoint>,
+    ): List<PathPoint> {
+        fun segArcLength(seg: List<PathPoint>): Float {
+            var sum = 0f
+            for (i in 1 until seg.size) {
+                val dx = seg[i].x - seg[i - 1].x
+                val dy = seg[i].y - seg[i - 1].y
+                sum += kotlin.math.sqrt(dx * dx + dy * dy)
+            }
+            return sum
+        }
+        val total = segArcLength(seg1) + segArcLength(seg2) + segArcLength(seg3)
+        if (total <= 0f) return dedupeAndClamp(seg1 + seg2 + seg3)
+
+        val result = ArrayList<PathPoint>(seg1.size + seg2.size + seg3.size - 2)
+        var cumulative = 0f
+
+        for (i in seg1.indices) {
+            if (i > 0) {
+                val dx = seg1[i].x - seg1[i - 1].x
+                val dy = seg1[i].y - seg1[i - 1].y
+                cumulative += kotlin.math.sqrt(dx * dx + dy * dy)
+            }
+            result += seg1[i].copy(progression = cumulative / total)
+        }
+        // Skip seg2[0] and seg3[0]: duplicates of the preceding segment's last point.
+        for (i in 1 until seg2.size) {
+            val dx = seg2[i].x - seg2[i - 1].x
+            val dy = seg2[i].y - seg2[i - 1].y
+            cumulative += kotlin.math.sqrt(dx * dx + dy * dy)
+            result += seg2[i].copy(progression = cumulative / total)
+        }
+        for (i in 1 until seg3.size) {
+            val dx = seg3[i].x - seg3[i - 1].x
+            val dy = seg3[i].y - seg3[i - 1].y
+            cumulative += kotlin.math.sqrt(dx * dx + dy * dy)
+            result += seg3[i].copy(progression = cumulative / total)
+        }
+
+        return dedupeAndClamp(result)
     }
 
     private fun armAngle(arm: CardinalDir): Float = when (arm) {

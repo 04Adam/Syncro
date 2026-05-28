@@ -219,6 +219,133 @@ class LaneGeometryTest {
         assertEquals(roadEnd.heading, internalStart.heading, 1e-3f, "heading at road/intersection boundary")
     }
 
+    // T039 / T040 / T041 / T042: roundabout edge geometry has C0+C1 continuity with the
+    // adjacent road edges at both entry and exit. The entry connector must start exactly at the
+    // road tile boundary (C0) and with the road heading (C1); the exit connector must end at
+    // the road tile boundary and road heading. Tested for all four entry arms.
+    @Test
+    fun roundaboutEntryExitContinuityAllArms() {
+        // Roundabout at (2,2) with one StraightV/StraightH road tile per arm, then an
+        // IntersectionX. Direct IntersectionX-to-Roundabout adjacency produces an empty road
+        // edge (no road tiles to traverse) and crashes roadLaneGeometry; road tiles are required.
+        val tiles = mapOf(
+            TilePos(2, 0) to TileType.IntersectionX,   // N intersection
+            TilePos(2, 1) to TileType.StraightV,        // N road stub
+            TilePos(2, 2) to TileType.Roundabout,
+            TilePos(2, 3) to TileType.StraightV,        // S road stub
+            TilePos(2, 4) to TileType.IntersectionX,   // S intersection
+            TilePos(0, 2) to TileType.IntersectionX,   // W intersection
+            TilePos(1, 2) to TileType.StraightH,        // W road stub
+            TilePos(3, 2) to TileType.StraightH,        // E road stub
+            TilePos(4, 2) to TileType.IntersectionX,   // E intersection
+        )
+        val config = BalanceConfig()
+        val city = City.create(tiles, emptyMap(), day = 1, config = config)
+        val cache = LaneGeometryBuilder.build(city.topology, city.tiles, emptyMap(), config)
+
+        // For each roundabout internal-path edge, check that its start/end match the
+        // adjacent road edge endpoints.
+        val roundaboutEdges = city.topology.edges.values.filter { e ->
+            e.isIntersectionPath &&
+                city.topology.nodes.getValue(e.from).intersectionId.tilePos == TilePos(2, 2)
+        }
+        assertTrue(roundaboutEdges.isNotEmpty(), "Expected roundabout internal edges")
+
+        for (edge in roundaboutEdges) {
+            val fromNode = city.topology.nodes.getValue(edge.from)
+            val toNode = city.topology.nodes.getValue(edge.to)
+            val roundGeom = cache.laneByEdge.getValue(edge.id)
+
+            // Find the approach road edge ending at the roundabout's from-arm.
+            val approachEdge = city.topology.edges.values.single { e ->
+                !e.isIntersectionPath &&
+                    city.topology.nodes.getValue(e.to).intersectionId.tilePos == TilePos(2, 2) &&
+                    city.topology.nodes.getValue(e.to).direction == fromNode.direction
+            }
+            val approachGeom = cache.laneByEdge.getValue(approachEdge.id)
+
+            // Find the departure road edge starting at the roundabout's to-arm.
+            val departureEdge = city.topology.edges.values.single { e ->
+                !e.isIntersectionPath &&
+                    city.topology.nodes.getValue(e.from).intersectionId.tilePos == TilePos(2, 2) &&
+                    city.topology.nodes.getValue(e.from).direction == toNode.direction
+            }
+            val departureGeom = cache.laneByEdge.getValue(departureEdge.id)
+
+            val roundStart = roundGeom.interpolate(0f)
+            val roundEnd = roundGeom.interpolate(1f)
+            val approachEnd = approachGeom.interpolate(1f)
+            val departureStart = departureGeom.interpolate(0f)
+
+            val tag = "from-arm ${fromNode.direction} to-arm ${toNode.direction}"
+            // T039: C0 entry continuity.
+            assertEquals(approachEnd.x, roundStart.x, 1e-3f, "C0 entry x: $tag")
+            assertEquals(approachEnd.y, roundStart.y, 1e-3f, "C0 entry y: $tag")
+            // T040: C1 entry continuity (angular comparison: −π and +π are the same heading).
+            assertTrue(
+                abs(angularDelta(approachEnd.heading, roundStart.heading)) < 1e-3f,
+                "C1 entry heading: $tag (expected ${approachEnd.heading}, got ${roundStart.heading})",
+            )
+            // T041: C0 exit continuity.
+            assertEquals(roundEnd.x, departureStart.x, 1e-3f, "C0 exit x: $tag")
+            assertEquals(roundEnd.y, departureStart.y, 1e-3f, "C0 exit y: $tag")
+            // T042: C1 exit continuity (angular comparison).
+            assertTrue(
+                abs(angularDelta(roundEnd.heading, departureStart.heading)) < 1e-3f,
+                "C1 exit heading: $tag (expected ${departureStart.heading}, got ${roundEnd.heading})",
+            )
+        }
+    }
+
+    // T043: The ring segment of a roundabout edge has monotonically decreasing heading
+    // (counterclockwise = decreasing angle in screen convention). Tested on the N-entry →
+    // E-exit path where the ring arc spans ~270° CCW.
+    @Test
+    fun roundaboutRingSegmentHeadingIsMonotoneCCW() {
+        // Roundabout at (2,2) with road stubs on N and E arms only (two-arm minimal layout).
+        // The N→E path traverses 270° CCW, keeping connectors to ~12% each and ring to ~76%,
+        // so sampling progressions 0.15–0.85 lies safely within the ring segment.
+        val tiles = mapOf(
+            TilePos(2, 0) to TileType.IntersectionX,
+            TilePos(2, 1) to TileType.StraightV,
+            TilePos(2, 2) to TileType.Roundabout,
+            TilePos(3, 2) to TileType.StraightH,
+            TilePos(4, 2) to TileType.IntersectionX,
+        )
+        val config = BalanceConfig()
+        val city = City.create(tiles, emptyMap(), day = 1, config = config)
+        val cache = LaneGeometryBuilder.build(city.topology, city.tiles, emptyMap(), config)
+
+        // Roundabout edge from N arm to E arm.
+        val edge = city.topology.edges.values.single { e ->
+            e.isIntersectionPath &&
+                city.topology.nodes.getValue(e.from).let { n ->
+                    n.intersectionId.tilePos == TilePos(2, 2) && n.direction == CardinalDir.N
+                } &&
+                city.topology.nodes.getValue(e.to).let { n ->
+                    n.intersectionId.tilePos == TilePos(2, 2) && n.direction == CardinalDir.E
+                }
+        }
+        val geom = cache.laneByEdge.getValue(edge.id)
+
+        // Sample 20 evenly spaced points across the middle of the path (skip connectors
+        // near 0 and 1 where the Hermite transitions in/out of ring curvature).
+        // The ring arc spans the bulk of progression; strict monotonicity holds there.
+        val samples = 20
+        val headings = (0..samples).map { i ->
+            val prog = 0.15f + 0.70f * (i.toFloat() / samples)  // approx ring region
+            geom.interpolate(prog).heading
+        }
+        for (i in 1 until headings.size) {
+            val delta = angularDelta(headings[i - 1], headings[i])
+            assertTrue(
+                delta <= 1e-3f,
+                "Ring heading must decrease (CCW) but went up by $delta at sample $i " +
+                    "(headings: ${headings[i - 1]} → ${headings[i]})",
+            )
+        }
+    }
+
     private fun angularDelta(a: Float, b: Float): Float {
         var d = b - a
         val twoPi = (2.0 * PI).toFloat()
