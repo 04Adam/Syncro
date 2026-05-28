@@ -267,7 +267,7 @@ data class Building(
 
 ## Vehicles
 
-**What**: Moving agents that travel the city. Each vehicle has a permanent home building, a current destination entrance cell, and a state. The `Moving` state carries the full NS model fields: position, velocity, stationary tick counter, and the remaining route as an ordered list of edge IDs. **Why**: Encoding the remaining route directly in the vehicle state makes gap computation across edge boundaries O(route length), with no separate route storage or lookup. The stationary tick counter is stored here so the simulation never needs to compare consecutive snapshots for gridlock detection.
+**What**: Moving agents that travel the city. Each vehicle has a permanent home building, a current destination entrance cell, and a state. The `Moving` state carries the full NS model fields: position, velocity, stationary tick counter, the remaining route, and the whole route. **Why**: Encoding the remaining route directly in the vehicle state makes gap computation across edge boundaries O(route length), with no separate route storage or lookup. `wholeRoute` is the complete edge list assigned at schedule time; it never changes within a schedule lifetime so the rendering layer can pre-cache geometry per route and invalidate only on reschedule. The stationary tick counter is stored here so the simulation never needs to compare consecutive snapshots for gridlock detection.
 
 > **Deep dive**: `specs/components/vehicles.md` — NS model four-step progression, gap computation across edges, intersection traversal (cell-occupancy only in current branch), output-node conflict resolution, arrival/departure state transitions, gridlock detection, and the `remainingRoute` invariant.
 
@@ -291,7 +291,8 @@ sealed interface VehicleState {
         val position: CellPos,
         val velocity: Int = 1,             // 0 = blocked; range [0, BalanceConfig.vMax]
         val stationaryTicks: Int = 0,      // consecutive ticks without forward movement; resets on any advance
-        val remainingRoute: List<EdgeId>,  // non-empty; remainingRoute[0] == position.edgeId always
+        val remainingRoute: List<EdgeId>,  // non-empty; remainingRoute[0] == position.edgeId always; shrinks as edges are consumed
+        val wholeRoute: List<EdgeId>,      // full route assigned at schedule time; same reference as remainingRoute at construction; never mutated within a schedule
     ) : VehicleState
 }
 ```
@@ -1119,6 +1120,8 @@ data class BalanceConfig(
 | Simulation tick rate (ticks/sec) and speed multiplier are `GameLoop` concerns only | app |
 | `City.create()` always derives `TopologyGraph`; generators never supply one | domain |
 | `remainingRoute[0] == position.edgeId` at all times for `Moving` vehicles | domain |
+| `wholeRoute` reference is set once at schedule/reschedule; never replaced within a schedule lifetime | domain |
+| At schedule time `wholeRoute` and `remainingRoute` are the same list reference | domain |
 | `DepartureDecision.destinationCellPos` must be used verbatim as `Vehicle.currentDestination` | app |
 | `DayCycleOrchestrator.onTick()` runs before `VehicleMovementEngine.tick()` per loop iteration | app |
 | No vehicle appears or disappears instantaneously; every spawn/despawn has an animation | ui |
