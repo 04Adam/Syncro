@@ -71,8 +71,8 @@ internal class TopologyBuilder(
                 inputs = inputs,
                 outputs = outputs,
                 internalPaths = internalPaths,
-                phases = listOf(SignalPhase("${pos.col}_${pos.row}_p0", internalPaths, 70)),
-                conflicts = emptySet(),
+                phases = buildSignalPhases(pos, type, arms, internalPaths),
+                conflicts = buildConflicts(pos, type, arms, internalPaths),
                 signalTier = SignalTier.ManualControl,
                 automations = emptySet(),
             )
@@ -134,6 +134,12 @@ internal class TopologyBuilder(
             for ((cell, bid) in entranceMap) getOrPut(bid) { mutableListOf() }.add(cell)
         }.mapValues { it.value.toList() }
 
+        val internalPathToIntersection = buildMap<EdgeId, IntersectionId> {
+            for ((iid, intersection) in intersections) {
+                for (eid in intersection.internalPaths) put(eid, iid)
+            }
+        }
+
         return TopologyGraph(
             nodes = nodes,
             edges = edges,
@@ -142,7 +148,118 @@ internal class TopologyBuilder(
             exitMap = exitMap.mapValues { it.value.toList() },
             entranceMap = entranceMap,
             buildingEntrancesMap = buildingEntrancesMap,
+            internalPathToIntersection = internalPathToIntersection,
         )
+    }
+
+    /**
+     * Builds the signal-phase list for one intersection tile.
+     *
+     * Roundabout → one all-green phase (no phase cycling).
+     * IntersectionX / IntersectionT → four phases:
+     *   Phase 1: horizontal straight + horizontal right turns  (from E or W arms)
+     *   Phase 2: vertical straight   + vertical right turns    (from N or S arms)
+     *   Phase 3: horizontal left turns                         (from E or W arms)
+     *   Phase 4: vertical left turns                           (from N or S arms)
+     * Empty phases (arms missing, e.g. T-intersections) are omitted from the list.
+     */
+    private fun buildSignalPhases(
+        pos: TilePos,
+        type: TileType,
+        arms: Set<CardinalDir>,
+        allPaths: Set<EdgeId>,
+    ): List<SignalPhase> {
+        val prefix = "${pos.col}_${pos.row}"
+        if (type == TileType.Roundabout) {
+            return listOf(SignalPhase("${prefix}_p0", allPaths, config.defaultPhaseDurationTicks))
+        }
+
+        fun eid(from: CardinalDir, to: CardinalDir) = EdgeId("${prefix}_${from.name}_${to.name}")
+        fun exists(from: CardinalDir, to: CardinalDir) = from in arms && to in arms && from != to
+
+        val hArms = arms.filter { it == CardinalDir.E || it == CardinalDir.W }
+        val vArms = arms.filter { it == CardinalDir.N || it == CardinalDir.S }
+
+        val p1 = buildSet<EdgeId> {
+            for (from in hArms) {
+                if (exists(from, from.opposite()))    add(eid(from, from.opposite()))
+                if (exists(from, from.rotate90CCW())) add(eid(from, from.rotate90CCW()))
+            }
+        }
+        val p2 = buildSet<EdgeId> {
+            for (from in vArms) {
+                if (exists(from, from.opposite()))    add(eid(from, from.opposite()))
+                if (exists(from, from.rotate90CCW())) add(eid(from, from.rotate90CCW()))
+            }
+        }
+        val p3 = buildSet<EdgeId> {
+            for (from in hArms) {
+                if (exists(from, from.rotate90CW())) add(eid(from, from.rotate90CW()))
+            }
+        }
+        val p4 = buildSet<EdgeId> {
+            for (from in vArms) {
+                if (exists(from, from.rotate90CW())) add(eid(from, from.rotate90CW()))
+            }
+        }
+
+        return buildList {
+            if (p1.isNotEmpty()) add(SignalPhase("${prefix}_p1", p1, config.defaultPhaseDurationTicks))
+            if (p2.isNotEmpty()) add(SignalPhase("${prefix}_p2", p2, config.defaultPhaseDurationTicks))
+            if (p3.isNotEmpty()) add(SignalPhase("${prefix}_p3", p3, config.defaultPhaseDurationTicks))
+            if (p4.isNotEmpty()) add(SignalPhase("${prefix}_p4", p4, config.defaultPhaseDurationTicks))
+        }
+    }
+
+    /**
+     * Builds the conflict set for one intersection.
+     *
+     * Roundabouts have no conflicts (vehicles yield by road rules; occupancy handles blocking).
+     * For signal-phased intersections:
+     *   - Cross-phase: all path pairs from different phases conflict (mutually exclusive signal).
+     *   - Within-phase: only opposing left-turn pairs cross at the centre (p3: W→N ↔ E→S;
+     *     p4: N→E ↔ S→W). Straight and right-turn pairs in the same phase do not conflict.
+     */
+    private fun buildConflicts(
+        pos: TilePos,
+        type: TileType,
+        arms: Set<CardinalDir>,
+        allPaths: Set<EdgeId>,
+    ): Set<Pair<EdgeId, EdgeId>> {
+        if (type == TileType.Roundabout) return emptySet()
+
+        val phases = buildSignalPhases(pos, type, arms, allPaths)
+        val result = mutableSetOf<Pair<EdgeId, EdgeId>>()
+
+        // Cross-phase: paths in different phases always conflict
+        for (i in phases.indices) {
+            for (j in i + 1 until phases.size) {
+                for (ei in phases[i].greenPaths) {
+                    for (ej in phases[j].greenPaths) {
+                        result.add(ei to ej)
+                    }
+                }
+            }
+        }
+
+        // Within-phase: opposing left turns cross each other at the centre.
+        // Left turn from D exits at D.rotate90CW(). Two left turns from opposite arms
+        // (D and D.opposite()) cross — they come from different entries and both cut through centre.
+        val prefix = "${pos.col}_${pos.row}"
+        fun eid(from: CardinalDir, to: CardinalDir) = EdgeId("${prefix}_${from.name}_${to.name}")
+        fun exists(from: CardinalDir, to: CardinalDir) = from in arms && to in arms && from != to
+        for (from in arms) {
+            val leftTo = from.rotate90CW()
+            val oppositeFrom = from.opposite()
+            val oppositeLeftTo = oppositeFrom.rotate90CW()
+            if (!exists(from, leftTo) || !exists(oppositeFrom, oppositeLeftTo)) continue
+            val pair = eid(from, leftTo) to eid(oppositeFrom, oppositeLeftTo)
+            // Avoid adding both (A,B) and (B,A)
+            val canonical = if (pair.first.value < pair.second.value) pair else pair.second to pair.first
+            result.add(canonical)
+        }
+
+        return result
     }
 
     private fun internalPathCells(fromArm: CardinalDir, toArm: CardinalDir): Int = when (toArm) {

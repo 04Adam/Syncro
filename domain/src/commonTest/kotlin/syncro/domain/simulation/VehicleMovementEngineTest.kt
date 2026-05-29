@@ -248,6 +248,60 @@ class VehicleMovementEngineTest {
         assertEquals(0, v1After.velocity, "V1 velocity should be 0 when blocked at intersection admission")
     }
 
+    // ── Signal phase blocking and cycling ────────────────────────────────────
+
+    @Test
+    fun signalPhaseBlocksEntryWhenPathIsRed() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = redPhasedTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        // Phase 0 (duration 3) has empty greenPaths; vehicle blocked until phase 1 is active.
+        val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.single().state as VehicleState.Moving
+        assertEquals(fix.approachId, v1After.position.edgeId, "Vehicle should be blocked when signal phase is red")
+        assertEquals(0, v1After.velocity, "Velocity should be 0 when blocked by red signal")
+    }
+
+    @Test
+    fun signalPhaseCyclesAndVehicleEntersWhenGreen() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = redPhasedTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        var state = sessionWith(listOf(v1), config)
+
+        // Ticks 1-2: phase 0 active (empty green set) → blocked
+        repeat(2) { state = engine.tick(state, fix.graph, Random(0)) }
+        val afterRed = state.vehicles.single().state as VehicleState.Moving
+        assertEquals(fix.approachId, afterRed.position.edgeId, "Vehicle still on approach during red phase")
+
+        // Tick 3: phase 0 expires (advancePhases runs first, then moves), phase 1 activates → admitted
+        state = engine.tick(state, fix.graph, Random(0))
+        val afterGreen = state.vehicles.single().state as VehicleState.Moving
+        assertEquals(fix.internalId, afterGreen.position.edgeId, "Vehicle should enter internal path after phase turns green")
+    }
+
+    @Test
+    fun collisionMatrixBlocksConflictingIntersectionPath() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = conflictingPathsTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        // v1 approaches path1 at cell 0; v2 occupies path2 which conflicts with path1.
+        // Both paths are green in the same phase, but the collision matrix must block v1.
+        val v1 = movingVehicle("v1", CellPos(fix.approach1Id, 4), velocity = 1, route = listOf(fix.approach1Id, fix.path1Id, fix.exitId))
+        val v2 = movingVehicle("v2", CellPos(fix.path2Id, 1), velocity = 0, route = listOf(fix.path2Id, fix.exitId))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
+        assertEquals(fix.approach1Id, v1After.position.edgeId, "V1 should be blocked by collision matrix when conflicting path is occupied")
+        assertEquals(0, v1After.velocity, "V1 velocity should be 0 when blocked by collision matrix")
+    }
+
     // ── T016: output-node conflict — exactly one vehicle advances (FR-006) ───
 
     @Test
@@ -299,6 +353,91 @@ class VehicleMovementEngineTest {
         val internalId: EdgeId,
         val exitId: EdgeId,
     )
+
+    /** approach → internal path that is only green in phase 1 (phase 0 has empty green set, duration=3). */
+    private fun redPhasedTopology(): IntersectionTopologyFixture {
+        val approachId = EdgeId("approach")
+        val internalId = EdgeId("internal")
+        val exitId = EdgeId("exit")
+        val intId = IntersectionId(TilePos(5, 0))
+
+        val srcOut = TopologyNode(NodeId("src_out"), IntersectionId(TilePos(0, 0)), CardinalDir.E, isInput = false)
+        val intInW = TopologyNode(NodeId("int_in_W"), intId, CardinalDir.W, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E"), intId, CardinalDir.E, isInput = false)
+        val dstIn = TopologyNode(NodeId("dst_in"), IntersectionId(TilePos(10, 0)), CardinalDir.W, isInput = true)
+
+        val approach = TopologyEdge(approachId, srcOut.id, intInW.id, 5, isIntersectionPath = false)
+        val internal = TopologyEdge(internalId, intInW.id, intOutE.id, 3, isIntersectionPath = true)
+        val exit = TopologyEdge(exitId, intOutE.id, dstIn.id, 5, isIntersectionPath = false)
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs = mapOf(CardinalDir.W to intInW.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id),
+            internalPaths = setOf(internalId),
+            // Phase 0: nothing green (red), duration 3.  Phase 1: internal green, duration 70.
+            phases = listOf(
+                SignalPhase("p0", emptySet(), 3),
+                SignalPhase("p1", setOf(internalId), 70),
+            ),
+            conflicts = emptySet(),
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        val graph = TopologyGraph(
+            nodes = mapOf(srcOut.id to srcOut, intInW.id to intInW, intOutE.id to intOutE, dstIn.id to dstIn),
+            edges = mapOf(approachId to approach, internalId to internal, exitId to exit),
+            intersections = mapOf(intId to intersection),
+            internalPathToIntersection = mapOf(internalId to intId),
+        )
+        return IntersectionTopologyFixture(graph, approachId, internalId, exitId)
+    }
+
+    private data class ConflictingPathsFixture(
+        val graph: TopologyGraph,
+        val approach1Id: EdgeId,
+        val path1Id: EdgeId,
+        val path2Id: EdgeId,
+        val exitId: EdgeId,
+    )
+
+    /** Two conflicting internal paths in the same green phase; path2 is pre-occupied. */
+    private fun conflictingPathsTopology(): ConflictingPathsFixture {
+        val approach1Id = EdgeId("approach1")
+        val path1Id = EdgeId("path1")
+        val path2Id = EdgeId("path2")
+        val exitId = EdgeId("exit")
+        val intId = IntersectionId(TilePos(5, 5))
+
+        val srcOutW = TopologyNode(NodeId("src_out_W"), IntersectionId(TilePos(0, 5)), CardinalDir.E, isInput = false)
+        val intInW = TopologyNode(NodeId("int_in_W"), intId, CardinalDir.W, isInput = true)
+        val intInN = TopologyNode(NodeId("int_in_N"), intId, CardinalDir.N, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E"), intId, CardinalDir.E, isInput = false)
+        val dstIn = TopologyNode(NodeId("dst_in"), IntersectionId(TilePos(10, 5)), CardinalDir.W, isInput = true)
+
+        val approach1 = TopologyEdge(approach1Id, srcOutW.id, intInW.id, 5, isIntersectionPath = false)
+        val p1edge = TopologyEdge(path1Id, intInW.id, intOutE.id, 3, isIntersectionPath = true)
+        val p2edge = TopologyEdge(path2Id, intInN.id, intOutE.id, 3, isIntersectionPath = true)
+        val exit = TopologyEdge(exitId, intOutE.id, dstIn.id, 5, isIntersectionPath = false)
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id),
+            internalPaths = setOf(path1Id, path2Id),
+            phases = listOf(SignalPhase("p0", setOf(path1Id, path2Id), 70)),
+            conflicts = setOf(path1Id to path2Id),
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        val graph = TopologyGraph(
+            nodes = mapOf(srcOutW.id to srcOutW, intInW.id to intInW, intInN.id to intInN, intOutE.id to intOutE, dstIn.id to dstIn),
+            edges = mapOf(approach1Id to approach1, path1Id to p1edge, path2Id to p2edge, exitId to exit),
+            intersections = mapOf(intId to intersection),
+            internalPathToIntersection = mapOf(path1Id to intId, path2Id to intId),
+        )
+        return ConflictingPathsFixture(graph, approach1Id, path1Id, path2Id, exitId)
+    }
 
     /** approach (5 cells) → internal path (3 cells, isIntersectionPath=true) → exit (5 cells). */
     private fun singleInternalPathTopology(): IntersectionTopologyFixture {
@@ -561,7 +700,9 @@ class VehicleMovementEngineTest {
 
                 var state = sessionWithCity(listOf(vehicle), config, city)
                 var arrived = false
-                for (tick in 1..800) {
+                // Budget 2000: signal-phase waits (up to 3×phaseDuration per intersection)
+                // add to base travel time, so 800 is no longer sufficient for worst-case routes.
+                for (tick in 1..2000) {
                     state = engine.tick(state, topology, random)
                     val v = state.vehicles.singleOrNull() ?: break
                     if (v.state is VehicleState.Parked) {
@@ -574,7 +715,7 @@ class VehicleMovementEngineTest {
                         break
                     }
                 }
-                assertTrue(arrived, "Vehicle from $sourceId to $destId never arrived within 800 ticks")
+                assertTrue(arrived, "Vehicle from $sourceId to $destId never arrived within 2000 ticks")
 
                 if (++scenariosRun >= 25) break@outer
             }

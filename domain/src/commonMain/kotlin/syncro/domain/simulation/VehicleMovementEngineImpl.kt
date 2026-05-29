@@ -3,9 +3,11 @@ package syncro.domain.simulation
 import kotlin.random.Random
 import syncro.domain.city.CellPos
 import syncro.domain.city.EdgeId
+import syncro.domain.city.IntersectionId
 import syncro.domain.city.TopologyGraph
 import syncro.domain.city.VehicleId
 import syncro.domain.persistence.SessionState
+import syncro.domain.traffic.IntersectionPhaseState
 import syncro.domain.vehicle.Vehicle
 import syncro.domain.vehicle.VehicleState
 
@@ -21,29 +23,74 @@ class VehicleMovementEngineImpl(
         // entrance cell. One tick visible as Moving at the entrance before removal from occupancy.
         val stateAfterArrivals = parkArrivals(state, topology)
 
-        val movingVehicles = stateAfterArrivals.vehicles.filter { it.state is VehicleState.Moving }
-        if (movingVehicles.isEmpty()) return stateAfterArrivals
+        // Advance signal phase counters for all intersections and persist in state.
+        val stateWithPhases = advanceIntersectionPhases(stateAfterArrivals, topology)
+
+        val movingVehicles = stateWithPhases.vehicles.filter { it.state is VehicleState.Moving }
+        if (movingVehicles.isEmpty()) return stateWithPhases
 
         // FR-007: cell occupancy snapshot from tick N-1; every NS decision reads only this map.
         val occupancy = HashSet<CellPos>(movingVehicles.size * 2)
         for (v in movingVehicles) occupancy += (v.state as VehicleState.Moving).position
 
+        // Collision matrix: set of intersection-path EdgeIds that currently have a vehicle on them.
+        val occupiedPaths = buildOccupiedIntersectionPaths(occupancy, topology)
+
         // Compute each vehicle's intended outcome (gap → NS rules → tentative new position).
         val intents = HashMap<VehicleId, MoveIntent>(movingVehicles.size * 2)
         for (v in movingVehicles) {
-            intents[v.id] = computeIntent(v, occupancy, topology, random)
+            intents[v.id] = computeIntent(v, occupancy, occupiedPaths, stateWithPhases.intersectionPhaseStates, topology, random)
         }
 
         // FR-006: output-node conflict resolution — when ≥ 2 vehicles target the same new CellPos,
         // the lowest VehicleId.value proceeds; the rest stay put with velocity = 0.
         val winners = resolveConflicts(intents)
 
-        val updated = stateAfterArrivals.vehicles.map { v ->
+        val updated = stateWithPhases.vehicles.map { v ->
             val intent = intents[v.id] ?: return@map v
             val moving = v.state as VehicleState.Moving
             if (v.id in winners) applyMove(v, moving, intent) else loseConflict(v, moving)
         }
-        return stateAfterArrivals.copy(vehicles = updated)
+        return stateWithPhases.copy(vehicles = updated)
+    }
+
+    /** Advance phase counters for every intersection in the topology by one tick. */
+    private fun advanceIntersectionPhases(
+        state: SessionState,
+        topology: TopologyGraph,
+    ): SessionState {
+        if (topology.intersections.isEmpty()) return state
+        val current = state.intersectionPhaseStates
+        val updated = buildMap<IntersectionId, IntersectionPhaseState> {
+            for ((id, intersection) in topology.intersections) {
+                val phases = intersection.phases
+                if (phases.isEmpty()) continue
+                val cs = current[id] ?: IntersectionPhaseState()
+                val newElapsed = cs.phaseElapsedTicks + 1
+                val phaseDuration = phases[cs.currentPhaseIndex].greenDurationTicks
+                if (newElapsed >= phaseDuration) {
+                    put(id, IntersectionPhaseState(
+                        currentPhaseIndex = (cs.currentPhaseIndex + 1) % phases.size,
+                        phaseElapsedTicks = 0,
+                    ))
+                } else {
+                    put(id, IntersectionPhaseState(cs.currentPhaseIndex, newElapsed))
+                }
+            }
+        }
+        return state.copy(intersectionPhaseStates = updated)
+    }
+
+    /** Returns the set of internal-path EdgeIds that currently have a vehicle on them. */
+    private fun buildOccupiedIntersectionPaths(
+        occupancy: Set<CellPos>,
+        topology: TopologyGraph,
+    ): Set<EdgeId> {
+        val result = HashSet<EdgeId>()
+        for (pos in occupancy) {
+            if (topology.edges[pos.edgeId]?.isIntersectionPath == true) result.add(pos.edgeId)
+        }
+        return result
     }
 
     /** Park any Moving vehicle already sitting on its destination entrance cell. */
@@ -64,12 +111,14 @@ class VehicleMovementEngineImpl(
     private fun computeIntent(
         vehicle: Vehicle,
         occupancy: Set<CellPos>,
+        occupiedPaths: Set<EdgeId>,
+        phaseStates: Map<IntersectionId, IntersectionPhaseState>,
         topology: TopologyGraph,
         random: Random,
     ): MoveIntent {
         val moving = vehicle.state as VehicleState.Moving
 
-        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology)
+        val gap = computeGap(moving, vehicle.currentDestination, occupancy, occupiedPaths, phaseStates, topology)
 
         var v = moving.velocity
         if (v < vMaxInt && gap > v) v++                                       // 1. Acceleration
@@ -134,6 +183,8 @@ class VehicleMovementEngineImpl(
         moving: VehicleState.Moving,
         destination: CellPos,
         occupancy: Set<CellPos>,
+        occupiedPaths: Set<EdgeId>,
+        phaseStates: Map<IntersectionId, IntersectionPhaseState>,
         topology: TopologyGraph,
     ): Int {
         val route = moving.remainingRoute
@@ -154,11 +205,10 @@ class VehicleMovementEngineImpl(
             val edgeId = route[edgeIdx]
             val edge = topology.edges[edgeId]!!
             val pos = CellPos(edgeId, cell)
-            // FR-004: intersection admission decision point — cell 0 of each internal path.
-            if (edge.isIntersectionPath && cell == 0) {
-                // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
-                // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
-                //       an already-accepted greenway in the same tick.
+            // FR-004: intersection admission at cell 0 of each internal path.
+            // Block entry if the signal phase is red or a conflicting path is occupied.
+            if (edge.isIntersectionPath && cell == 0 && !isPathAdmitted(edgeId, occupiedPaths, phaseStates, topology)) {
+                return gap
             }
             // Occupancy check must precede the destination check: a Moving vehicle already at
             // this cell blocks approach like any other obstacle. Checking destination first would
@@ -172,6 +222,36 @@ class VehicleMovementEngineImpl(
             cell++
         }
         return gap
+    }
+
+    /**
+     * Returns true if a vehicle may enter the given intersection-path edge at cell 0.
+     * Checks two conditions:
+     *   1. Signal phase: the path must be in the active (green) phase.
+     *   2. Collision matrix: no conflicting path may currently have a vehicle on it.
+     */
+    private fun isPathAdmitted(
+        edgeId: EdgeId,
+        occupiedPaths: Set<EdgeId>,
+        phaseStates: Map<IntersectionId, IntersectionPhaseState>,
+        topology: TopologyGraph,
+    ): Boolean {
+        val intersectionId = topology.internalPathToIntersection[edgeId]
+            ?: topology.intersections.entries.firstOrNull { edgeId in it.value.internalPaths }?.key
+            ?: return true
+        val intersection = topology.intersections[intersectionId] ?: return true
+        val phases = intersection.phases
+        if (phases.isEmpty()) return true
+
+        val phaseState = phaseStates[intersectionId] ?: IntersectionPhaseState()
+        val activePhase = phases.getOrNull(phaseState.currentPhaseIndex) ?: return true
+        if (edgeId !in activePhase.greenPaths) return false
+
+        for ((a, b) in intersection.conflicts) {
+            val other = if (a == edgeId) b else if (b == edgeId) a else continue
+            if (other in occupiedPaths) return false
+        }
+        return true
     }
 
     /** Advance [distance] cells forward from [start] along [route], crossing edges as needed. */

@@ -51,6 +51,9 @@ data class BalanceConfig(
     @Transient
     val typeWeightsByPhase: Map<DayPhase, Map<BuildingType, Float>> = defaultTypeWeights(),
 
+    // Signal phase duration (applies to all 4 phases when not overridden per intersection)
+    val defaultPhaseDurationTicks: Int = 70,
+
     // Cell counts for road-lane and intersection-path edges (balance tuning without code changes)
     val cellsRoadStraight: Int = 3,
     val cellsRoadTurnOuter: Int = 3,

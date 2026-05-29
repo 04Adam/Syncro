@@ -70,6 +70,8 @@ data class TopologyGraph(
     val entranceMap: Map<CellPos, BuildingId> = emptyMap(),
     // Inverse of entranceMap: per building, all arrival-detection cells.
     val buildingEntrancesMap: Map<BuildingId, List<CellPos>> = emptyMap(),
+    // Precomputed at construction: maps each internal-path EdgeId → its IntersectionId (O(1) lookup).
+    val internalPathToIntersection: Map<EdgeId, IntersectionId> = emptyMap(),
 )
 
 fun TopologyGraph.cellPosToTileLocation(pos: CellPos): TileLocation? = cellPosIndex[pos]
