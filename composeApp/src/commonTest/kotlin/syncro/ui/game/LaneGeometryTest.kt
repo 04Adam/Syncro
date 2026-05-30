@@ -299,12 +299,13 @@ class LaneGeometryTest {
 
     // T043: The ring segment of a roundabout edge has monotonically decreasing heading
     // (counterclockwise = decreasing angle in screen convention). Tested on the N-entry →
-    // E-exit path where the ring arc spans ~270° CCW.
+    // E-exit path where the ring arc spans 180° CCW (after PI/4 snap offsets on each side).
     @Test
     fun roundaboutRingSegmentHeadingIsMonotoneCCW() {
         // Roundabout at (2,2) with road stubs on N and E arms only (two-arm minimal layout).
-        // The N→E path traverses 270° CCW, keeping connectors to ~12% each and ring to ~76%,
-        // so sampling progressions 0.15–0.85 lies safely within the ring segment.
+        // N→E: natural arc 270°, snap offset PI/4 each side → 180° ring arc.
+        // Hermite connectors are ~21% of total path each; the ring occupies ~58%.
+        // Sampling 0.25–0.75 lies safely within the ring segment.
         val tiles = mapOf(
             TilePos(2, 0) to TileType.IntersectionX,
             TilePos(2, 1) to TileType.StraightV,
@@ -330,10 +331,9 @@ class LaneGeometryTest {
 
         // Sample 20 evenly spaced points across the middle of the path (skip connectors
         // near 0 and 1 where the Hermite transitions in/out of ring curvature).
-        // The ring arc spans the bulk of progression; strict monotonicity holds there.
         val samples = 20
         val headings = (0..samples).map { i ->
-            val prog = 0.15f + 0.70f * (i.toFloat() / samples)  // approx ring region
+            val prog = 0.25f + 0.50f * (i.toFloat() / samples)  // safe ring region
             geom.interpolate(prog).heading
         }
         for (i in 1 until headings.size) {

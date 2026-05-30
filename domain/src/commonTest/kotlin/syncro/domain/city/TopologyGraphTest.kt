@@ -99,19 +99,63 @@ class TopologyGraphTest {
         }
     }
 
+    // Roundabout internal path lengths must be proportional to the arc traversed on the ring.
+    // A vehicle going from arm A to the k-th available exit travels k quarter-circles.
+    // Fixed lengths 2/4/6/8 ensure that a vehicle on the longest path (U-turn) takes exactly
+    // 4× as many simulation ticks as a vehicle on the shortest path (first right exit)
+    // when both travel at the same cell-per-tick velocity — preventing artificial speed-up.
+    @Test
+    fun roundaboutInternalPathLengthsAreProportionalToArcLength() {
+        val roundaboutTiles = city.tiles.entries.filter { (_, t) -> t == TileType.Roundabout }
+        assertTrue(roundaboutTiles.isNotEmpty(), "Expected at least one Roundabout tile in city")
+
+        for ((pos, _) in roundaboutTiles) {
+            val intersection = assertNotNull(
+                topology.intersections[IntersectionId(pos)],
+                "Roundabout at $pos missing from topology",
+            )
+            // A 4-arm roundabout has 4×4=16 internal paths including U-turns.
+            assertEquals(16, intersection.internalPaths.size,
+                "Roundabout at $pos must have 16 internal paths (4 arms × 4 exits incl. U-turn)")
+
+            for (fromDir in intersection.inputs.keys) {
+                val expectedByToDir = mapOf(
+                    fromDir.rotate90CCW() to 2,  // first right exit: 1 quarter-circle
+                    fromDir.opposite()    to 4,  // second exit: 2 quarter-circles
+                    fromDir.rotate90CW()  to 6,  // third exit: 3 quarter-circles
+                    fromDir               to 8,  // U-turn: full circle
+                )
+                for ((toDir, expectedCells) in expectedByToDir) {
+                    val eid = EdgeId("${pos.col}_${pos.row}_${fromDir.name}_${toDir.name}")
+                    val edge = assertNotNull(
+                        topology.edges[eid],
+                        "Roundabout at $pos missing internal path $fromDir→$toDir",
+                    )
+                    assertEquals(expectedCells, edge.cellCount,
+                        "Roundabout path $fromDir→$toDir at $pos: expected $expectedCells cells " +
+                            "(${expectedCells / 2} quarter-circles), got ${edge.cellCount}")
+                }
+            }
+        }
+    }
+
     // FR-004: All 6 cell-count constants are sourced from BalanceConfig
 
     @Test
     fun internalPathCellCountsRespectBalanceConfig() {
-        // Use out-of-range values so any hardcoded fallback would be caught
+        // Use out-of-range values so any hardcoded fallback would be caught.
+        // Roundabout paths have fixed lengths (2,4,6,8) independent of BalanceConfig — exclude them.
         val customConfig = BalanceConfig(
             cellsInternalStraight = 5,
             cellsInternalRight = 6,
             cellsInternalLeft = 7,
         )
         val customTopology = TopologyBuilder(city.tiles, city.buildings, customConfig).build()
-        val internalPaths = customTopology.edges.values.filter { it.isIntersectionPath }
-        assertTrue(internalPaths.isNotEmpty(), "Expected internal path edges")
+        val roundaboutPathIds = roundaboutInternalPathIds(customTopology)
+        val internalPaths = customTopology.edges.values.filter {
+            it.isIntersectionPath && it.id !in roundaboutPathIds
+        }
+        assertTrue(internalPaths.isNotEmpty(), "Expected non-roundabout internal path edges")
         for (edge in internalPaths) {
             assertTrue(
                 edge.cellCount in setOf(5, 6, 7),
@@ -139,8 +183,12 @@ class TopologyGraphTest {
 
     @Test
     fun internalPathEdgeCellCountsAreWithinAllowedRange() {
-        val internalPaths = topology.edges.values.filter { it.isIntersectionPath }
-        assertTrue(internalPaths.isNotEmpty(), "Expected internal path edges")
+        // Roundabout paths have fixed lengths (2,4,6,8) — only check non-roundabout paths here.
+        val roundaboutPathIds = roundaboutInternalPathIds(topology)
+        val internalPaths = topology.edges.values.filter {
+            it.isIntersectionPath && it.id !in roundaboutPathIds
+        }
+        assertTrue(internalPaths.isNotEmpty(), "Expected non-roundabout internal path edges")
         for (edge in internalPaths) {
             assertTrue(
                 edge.cellCount in 3..4,
@@ -400,5 +448,64 @@ class TopologyGraphTest {
             elapsed.inWholeMilliseconds <= 130,
             "200 shortestPath calls took ${elapsed.inWholeMilliseconds}ms, must be ≤130ms",
         )
+    }
+
+    // Routing must use the direct N→E internal path (6 cells) for a N-arm→E-arm crossing,
+    // not a multi-hop path through shorter right-turn segments.  Without this guarantee a
+    // vehicle that should "turn left" on the roundabout would instead take the first right
+    // exit and leave via the wrong arm.
+    @Test
+    fun shortestPathThroughRoundaboutUsesDirectInternalPath() {
+        val (roundaboutPos, _) = city.tiles.entries
+            .first { (_, t) -> t == TileType.Roundabout }
+        val roundaboutIid = IntersectionId(roundaboutPos)
+        val roundabout = assertNotNull(topology.intersections[roundaboutIid])
+
+        // For every fromArm/toArm pair, the shortest path from a cell on the approach road
+        // to a cell on the exit road must route through the direct internal path — never
+        // through an alternative that chains multiple shorter round­about segments.
+        for (fromDir in roundabout.inputs.keys) {
+            for (toDir in roundabout.outputs.keys) {
+
+                val internalEdgeId = EdgeId(
+                    "${roundaboutPos.col}_${roundaboutPos.row}_${fromDir.name}_${toDir.name}"
+                )
+                val internalEdge = topology.edges[internalEdgeId] ?: continue
+
+                // Approach road: the road edge whose `to` node is the roundabout's fromDir input.
+                val approachEdge = topology.edges.values.firstOrNull { e ->
+                    !e.isIntersectionPath && e.to == roundabout.inputs[fromDir]
+                } ?: continue
+                // Exit road: the road edge whose `from` node is the roundabout's toDir output.
+                val exitEdge = topology.edges.values.firstOrNull { e ->
+                    !e.isIntersectionPath && e.from == roundabout.outputs[toDir]
+                } ?: continue
+
+                val source = CellPos(approachEdge.id, 0)
+                val dest   = CellPos(exitEdge.id, exitEdge.cellCount / 2)
+
+                val result = assertNotNull(
+                    topology.shortestPath(source, listOf(dest)),
+                    "shortestPath must find a route from $fromDir approach to $toDir exit"
+                )
+                assertTrue(
+                    internalEdgeId in result.route,
+                    "Route $fromDir→$toDir must go through ${internalEdgeId.value} " +
+                        "(${internalEdge.cellCount} cells), but route was: " +
+                        result.route.map { it.value }
+                )
+            }
+        }
+    }
+
+    private fun roundaboutInternalPathIds(graph: TopologyGraph): Set<EdgeId> {
+        val roundaboutIntersectionIds = city.tiles.entries
+            .filter { (_, t) -> t == TileType.Roundabout }
+            .map { (pos, _) -> IntersectionId(pos) }
+            .toSet()
+        return graph.intersections.values
+            .filter { it.id in roundaboutIntersectionIds }
+            .flatMap { it.internalPaths }
+            .toSet()
     }
 }
