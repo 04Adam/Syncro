@@ -396,6 +396,31 @@ class VehicleMovementEngineTest {
     }
 
     /**
+     * A vehicle at the exit cell (cell 2) of the priority path must still block the yielding
+     * vehicle from entering. Previously only entry and centre cells were checked; the car
+     * near the exit was invisible to the conflict check.
+     */
+    @Test
+    fun intersectionEntryBlockedByExitCellVehicle() {
+        val config = BalanceConfig(vMax = 5f, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val fix = intersectionLookLeftFixture()
+
+        // V1 (N arm, priority): at cell 2 — the last/exit cell of the 3-cell path_N.
+        val v1 = movingVehicle("v1", CellPos(fix.pathNId, 2), velocity = 1,
+            route = listOf(fix.pathNId, fix.exitNId))
+        // V2 (W arm, yields): at approach, trying to enter path_W.
+        val v2 = movingVehicle("v2", CellPos(fix.approachWId, 0), velocity = 1,
+            route = listOf(fix.approachWId, fix.pathWId, fix.exitWId))
+
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
+        assertEquals(fix.approachWId, v2After.position.edgeId,
+            "V2 (W arm) must not enter while V1 is still at exit cell of path_N")
+    }
+
+    /**
      * When the priority path's entry AND centre are both free, the yielding vehicle may enter.
      */
     @Test
@@ -795,15 +820,16 @@ class VehicleMovementEngineTest {
         val exitN    = TopologyEdge(exitNId, intOutS.id, dstN.id,   5, isIntersectionPath = false)
 
         // N arm is to W arm's left (W heading east, left = north).
-        // W-arm path yields to N-arm path: path_W entry blocked by path_N entry + path_N centre.
-        // Symmetric entry block: path_N entry also blocked by path_W entry (committed vehicle).
+        // W-arm path yields to N-arm path: path_W entry blocked by ALL cells of path_N.
+        // N entry blocked by W entry only (right-of-way: N waits only when W is at boundary).
         val centreN = CellPos(pathNId, 1)
         val entryN  = CellPos(pathNId, 0)
         val entryW  = CellPos(pathWId, 0)
         val centreW = CellPos(pathWId, 1)
+        val allPathNCells = (0 until 3).map { CellPos(pathNId, it) }
         val cellConflicts = mapOf(
-            entryW  to listOf(entryN, centreN),   // W yields to N (look left, priority)
-            entryN  to listOf(entryW),             // N blocked when W is already at entry
+            entryW  to allPathNCells,              // W yields to N: blocked by all cells of path_N
+            entryN  to listOf(entryW),             // N blocked when W is at entry
             centreW to listOf(centreN),            // mutual centre conflict
             centreN to listOf(centreW),
         )

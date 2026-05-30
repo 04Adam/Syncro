@@ -43,10 +43,12 @@ internal class TopologyBuilder(
     // Builds the cell conflict map for a regular intersection using the chord-crossing rule.
     // Two conflict classes per crossing path pair:
     //   Centre-cell: mutual block at the physical crossing point (floor(cellCount / 2)).
-    //   Entry-cell ("look left"): the yielding vehicle's cell 0 is blocked by the priority
-    //     vehicle's cell 0 and its centre cell. One-directional: the vehicle whose left
-    //     neighbour arm (CCW order) is the other from-arm must yield. This models the
-    //     right-hand traffic rule — yield to vehicles approaching from your left.
+    //   Entry-cell ("look left"): the yielding vehicle's cell 0 is blocked by ALL cells of
+    //     the priority path. This ensures a vehicle does not enter the intersection while any
+    //     cell of a conflicting path is occupied, regardless of where on that path the other
+    //     vehicle currently sits. The priority path's entry is only blocked by the yielding
+    //     path's entry (right-of-way: priority vehicle waits only when the yielding vehicle
+    //     is exactly at the boundary, not when it is already committed inside).
     private fun buildIntersectionCellConflicts(
         internalPaths: Set<EdgeId>,
         edges: Map<EdgeId, TopologyEdge>,
@@ -69,38 +71,31 @@ internal class TopologyBuilder(
                 result.getOrPut(centre1) { mutableListOf() }.add(centre2)
                 result.getOrPut(centre2) { mutableListOf() }.add(centre1)
 
-                // Entry-cell conflict: arm A is to arm B's left when armA == (armB - 1 + 4) % 4.
-                // B yields to A → B's entry (cell 0) is blocked by A's entry and A's centre.
                 val arm1 = armCCW[from1]!!
                 val arm2 = armCCW[from2]!!
                 val entry1 = CellPos(e1.id, 0)
                 val entry2 = CellPos(e2.id, 0)
-                // Entry-cell conflicts are symmetric at the "blocking" level:
-                // the yielding vehicle's entry is blocked by the priority vehicle's entry
-                // and centre. Additionally, the priority vehicle's entry is also blocked
-                // by the yielding vehicle's entry — so that a vehicle already at cell 0
-                // (committed to its path) prevents the other from entering as well.
-                // This avoids the "merging" visual where a straight vehicle enters alongside
-                // a left-turning vehicle that is already on the intersection.
+                val allCells1 = (0 until e1.cellCount).map { CellPos(e1.id, it) }
+                val allCells2 = (0 until e2.cellCount).map { CellPos(e2.id, it) }
                 when {
                     arm1 == (arm2 - 1 + 4) % 4 -> {
                         // arm1 is to arm2's left → path2 yields to path1
-                        result.getOrPut(entry2) { mutableListOf() }.also { it.add(entry1); it.add(centre1) }
+                        result.getOrPut(entry2) { mutableListOf() }.addAll(allCells1)
                         result.getOrPut(entry1) { mutableListOf() }.add(entry2)
                     }
                     arm2 == (arm1 - 1 + 4) % 4 -> {
                         // arm2 is to arm1's left → path1 yields to path2
-                        result.getOrPut(entry1) { mutableListOf() }.also { it.add(entry2); it.add(centre2) }
+                        result.getOrPut(entry1) { mutableListOf() }.addAll(allCells2)
                         result.getOrPut(entry2) { mutableListOf() }.add(entry1)
                     }
                     else -> {
-                        // Non-adjacent from-arms (shouldn't occur for chord-crossing conflicts).
+                        // Non-adjacent from-arms (opposite arms, e.g. N and S both turning to E).
                         // Fallback: lower CCW index has priority.
                         if (arm1 < arm2) {
-                            result.getOrPut(entry2) { mutableListOf() }.also { it.add(entry1); it.add(centre1) }
+                            result.getOrPut(entry2) { mutableListOf() }.addAll(allCells1)
                             result.getOrPut(entry1) { mutableListOf() }.add(entry2)
                         } else {
-                            result.getOrPut(entry1) { mutableListOf() }.also { it.add(entry2); it.add(centre2) }
+                            result.getOrPut(entry1) { mutableListOf() }.addAll(allCells2)
                             result.getOrPut(entry2) { mutableListOf() }.add(entry1)
                         }
                     }
