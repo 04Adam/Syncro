@@ -218,7 +218,6 @@ All ring paths always green. A single-phase intersection never advances: `PhaseS
 
 ```kotlin
 val defaultCycleLengthTicks: Int = 60,
-val minPhaseFractionFloor: Float = 0.05f,   // minimum split fraction per phase (prevents zero-duration phases)
 val goOnRedVelocityThreshold: Int = 2,
 val trafficCameraUpdateIntervalTicks: Int = 5,
 ```
@@ -249,6 +248,67 @@ sealed interface SignalTier {
     data object TrafficCamera : SignalTier
 }
 ```
+
+#### `Greenway` — undirected tree model
+
+The existing `implications: List<GreenwayImplication>` model encodes offset constraints but makes the
+structure implicit and rejects crossing greenways as conflicts. Replace with an explicit undirected
+tree structure:
+
+```kotlin
+// One undirected edge in the greenway tree: a road connection between two adjacent member intersections.
+// The edge is bidirectional in structure (both intersection sides are described), but the road
+// segments in the topology are directed — fromThroughPath covers one direction, toThroughPath the other.
+data class GreenwayEdge(
+    val from: IntersectionId,
+    val to: IntersectionId,          // unordered pair: {from, to} == {to, from} as a set
+    val fromThroughPath: EdgeId,     // internal edge at `from` for traffic flowing from→to
+    val toThroughPath: EdgeId,       // internal edge at `to` for traffic flowing to→from
+    val travelTicks: Int,            // road travel time in ticks; average of both directions rounded to nearest Int.
+                                     // Turn tiles are asymmetric (outer=3 cells, inner=2 cells), but using
+                                     // per-direction values would make the offset depend on BFS traversal order
+                                     // from the root, introducing a hidden directional bias. The average is a
+                                     // known, uniform approximation that is consistent regardless of root choice.
+)
+
+data class Greenway(
+    val id: GreenwayId,
+    val edges: Set<GreenwayEdge>,    // forms an undirected acyclic tree; validated at creation
+    val root: IntersectionId,        // the intersection whose cyclePhase is not changed when greenway is applied
+    val cycleLength: Int,
+)
+```
+
+`GreenwayImplication`, `GreenwayEdge`, and the old `members: List` are all removed from the model.
+
+**Why undirected tree (not directed list)**: a greenway's semantics are about coordinating cycles
+across intersections, not about specifying a direction of travel. A crossing of two corridors — one
+E-W and one N-S — produces a tree where both corridors share an intersection node. Rooting the
+combined tree at the shared intersection gives consistent `cyclePhase` offsets for all members
+simultaneously. A directed list would reject this as a conflict.
+
+**Root selection**: the root determines which intersection is the "phase origin" — its `cyclePhase`
+is unchanged, and all other members have their `cyclePhase` computed relative to it. For a simple
+path, the optimal root is the middle node (minimises the maximum cyclePhase drift for any member
+when `cycleLength` changes). For a tree, the root is the minimum-eccentricity node. For v1: the
+player's first-clicked intersection is the root; optimal-root selection is a future improvement.
+
+**Crossing greenways** (two previously separate greenways share an intersection): for v1, this is
+rejected as a conflict (`UserFeedback.GreenwayConflict`). Future feature: merge the two greenway
+trees at the shared node, recompute offsets from the new combined root.
+
+`IntersectionAutomation.GreenwayNode.phaseOffset: Int` is renamed to `travelTicksFromRoot: Int`
+(cumulative road travel time from the tree root to this intersection; computed by BFS over the
+greenway edge tree at creation time):
+
+```kotlin
+data class GreenwayNode(
+    val greenwayId: GreenwayId,
+    val travelTicksFromRoot: Int,   // cumulative travel ticks from root; used to recompute cyclePhase offset on cycleLength change
+) : IntersectionAutomation
+```
+
+These are `core_architecture.md` changes; see the change list at the end of this spec.
 
 #### `IntersectionControl`
 
@@ -425,8 +485,9 @@ return newState to output
 For single-phase intersections (`phases.size == 1`, split = `[1.0]`), `currentIdx` is always 0,
 `nextPhase = phases[0]` (same phase), and `nextPhaseIn = Int.MAX_VALUE` (never changes).
 
-The `minPhaseFractionFloor` constraint is enforced in `SplitProvider` before split reaches
-`PhaseScheduler` — see §4.
+Zero-duration phases (`split[i] = 0`) are valid. The `lastIndexWhere { boundaries[i] ≤ cyclePhase }`
+algorithm naturally skips zero-width boundary windows — `cyclePhase` never activates them. No
+minimum-fraction floor is applied anywhere.
 
 ---
 
@@ -445,8 +506,11 @@ interface SplitProvider {
 }
 ```
 
-Per intersection, `compute()` calls the appropriate tier-specific split function, then applies the
-`minPhaseFractionFloor` clamp before returning.
+Per intersection, `compute()` calls the appropriate tier-specific split function and returns the
+result directly — no floor is applied. Zero-split phases are valid and handled by `PhaseScheduler`.
+
+The only normalisation constraint: `split.sum() == 1.0` (renormalize if floating-point drift).
+If all raw split values are zero (no demand, equal-split fallback applies), return equal split.
 
 #### Per-tier split computation
 
@@ -454,21 +518,8 @@ Per intersection, `compute()` calls the appropriate tier-specific split function
 |---|---|---|
 | `ManualControl(activePhaseIndex = k)` | `Int.MAX_VALUE / 2` | all 0 except `split[k] = 1.0` |
 | `FixedTime(playerSplit)` | `control.cycleLength` | `playerSplit` if non-empty; else equal |
-| `InductiveLoop` | `control.cycleLength` | demand-proportional, binary demand |
-| `TrafficCamera` | `control.cycleLength` | demand-proportional, count demand (cached) |
-
-After computing raw split from any tier, apply the floor:
-
-```kotlin
-fun applyFloor(split: List<Float>, floor: Float): List<Float> {
-    val floored = split.map { it.coerceAtLeast(floor) }
-    val total = floored.sum()
-    return floored.map { it / total }
-}
-```
-
-`floor = config.minPhaseFractionFloor`. This guarantees no phase ever has zero allocation,
-preventing `cyclePhase` from jumping over a phase in a single tick when splits change rapidly.
+| `InductiveLoop` | `control.cycleLength` | demand-proportional, binary demand; 0 for zero-demand phases |
+| `TrafficCamera` | `control.cycleLength` | demand-proportional, count demand (cached); 0 for zero-demand phases |
 
 #### Demand computation and the fair-share attribution formula
 
@@ -617,6 +668,60 @@ the dominant movement is `Z→Y` (straight through) or `Y→Z`. The chord for `Y
 chord for `Z→Y` because X lies strictly between Z and Y on the CCW circle. Excluding `Y→X`
 eliminates the only real chord conflict in the phase; all remaining 3 paths are conflict-free.
 
+### Zero-duration phases in the cycle-position model
+
+With `split = [0, 0, 0.7, 0.3]` the cumulative boundaries are `[0, 0, 0, 0.7, 1.0]`. Phases 0 and
+1 have zero-width intervals `[0,0)`. For any `cyclePhase ≥ 0`, the `lastIndexWhere { boundaries[i] ≤ cyclePhase }`
+algorithm returns index 2 — phases 0 and 1 are skipped without any special-casing. This is why the
+floor is unnecessary: zero-width phases are structurally invisible to the cycle-position model.
+
+The only requirement: `split.sum() == 1.0`. As long as at least one phase has non-zero split, the
+model is well-defined.
+
+### Greenway structure and offset design
+
+#### Why an ordered path is the right structure
+
+A greenway's guarantee — "vehicles traveling at design speed find green at every intersection" — requires computing a travel-time offset from each intersection to the next. This requires a **well-defined ordering** (so "next" is unambiguous) and **acyclicity** (so offsets don't circularly depend on each other). This rules out general graphs. A directed linear chain or directed tree satisfies both requirements.
+
+Formally: a greenway is a **directed path** (for v1) or **directed tree** (for future). Vehicles traveling root→tail encounter green at each node. Directed trees allow branching (one road splits into two) but not merging (two roads converging would create contradictory offset requirements for the merge node).
+
+#### Why the implication model was insufficient
+
+The old `GreenwayImplication(triggerPath, consequentPath, tickOffset)` encoded *what* a greenway does (phase-offset constraints) without encoding *what it is* (an ordered path). This made topology validation, conflict detection, and offset recomputation hard. The new `members: List<GreenwayMember>` model makes the structure explicit; implications are derivable from it on demand.
+
+The `throughPath: EdgeId` per member is necessary because different intersection types have the through-direction at different phase indices. A T-intersection blocking the side road may have E→W in phase 0; an X-intersection has E→W also in phase 0; but a T-intersection blocking the north arm might have E→W in a different phase. Encoding the specific internal edge makes the offset formula independent of phase-index assumptions.
+
+#### cyclePhase offset derivation
+
+Let root be `m₀` with current `cyclePhase₀`. The through-phase for `m₀` has index `p₀`, which starts
+at cumulative boundary `B₀[p₀] = sum(split₀[0..p₀-1])`. A vehicle departs `m₀` when `cyclePhase₀ = B₀[p₀]`
+and arrives at member `mₖ` after `Tₖ` ticks (cumulative road travel from root). For `mₖ`'s through-phase
+`pₖ` to be active at arrival:
+
+```
+initial_cyclePhaseₖ = initial_cyclePhase₀ + Bₖ[pₖ] − B₀[p₀] − Tₖ / C    (mod 1)
+```
+
+**Special case (all same through-phase index, e.g. all X-intersections on E-W corridor):**
+`B[p] = 0` for all members → formula reduces to `initial_cyclePhaseₖ = initial_cyclePhase₀ − Tₖ/C (mod 1)`.
+
+**On `cycleLength` change**: since `Tₖ/C` changes, recompute all non-root `cyclePhase` values using
+stored `travelTicksFromRoot` and the new C. The action handler (`SetGreenwayCycleLength`) performs
+this recomputation in the app layer.
+
+**On split change** (InductiveLoop/TrafficCamera): `Bₖ[pₖ]` shifts as split changes, so the baked
+offset becomes approximate. This is intentional: the user specified "split is independent of
+greenways." Adaptive split trades greenway precision for cross-traffic efficiency. Vehicles may
+occasionally encounter a brief red; the greenway still significantly improves coordination versus
+no greenway.
+
+#### PhaseScheduler has no greenway awareness
+
+`PhaseScheduler` always uses `state.cyclePhase` as-is. All greenway coordination is performed by
+the app-layer action handlers that set `cyclePhase` when a greenway is created or its `cycleLength`
+changes. This keeps `PhaseScheduler` a pure, simple function of its inputs.
+
 ### Cycle-position robustness analysis
 
 The `cyclePhase` float advances by `1/cycleLength` per tick. Accumulated floating-point error
@@ -635,9 +740,10 @@ Update these sections when merging:
 3. **`SignalTier`**: `ManualControl` becomes `data class ManualControl(val activePhaseIndex: Int = 0)`. `FixedTime` drops `phaseDurationOverrides`, gains `playerSplit: List<Float>`. `InductiveLoop` and `TrafficCamera` become `data object`.
 4. **`SessionState`**: add `intersectionControl`, `signalOutput`, `phaseSchedulerState`.
 5. **Signal Control section**: update contract descriptions for all three new components. Add `IntersectionControl`, `SignalOutput`, `PhaseSchedulerState`, `CameraObservationState` type definitions.
-6. **Greenways section**: add that `Greenway.cycleLength` is authoritative; all members must have matching `IntersectionControl.cycleLength`; `DrawGreenway` resets all to `defaultCycleLengthTicks`.
-7. **Key invariants**: add "cycle-position model: `cyclePhase ∈ [0.0,1.0)` is independent of cycleLength and split changes"; "phases not a partition: every internal path in at least one phase."
-8. **`VehicleMovementEngine` constraints**: update signal-phase gating to read `state.signalOutput[id].currentPhase` instead of `TopologyIntersection.currentPhaseIndex`.
+6. **Greenways section**: replace `GreenwayImplication`/`implications` with `GreenwayMember`/`members` ordered list. Update `Greenway` contract. Clarify that `Greenway.cycleLength` is authoritative; `DrawGreenway` resets all members to `defaultCycleLengthTicks` and bakes `cyclePhase` offsets.
+7. **`IntersectionAutomation.GreenwayNode`**: rename `phaseOffset: Int` to `travelTicksFromRoot: Int`. Update semantics: "cumulative road travel time from greenway root to this intersection in ticks; immutable after creation."
+8. **Key invariants**: add "cycle-position model: `cyclePhase ∈ [0.0,1.0)` is independent of cycleLength and split changes — changing either requires no remapping of position"; "phases not a partition: every internal path in at least one phase"; "greenway cyclePhase invariant: for greenway member mₖ with root m₀, `cyclePhaseₖ = (cyclePhase₀ + Bₖ[pₖ] − B₀[p₀] − Tₖ/C) mod 1` holds at greenway creation and after any cycleLength change."
+9. **`VehicleMovementEngine` constraints**: update signal-phase gating to read `state.signalOutput[id].currentPhase` instead of `TopologyIntersection.currentPhaseIndex`.
 
 ---
 
@@ -753,9 +859,10 @@ assert(stateA == stateB && outA == outB)
 // For any tier, any vehicle distribution: abs(split.sum() - 1f) < 1e-5f
 ```
 
-**T-SP-005: minPhaseFractionFloor applied — no zero entries**
+**T-SP-005: Zero-split phases are preserved**
 ```kotlin
-// FixedTime(playerSplit=[1,0,0,0]). After floor: split[1..3] each ≈ minPhaseFractionFloor.
+// FixedTime(playerSplit=[1,0,0,0]). Output: split == [1f, 0f, 0f, 0f].
+// Phase 0 covers [0,1.0); phases 1–3 have zero-width intervals and are never activated.
 ```
 
 **T-SP-006: TrafficCamera caches demand; refreshes every trafficCameraUpdateIntervalTicks**
@@ -794,7 +901,7 @@ assert(stateA == stateB && outA == outB)
 
 ## Edge Cases
 
-- **All-zero demand**: `minPhaseFractionFloor` guarantees equal split; no freeze, no zero-duration phase.
+- **All-zero demand**: falls back to equal split; no freeze. Zero-duration phases (demand=0, split=0) are allowed for non-demand phases — `cyclePhase` simply skips them.
 - **ManualControl phase change**: split switches from `[0,…,1,…,0]` to `[0,…,0,…,1,…,0]` on the next tick after `PlayerAction.SetActivePhase`. `cyclePhase` is unchanged; `indexOfPhaseAt(cyclePhase, newBoundaries)` immediately returns the new active phase since the boundary for the newly selected phase covers `[0, 1.0)`.
 - **Split changes faster than one full cycle** (InductiveLoop/TrafficCamera every tick): `cyclePhase` advances monotonically; boundary boundaries move around it. The phase the position lands in is always well-defined by `indexOfPhaseAt`. No thrashing possible: once `cyclePhase` enters a phase's boundary window, it advances through it normally regardless of boundary shifts.
 - **Path in multiple phases**: a vehicle on the N→W approach counts toward demand for both phase 1 and phase 2 (fair-share). Both phases get half credit, which is correct — the path can be served in either.
@@ -811,8 +918,9 @@ assert(stateA == stateB && outA == outB)
 | Issue #19 (anticipatory braking) | `SignalOutput.nextPhaseIn` — VME checks if green arrives before vehicle |
 | Yellow lights | `nextPhaseIn ≤ yellowWindowTicks` — VME treats as yellow; no PhaseScheduler change |
 | Time counter rendering | `SignalOutput.nextPhaseIn` flows to UI unchanged |
-| Greenway phase offsets | `PhaseScheduler` applies `GreenwayNode.phaseOffset` to `cyclePhase` at init time; no change to `SignalPhase` or VME |
-| Player cycleLength sliders | `PlayerAction.SetCycleLength(intersectionId)` + `PlayerAction.SetGreenwayCycleLength(greenwayId)` |
+| Greenway cyclePhase offset baking | `DrawGreenway` action handler: compute `initial_cyclePhaseₖ = initial_cyclePhase₀ + Bₖ[pₖ] − B₀[p₀] − Tₖ/C` for each member; write to `PhaseSchedulerState.cyclePhase`. No change to PhaseScheduler. |
+| Greenway cycleLength change | `SetGreenwayCycleLength` action handler: recompute `cyclePhase` for all non-root members using stored `GreenwayNode.travelTicksFromRoot` and new C |
+| Player cycleLength sliders | `PlayerAction.SetCycleLength(intersectionId)` (standalone) + `PlayerAction.SetGreenwayCycleLength(greenwayId)` (propagates to all members) |
 | Player split slider (FixedTime) | `PlayerAction.SetFixedSplit(intersectionId, split)` → `SignalTier.FixedTime.playerSplit` |
 | ManualControl player toggle | `PlayerAction.SetActivePhase(intersectionId, phaseIndex)` → `SignalTier.ManualControl.activePhaseIndex` |
 
