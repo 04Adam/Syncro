@@ -140,12 +140,13 @@ data class TopologyEdge(
     val to: NodeId,
     val cellCount: Int,
     val isIntersectionPath: Boolean,
+    val maxVelocity: Int = Int.MAX_VALUE,  // per-edge NS velocity cap; Int.MAX_VALUE = no limit
 )
 ```
 
 ### Intersection Record
 
-**What**: Holds the structural and signal-control state of one intersection tile. Phase sets are hard-coded from tile type at construction and never change. Signal tier and automation fields describe how the active phase is selected and modified at runtime. **Why**: Separating intersection structure (phases, conflicts) from signal automation tier means the set of possible vehicle paths never changes — only which subset is currently green.
+**What**: Holds the structural and signal-control state of one intersection tile. Phase sets are hard-coded from tile type at construction and never change. Signal tier and automation fields describe how the active phase is selected and modified at runtime. **Why**: Separating intersection structure (phases, `cellConflicts`) from signal automation tier means the set of possible vehicle paths and their physical collision constraints never change — only which subset is currently green.
 
 ```kotlin
 data class TopologyIntersection(
@@ -153,14 +154,20 @@ data class TopologyIntersection(
     val inputs: Map<CardinalDir, NodeId>,
     val outputs: Map<CardinalDir, NodeId>,
     val internalPaths: Set<EdgeId>,
-    val phases: List<SignalPhase>,              // hard-coded by tile type; never changes
-    val conflicts: Set<Pair<EdgeId, EdgeId>>,   // pairs of mutually exclusive paths; empty for roundabouts
+    val phases: List<SignalPhase>,                        // hard-coded by tile type; never changes
+    val cellConflicts: Map<CellPos, List<CellPos>>,       // cell-level conflict map; built at construction; never changes
     val signalTier: SignalTier,
     val automations: Set<IntersectionAutomation>,
     val currentPhaseIndex: Int = 0,
     val phaseElapsedTicks: Int = 0,
 )
 ```
+
+**`cellConflicts` model**: Two construction strategies, both built by `TopologyBuilder` at graph construction time and never mutated afterwards:
+- **Regular intersections** (chord-crossing): two paths whose chords strictly cross on the 4-arm CCW circle are conflicting. Each crossing pair produces (a) a mutual centre-cell block at each path's `cellCount / 2` position, and (b) an asymmetric entry-cell "look-left" rule: the yielding vehicle's cell 0 is blocked by *all cells* of the priority path; the priority path's cell 0 is blocked only by the yielding path's cell 0.
+- **Roundabouts** (ring-segment): the ring is divided into 4 CCW segments of 2 cells each. Same-address cells mutually block each other. Additionally, the entry cell of segment `s` yields to the last cell of segment `s-1` (one-directional: ring vehicles are never blocked by entering vehicles to prevent circular deadlock).
+
+The `VehicleMovementEngine` checks `cellConflicts` for *every cell* of every internal path traversal — not only cell 0 — so a vehicle stuck mid-ring or at an exit position still blocks any conflicting entry.
 
 ### Rendering Position Lookup
 
@@ -644,7 +651,9 @@ interface VehicleMovementEngine {
 
 **Constraints**:
 - All vehicles' tick-N positions MUST be computed from tick-(N-1) state. No vehicle's final position may depend on another vehicle's tick-N movement (fully atomic pass).
-- Intersection admission in the current branch is NS cell-occupancy only. Signal-phase and conflict-matrix checks are NOT implemented yet; the code MUST contain a clearly marked TODO at every intersection admission decision point.
+- Intersection cell-conflict admission is implemented: before advancing into any cell of an internal path, the engine checks `TopologyIntersection.cellConflicts` for that `CellPos` and blocks the vehicle if any conflicting cell is currently occupied. The check applies to every cell of an internal path, not only cell 0.
+- Signal-phase gating and greenway conflict-matrix checks are NOT yet implemented; the code MUST retain clearly marked TODOs at those decision points inside `computeGap`.
+- Per-edge velocity cap: when the vehicle's route crosses into an edge with `maxVelocity < effectiveVMax`, `computeGap` returns `gap + newEdge.maxVelocity` early so the NS braking step decelerates the vehicle to the new limit before entry. The conflict check MUST run before this early return to prevent it from being bypassed.
 - When two vehicles from different internal paths target the same downstream cell in the same tick, exactly one proceeds (selected by deterministic round-robin on `VehicleId`); the other remains with velocity 0.
 - `stationaryTicks` MUST increment by 1 when a vehicle does not advance; MUST reset to 0 when a vehicle advances at least one cell.
 - A vehicle reaching its `currentDestination` entrance cell MUST transition to `Parked` in the same tick.
@@ -1092,9 +1101,10 @@ data class BalanceConfig(
     // Timing: one in-game day = ticksPerInGameDay NS ticks (480 ticks ÷ 2 ticks/sec = 240 real seconds = 4 minutes)
     val ticksPerInGameDay: Int = 480,
 
-    // NS model physics (global; per-edge overrides deferred to road-upgrade branch)
+    // NS physics globals; per-edge overrides applied at cell-transition time via TopologyEdge.maxVelocity.
     val vMax: Float = 5f,
     val dawdlingProbability: Float = 0.1f,
+    val vMaxRoundabout: Int = 1,              // speed cap on roundabout internal paths; 1 cell/tick gives exact arc-length proportionality
 
     // Cell counts per tile/path type (all six stored here; construction logic uses no magic numbers)
     val cellsRoadStraight: Int = 3,
