@@ -2,412 +2,829 @@
 
 **Branch**: `feat/traffic-lights`
 **Created**: 2026-05-31
+**Revised**: 2026-05-31
 **Status**: In progress
-**Scope**: Signal-phase simulation — `domain/` (primary), `app/` (`SimulationEngineImpl`).
+**Scope**: Domain-layer refactor of the entire signal-control architecture + activation of signal
+gating in VME. Touches `domain/` (primary) and `app/` (`SimulationEngineImpl`).
 
-## Implementation Progress
+> This is a substantial architectural refactor. The prior draft stored signal state in
+> `TopologyIntersection`, used phase duration inside `SignalPhase`, and limited X-intersections to
+> two phases. All three assumptions are dropped here.
+
+---
+
+## Implementation Sections
 
 | § | Description | Status |
 |---|---|---|
-| 1 | `TopologyBuilder` multi-phase construction + `TopologyIntersection` hint fields + `BalanceConfig` signal constants | ⬜ Pending |
-| 2 | `SignalController` — advance intersection phase state each tick | ⬜ Pending |
-| 3 | `VehicleMovementEngine` signal-phase gate + go-on-red rule | ⬜ Pending |
-| 4 | `SimulationEngineImpl` wiring — insert `SignalController` into tick pipeline | ⬜ Pending |
+| 1 | Structural cleanup: slim `TopologyIntersection`, slim `SignalPhase`, correct per-type phases | ⬜ Pending |
+| 2 | New `SessionState` fields: `IntersectionControl`, `SignalOutput`, `PhaseSchedulerState` | ⬜ Pending |
+| 3 | `PhaseScheduler` — cycle-position model, phase advancement, continuity | ⬜ Pending |
+| 4 | `SplitProvider` — demand→split computation per tier | ⬜ Pending |
+| 5 | `VehicleMovementEngine` — read `SignalOutput`; signal-phase gate + go-on-red | ⬜ Pending |
+| 6 | `SimulationEngineImpl` wiring — insert `SplitProvider` → `PhaseScheduler` into tick pipeline | ⬜ Pending |
 
-**Merge ordering constraint**: §1 → §2 → §4 → §3. §3 (gating) must be the last merge because it gates on `currentPhaseIndex` which stays 0 until §2+§4 are both live; merging §3 before §4 would permanently block E–W traffic on every X-intersection.
-
-§2 and §4 may be combined into a single PR (`domain` + `app` = 2 modules, within the PR constitution limit) to avoid an intermediate state where phases advance but nothing reads them.
+**Merge ordering**: §1 + §2 together (structural, no behavioural impact). §3 + §4 as a single PR
+(`domain/` only, two new components in one module). §6 merged before §5 — phases must advance
+before VME gates on them.
 
 ---
 
 ## Context
 
-Traffic lights exist in data (`SignalPhase`, `SignalTier`, `TopologyIntersection.currentPhaseIndex`) but do nothing. `TopologyBuilder` assigns every intersection one placeholder `SignalPhase` containing all internal paths with a hardcoded `greenDurationTicks = 70`. `VehicleMovementEngine.computeGap()` has two clearly-marked TODOs at the intersection-entry point (`cell == 0`) where phase-gating logic should go. Phase indices never advance.
+Traffic lights exist in data but do nothing. The prior spec activated them by storing
+`currentPhaseIndex` and `phaseElapsedTicks` inside `TopologyIntersection`. Three problems with
+that design:
 
-This branch activates the signal layer end-to-end — correct phase sets per tile type, a domain component that advances phase state each tick, and vehicle admission gated on the active phase — while leaving player controls, greenway coordination, yellow lights, and anticipatory braking as explicitly hooked future work.
+1. **Topology conflation** — `TopologyIntersection` mixed road geometry (which paths exist, how
+   they physically conflict) with mutable runtime signal state. The topology graph should be
+   purely structural and immutable after construction.
+2. **No cycleLength/split separation** — phase duration lived inside `SignalPhase.greenDurationTicks`,
+   making it impossible to change timing without touching the topology.
+3. **Wrong phase sets** — X-intersections had two phases; the correct model has four. T-intersections
+   had two phases; the correct model has three. Phases were also a strict partition (each internal
+   path in exactly one phase); the correct model allows a path to be green in multiple phases.
+
+This branch fixes all three by separating concerns into three independently operating components.
+
+---
+
+## Architecture: Three Independent Components
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ TopologyIntersection  (structural, immutable after City.create()) │
+│   id, inputs, outputs, internalPaths,                            │
+│   phases: List<SignalPhase>, cellConflicts                       │
+│                                                                   │
+│ SignalPhase  (comptime-defined per tile type; never changes)      │
+│   id: String, greenPaths: Set<EdgeId>  — nothing else            │
+└──────────────────────────────────────────────────────────────────┘
+           read-only
+              ↓
+┌──────────────────────────────────────────────────────────────────┐
+│ SplitProvider  (domain, stateless except TrafficCamera cache)     │
+│   Input: IntersectionControl + live vehicle positions            │
+│   Output: (cycleLength: Int, split: List<Float>) per intersection│
+│   — one value per phase; split.sum() == 1.0                      │
+└──────────────────────────────────────────────────────────────────┘
+              ↓
+┌──────────────────────────────────────────────────────────────────┐
+│ PhaseScheduler  (domain, reads/writes PhaseSchedulerState)        │
+│   Input: cycleLength, split, PhaseSchedulerState                 │
+│   Output: new PhaseSchedulerState + SignalOutput                 │
+│                                                                   │
+│ SignalOutput  (VME-facing; one per intersection in SessionState)  │
+│   currentPhase: SignalPhase  — direct reference, stable          │
+│   nextPhase: SignalPhase?    — hint only; may be stale           │
+│   nextPhaseIn: Int           — hint only; may be stale           │
+└──────────────────────────────────────────────────────────────────┘
+              ↓
+┌──────────────────────────────────────────────────────────────────┐
+│ VehicleMovementEngine                                             │
+│   Reads SignalOutput.currentPhase; gates at cell 0               │
+│   Never reads nextPhase or nextPhaseIn (future features only)    │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+The three components share **no mutable state** with each other. All state lives in `SessionState`
+as maps keyed by `IntersectionId`.
 
 ---
 
 ## Delta: What Changes
 
-### § 1 — TopologyBuilder multi-phase construction
+### § 1 — Structural cleanup
 
-**Files**: `domain/.../city/TopologyBuilder.kt`, `domain/.../city/Topology.kt`, `domain/.../simulation/BalanceConfig.kt`
+**Files**: `domain/.../city/Topology.kt`, `domain/.../traffic/SignalPhase.kt`,
+`domain/.../city/TopologyBuilder.kt`, `domain/.../simulation/BalanceConfig.kt`
 
-Replace the stub single-phase block in `TopologyBuilder.build()` (currently lines 217–226) with correct per-type phase construction. The three types follow different rules.
-
-#### IntersectionX — 2 phases
-
-| Phase | id suffix | `greenPaths` |
-|---|---|---|
-| NS | `"_ns"` | all internal edges whose `from` node has `direction ∈ {N, S}` |
-| EW | `"_ew"` | all internal edges whose `from` node has `direction ∈ {E, W}` |
-
-Validity: by the chord-crossing rule in `pathsConflict()`, two NS-input paths share an arm or form the same chord and never alternate strictly around the 4-arm CCW circle. Cross-axis paths (e.g. N→E vs W→S) do alternate, confirming the two phases are the maximally-non-conflicting partition. Turns and right-turns within a phase that land at the same output node are handled by `cellConflicts`, not by signal phases.
-
-Default durations: each phase gets `config.defaultCycleLengthTicks / 2` ticks.
-
-#### IntersectionT — 2 phases
-
-The through axis is the pair of arms directly opposite each other on the full 4-arm circle:
-
-| `missingArm` | Through axis | Through phase `greenPaths` | Junction phase `greenPaths` |
-|---|---|---|---|
-| N or S | E ↔ W | internal edges with `from.direction ∈ {E, W}` and `to.direction` = opposite arm | all remaining internal edges |
-| E or W | N ↔ S | internal edges with `from.direction ∈ {N, S}` and `to.direction` = opposite arm | all remaining internal edges |
-
-Through phase: straight-through traffic on the major axis only. Junction phase: all turns, all paths involving the minor arm.
-
-Default durations: through phase = `config.defaultCycleLengthTicks * config.defaultThroughPhaseFraction` ticks; junction = remainder.
-
-#### Roundabout — 1 phase
-
-`SignalPhase(id = "<col>_<row>_ring", greenPaths = internalPaths, greenDurationTicks = Int.MAX_VALUE / 2)`. All ring paths always green. `SignalController` is a no-op for roundabouts.
-
-#### `TopologyIntersection` additions
-
-Add three fields to `TopologyIntersection` in `Topology.kt`:
+#### `SignalPhase` — structural minimum only
 
 ```kotlin
-data class TopologyIntersection(
-    // ... existing fields unchanged ...
-    val currentPhaseIndex: Int = 0,
-    val phaseElapsedTicks: Int = 0,
-    // New:
-    val nextPhaseIndex: Int = 0,           // hint only — consumers must tolerate stale values
-    val nextPhaseIn: Int = Int.MAX_VALUE,  // hint only — ticks until current phase ends
-    val cachedDemand: List<Float> = emptyList(), // TrafficCamera: last computed demand per phase
+// Before
+data class SignalPhase(
+    val id: String,
+    val greenPaths: Set<EdgeId>,
+    val greenDurationTicks: Int,    // ← REMOVED
+    val phaseOffset: Int = 0,       // ← REMOVED
+)
+
+// After
+data class SignalPhase(
+    val id: String,
+    val greenPaths: Set<EdgeId>,
 )
 ```
 
-`nextPhaseIndex` and `nextPhaseIn` are **hints**. `VehicleMovementEngine` MUST NOT use them for admission decisions. They exist for future features (yellow lights, time counters, anticipatory braking via #19).
+Duration is now `cycleLength × split[i]`. Phase offsets for greenways are managed by
+`PhaseScheduler`, not stored in `SignalPhase`.
+
+#### `TopologyIntersection` — purely structural
+
+```kotlin
+data class TopologyIntersection(
+    val id: IntersectionId,
+    val inputs: Map<CardinalDir, NodeId>,
+    val outputs: Map<CardinalDir, NodeId>,
+    val internalPaths: Set<EdgeId>,
+    val phases: List<SignalPhase>,                    // comptime-defined by tile type; never changes
+    val cellConflicts: Map<CellPos, List<CellPos>>,   // built at construction; never changes
+    // REMOVED: signalTier       → moves to SessionState.intersectionControl
+    // REMOVED: automations      → moves to SessionState.intersectionControl
+    // REMOVED: currentPhaseIndex → moves to SessionState.phaseSchedulerState
+    // REMOVED: phaseElapsedTicks → moves to SessionState.phaseSchedulerState
+)
+```
+
+#### Phase set definitions per tile type
+
+**Invariants**: phases are NOT a strict partition. A path MAY appear in multiple phases (it is
+green whenever any of those phases is active). Every internal path MUST appear in at least one
+phase (coverage invariant). No two paths within one phase may have crossing chords on the
+4-arm CCW circle (N=0, W=1, S=2, E=3).
+
+##### `IntersectionX` — 4 phases, 12 internal paths
+
+| # | Path | | # | Path | | # | Path |
+|---|------|---|---|------|---|---|------|
+| 1 | N→W | | 5 | W→E | | 9  | S→E |
+| 2 | N→S | | 6 | W→S | | 10 | E→S |
+| 3 | N→E | | 7 | S→W | | 11 | E→W |
+| 4 | W→N | | 8 | S→N | | 12 | E→N |
+
+| Phase | id suffix | greenPaths | Blocked inputs |
+|---|---|---|---|
+| 0 | `"_p0"` | W→E, W→S, E→W, E→N | N and S inputs wait |
+| 1 | `"_p1"` | N→W, N→S, S→N, S→E | W and E inputs wait |
+| 2 | `"_p2"` | W→N, E→S, S→E, N→W | Secondary crossing phase |
+| 3 | `"_p3"` | W→S, S→W, E→N, N→E | Secondary crossing phase |
+
+Coverage (every path appears in at least one phase):
+
+| Path | Phases | | Path | Phases |
+|---|---|---|---|---|
+| N→W | 1, 2 | | S→W | 3 |
+| N→S | 1 | | S→N | 1 |
+| N→E | 3 | | S→E | 1, 2 |
+| W→N | 2 | | E→S | 2 |
+| W→E | 0 | | E→W | 0 |
+| W→S | 0, 3 | | E→N | 0, 3 |
+
+Phases 2 and 3 are confirmed non-conflicting: for every pair of paths in phase 2
+({W→N, E→S, S→E, N→W}), both chord endpoints fall on the same CCW arc — they don't alternate,
+so no chord crossing. Phase 3 ({W→S, S→W, E→N, N→E}) passes the same check. See Research
+section for the full proof.
+
+##### `IntersectionT` — 3 phases, 6 internal paths
+
+Construction rule for any `missingArm` — deterministic from the arm set:
+
+1. Let `{A, B, C}` be the three present arms in CCW order on the N=0,W=1,S=2,E=3 circle.
+2. For phase `i` blocking input arm `Xᵢ`, let `Y` = the present arm immediately CCW-after `Xᵢ`:
+   - `greenPaths` = all paths from the two non-blocked arms, **except** the path `Y→Xᵢ` (the
+     path from the CCW-next arm into the blocked arm's output direction).
+   - This excluded path is the one that crosses the dominant straight-through movement in the phase.
+
+Concrete example for `missingArm = N` (present CCW order: W=1, S=2, E=3):
+
+| Phase | id suffix | Blocked input | greenPaths | Excluded path |
+|---|---|---|---|---|
+| 0 | `"_p0"` | S | W→E, E→W, W→S | E→S (CCW-next of S is E) |
+| 1 | `"_p1"` | W | E→W, E→S, S→E | S→W (CCW-next of W is S) |
+| 2 | `"_p2"` | E | S→E, S→W, W→S | W→E (CCW-next of E is W) |
+
+Coverage for `missingArm = N`:
+
+| Path | Phases | | Path | Phases |
+|---|---|---|---|---|
+| W→E | 0 | | S→W | 2 |
+| W→S | 0, 2 | | S→E | 1, 2 |
+| E→W | 0, 1 | | E→S | 1 |
+
+`TopologyBuilder` derives phases algorithmically from the present-arm set; no hardcoded tables
+per `missingArm` variant.
+
+##### `Roundabout` — 1 phase
+
+```kotlin
+SignalPhase(id = "${col}_${row}_ring", greenPaths = internalPaths)
+```
+
+All ring paths always green. A single-phase intersection never advances: `PhaseScheduler` with a
+`1.0`-split single phase holds `cyclePhase` in `[0, 1.0)` forever.
 
 #### `BalanceConfig` additions
 
 ```kotlin
-val defaultCycleLengthTicks: Int = 60,         // 60 ticks ≈ 30 real seconds at 2 ticks/sec
-val defaultThroughPhaseFraction: Float = 0.6f,  // T-intersection through phase share
-val trafficCameraUpdateIntervalTicks: Int = 5,  // ticks between TrafficCamera split recalculation
-val minPhaseHoldTicks: Int = 5,                // minimum ticks before InductiveLoop may skip
-val goOnRedVelocityThreshold: Int = 2,         // velocity − gap threshold for go-on-red
+val defaultCycleLengthTicks: Int = 60,
+val minPhaseFractionFloor: Float = 0.05f,   // minimum split fraction per phase (prevents zero-duration phases)
+val goOnRedVelocityThreshold: Int = 2,
+val trafficCameraUpdateIntervalTicks: Int = 5,
 ```
 
-**Behavioural impact of §1**: none. Phase sets exist in `TopologyGraph` and the hint fields default to 0/MAX_VALUE, but nothing reads or advances them yet.
+**Behavioural impact of §1**: none — topology carries correct phases, nothing reads or uses them.
 
 ---
 
-### § 2 — SignalController
+### § 2 — New `SessionState` fields
 
-**Files**: `domain/.../traffic/SignalController.kt` (new), `domain/.../traffic/SignalControllerImpl.kt` (new)
+**Files**: `domain/.../simulation/SessionState.kt`, `domain/.../traffic/IntersectionControl.kt` (new),
+`domain/.../traffic/SignalOutput.kt` (new), `domain/.../traffic/PhaseSchedulerState.kt` (new)
 
-New stateless domain component that advances all intersection signal states by one tick. All persistent state lives in `SessionState` via `TopologyIntersection.currentPhaseIndex` and `phaseElapsedTicks`; `SignalController` itself holds no mutable fields.
+#### `SignalTier` — updated
+
+`phaseDurationOverrides` is removed from all tiers. ManualControl carries the active phase index.
+FixedTime carries the player-configured split ratios.
 
 ```kotlin
-interface SignalController {
-    // Pure: same SessionState + TopologyGraph → same output.
-    fun tick(state: SessionState, topology: TopologyGraph): SessionState
+sealed interface SignalTier {
+    // Player-selected active phase. SplitProvider generates split=[0,...,1,...,0] for activePhaseIndex.
+    data class ManualControl(val activePhaseIndex: Int = 0) : SignalTier
+    // Automatic cycling. split derived from playerSplit (empty = equal split).
+    data class FixedTime(val playerSplit: List<Float> = emptyList()) : SignalTier
+    // Automatic; split derived from binary demand (any vehicle on approach = 1; none = 0).
+    data object InductiveLoop : SignalTier
+    // Automatic; split derived from measured vehicle counts per approach road.
+    data object TrafficCamera : SignalTier
 }
 ```
 
-**Algorithm** (per intersection, per tick):
+#### `IntersectionControl`
 
-```
-phaseIdx = intersection.currentPhaseIndex
-elapsed  = intersection.phaseElapsedTicks
-
-if tier is ManualControl or Roundabout → no-op (return intersection unchanged)
-
-phaseDuration = computePhaseDuration(intersection, phaseIdx, state)
-
-if elapsed >= phaseDuration:
-    newPhaseIdx = (phaseIdx + 1) % phases.size
-    // For InductiveLoop: keep advancing if newPhase has no demand AND we're past minPhaseHoldTicks
-    newElapsed  = 0
-else:
-    newPhaseIdx = phaseIdx
-    newElapsed  = elapsed + 1
-
-nextPhaseIn = phaseDuration - newElapsed
-nextPhaseIdx = (newPhaseIdx + 1) % phases.size
-
-return intersection.copy(
-    currentPhaseIndex = newPhaseIdx,
-    phaseElapsedTicks = newElapsed,
-    nextPhaseIndex = nextPhaseIdx,
-    nextPhaseIn = nextPhaseIn,
-    cachedDemand = updatedDemandIfCamera,
+```kotlin
+data class IntersectionControl(
+    val signalTier: SignalTier,
+    val automations: Set<IntersectionAutomation>,
+    val cycleLength: Int,   // player-configured cycle length; for greenway members, must equal Greenway.cycleLength
 )
 ```
 
-**`computePhaseDuration` per tier**:
+Roundabout intersections always have `ManualControl(activePhaseIndex = 0)` and `cycleLength = Int.MAX_VALUE / 2`.
+The SignalTier for roundabouts is never changed by player actions.
 
-| Tier | Phase duration |
-|---|---|
-| FixedTime | `phaseDurationOverrides[phase.id] ?: phase.greenDurationTicks` |
-| InductiveLoop | `split[phaseIdx] * config.defaultCycleLengthTicks`, clamped to `[minPhaseHoldTicks, defaultCycleLengthTicks]`; split recomputed every tick from vehicle presence |
-| TrafficCamera | same formula; split recomputed only every `trafficCameraUpdateIntervalTicks` ticks using `cachedDemand`; demand refreshed at tick boundaries |
+**City growth lifecycle**: when `CityGenerator.generateExpansion()` adds new intersection tiles,
+`SimulationEngineImpl` initialises new entries in `intersectionControl`, `signalOutput`, and
+`phaseSchedulerState` for those `IntersectionId`s, using defaults (`ManualControl`,
+`defaultCycleLengthTicks`). Existing intersection entries are preserved unchanged — player
+upgrades and configurations survive nightly expansions. If an expansion ever removes an
+intersection (future feature), its entry is deleted from all three maps, and any greenway
+containing it is dissolved before removal.
 
-**Demand computation** (InductiveLoop and TrafficCamera):
+#### `SignalOutput`
 
-For each phase of the intersection:
-1. Collect `from` nodes of all edges in `phase.greenPaths`.
-2. Find all road-lane edges in `topology.edges` whose `to` node is in that set (the approach roads for this phase).
-3. Count `Moving` vehicles in `state.vehicles` whose `position.edgeId` is one of those approach edges.
-4. InductiveLoop: `demand[phase] = if (count > 0) 1f else 0f`.
-5. TrafficCamera: `demand[phase] = count.toFloat()`.
-
-Normalise: `split[i] = demand[i] / demand.sum()`. If `demand.sum() == 0f`, fall back to equal split.
-
-**Continuity on demand change**: when split changes mid-phase, clamp remaining duration to prevent thrashing:
+```kotlin
+// The VME-facing signal data for one intersection. Produced by PhaseScheduler each tick.
+data class SignalOutput(
+    val currentPhase: SignalPhase,   // direct reference to TopologyIntersection.phases[i]; stable for City lifetime
+    val nextPhase: SignalPhase?,     // hint only; VME MUST NOT use for admission decisions
+    val nextPhaseIn: Int,            // hint only; ticks until current phase ends (approximate)
+)
 ```
-remainingTicks = max(config.minPhaseHoldTicks, newPhaseDuration - elapsed)
-```
-The phase is held for at least `minPhaseHoldTicks` even if demand drops to zero.
 
-**Behavioural impact of §2 alone** (before §4 wires it in): phases advance in `SignalControllerImpl` but the call is not yet inserted into `SimulationEngineImpl.tick()`. No behavioural change.
+`currentPhase` is a reference to one of `TopologyIntersection.phases`. On serialisation, store
+`currentPhase.id`; on load resolve via `intersection.phases.first { it.id == savedId }`.
+
+#### `PhaseSchedulerState`
+
+```kotlin
+// Internal state of the phase cycle for one intersection.
+data class PhaseSchedulerState(
+    val cyclePhase: Float,                // normalised position in [0.0, 1.0); see §3 for semantics
+    val cameraState: CameraObservationState = CameraObservationState(),
+)
+
+// Only meaningful for TrafficCamera tier intersections; ignored for all others.
+data class CameraObservationState(
+    val cachedPhaseDemand: List<Float> = emptyList(),
+    val ticksSinceUpdate: Int = 0,
+)
+```
+
+#### `SessionState` additions
+
+```kotlin
+data class SessionState(
+    // ... existing fields unchanged ...
+    val intersectionControl: Map<IntersectionId, IntersectionControl>,
+    val signalOutput: Map<IntersectionId, SignalOutput>,
+    val phaseSchedulerState: Map<IntersectionId, PhaseSchedulerState>,
+)
+```
+
+**Initialisation** at city creation:
+- `intersectionControl`: `ManualControl(0)` + `defaultCycleLengthTicks` for every intersection.
+- `signalOutput`: `currentPhase = phases[0]`, `nextPhase = phases.getOrNull(1)`, `nextPhaseIn = Int.MAX_VALUE`.
+- `phaseSchedulerState`: `cyclePhase = 0f`, `cameraState = CameraObservationState()`.
+
+**Behavioural impact of §2**: none — fields default to phase 0 and nothing advances them.
+
+#### `Greenway` — add cycleLength constraint
+
+The existing `Greenway.cycleLength` field is now the **single authoritative source** for the
+cycle length of all member intersections. All greenway members must satisfy
+`intersectionControl[id].cycleLength == greenway.cycleLength` at all times.
+
+When `DrawGreenway` executes, all member intersections are reset to `config.defaultCycleLengthTicks`
+(regardless of their individual current values). The player then adjusts the shared value via a
+per-greenway slider (future `PlayerAction.SetGreenwayCycleLength`). Non-greenway intersections
+use their own `IntersectionControl.cycleLength`, adjusted via `PlayerAction.SetCycleLength`
+(out of scope for this branch).
 
 ---
 
-### § 3 — VehicleMovementEngine signal-phase gate + go-on-red
+### § 3 — `PhaseScheduler`
 
-**File**: `domain/.../simulation/VehicleMovementEngineImpl.kt`
-
-Fill the first TODO in `computeGap()` at `cell == 0` of an internal path (`// TODO: signal-phase check (signalisation branch)`):
+**Files**: `domain/.../traffic/PhaseScheduler.kt` (new), `domain/.../traffic/PhaseSchedulerImpl.kt` (new)
 
 ```kotlin
-if (cell == 0) {
-    val iid = topology.nodes[edge.from]?.intersectionId
-    val intersection = iid?.let { topology.intersections[it] }
-    if (intersection != null) {
-        val currentPhase = intersection.phases.getOrNull(intersection.currentPhaseIndex)
-        if (currentPhase != null && edgeId !in currentPhase.greenPaths) {
-            // Red light. Apply go-on-red exception if vehicle is committed.
-            if (moving.velocity - gap < config.goOnRedVelocityThreshold) {
-                return gap  // vehicle stops before cell 0
-            }
-            // else: vehicle is physically committed — fall through and enter anyway
-        }
-    }
-
-    // TODO: greenway conflict-matrix check — implement in greenway branch.
+interface PhaseScheduler {
+    // Pure: same inputs → same output.
+    fun tick(
+        intersection: TopologyIntersection,
+        cycleLength: Int,
+        split: List<Float>,              // split[i] ∈ [0,1]; split.sum() == 1.0; one entry per phase
+        state: PhaseSchedulerState,
+    ): Pair<PhaseSchedulerState, SignalOutput>
 }
 ```
 
-**Go-on-red rule**: `velocity − gap_to_red ≥ config.goOnRedVelocityThreshold` means the vehicle cannot stop in time and enters despite the red phase. Default threshold = 2 (a vehicle at velocity 3 with gap 1 to the stopline enters; at velocity 2 with gap 1 it stops). The threshold is in `BalanceConfig` for tuning.
+`PhaseScheduler` does not receive `IntersectionControl`. It only cares about
+`(cycleLength, split, state)`. The tier-specific logic lives entirely in `SplitProvider`.
 
-The gate applies **only at `cell == 0`**. Vehicles already inside (cell ≥ 1) are unaffected; their movement is governed by `cellConflicts` alone, as before.
+#### The cycle-position model
 
-**Behavioural impact of §3** (assuming §1 + §2 + §4 are already merged): vehicles now stop at red lights and pass on green. Queues form on approach roads. Go-on-red produces occasional committed vehicles passing through a late-turning red.
+The key insight: instead of counting elapsed ticks in the current phase (`ticksInPhase`), store
+a **normalised position in the whole cycle** (`cyclePhase ∈ [0.0, 1.0)`). Phase boundaries are
+cumulative split sums. The current phase is whichever boundary interval `cyclePhase` falls in.
 
-The second TODO (`// TODO: conflict-matrix check`) remains a stub with its existing comment.
+```
+phase boundaries:
+  boundary[0] = 0.0
+  boundary[i+1] = boundary[i] + split[i]
+  (boundary[phases.size] == 1.0 by construction)
+
+currentPhaseIdx = last i such that cyclePhase >= boundary[i]
+```
+
+**`cyclePhase` advances by `1 / cycleLength` each tick**, wrapping at 1.0:
+
+```
+newCyclePhase = (cyclePhase + 1f / cycleLength) % 1f
+```
+
+**Why this is robust to mid-tick changes in either parameter:**
+
+- *split changes*: `cyclePhase` is unchanged. The boundary computation uses the new split, so the
+  active phase is immediately re-derived from the current position. No remapping needed. If the
+  new split allocates zero to the current phase, `cyclePhase` is already past that boundary and
+  the next phase becomes active on this tick.
+- *cycleLength changes*: `cyclePhase` is a fraction — it is already scale-independent. A change
+  from 60 to 120 ticks does not shift the normalised position at all. The only effect is that
+  each subsequent tick advances `cyclePhase` by a smaller amount (`1/120` instead of `1/60`).
+  The phase the player was in remains active; the remaining time within it doubles. This is the
+  natural "continuation" behaviour.
+
+Both of these properties hold simultaneously. Continuous split changes (as in `InductiveLoop` and
+`TrafficCamera`) produce smooth, non-oscillating phase selection because the position marches
+forward monotonically regardless of how the boundaries move around it.
+
+#### `nextPhaseIn` computation
+
+```kotlin
+val nextBoundary = cumulativeSplitBoundaries[currentPhaseIdx + 1]  // boundary where current phase ends
+val fractionalRemaining = nextBoundary - cyclePhase
+val nextPhaseIn = (fractionalRemaining * cycleLength).roundToInt().coerceAtLeast(0)
+```
+
+#### Full tick algorithm
+
+```
+phases = intersection.phases
+newCyclePhase = (state.cyclePhase + 1f / cycleLength) % 1f
+
+boundaries = cumulativeSplitBoundaries(split)   // [0.0, s0, s0+s1, ..., 1.0]
+currentIdx = indexOfPhaseAt(newCyclePhase, boundaries)
+nextIdx = (currentIdx + 1) % phases.size
+
+nextBoundary = boundaries[currentIdx + 1]
+nextPhaseIn = round((nextBoundary - newCyclePhase) * cycleLength).coerceAtLeast(0)
+
+newState = PhaseSchedulerState(
+    cyclePhase = newCyclePhase,
+    cameraState = unchanged  // SplitProvider manages this; PhaseScheduler passes it through
+)
+output = SignalOutput(
+    currentPhase = phases[currentIdx],
+    nextPhase    = phases[nextIdx],
+    nextPhaseIn  = nextPhaseIn,
+)
+return newState to output
+```
+
+For single-phase intersections (`phases.size == 1`, split = `[1.0]`), `currentIdx` is always 0,
+`nextPhase = phases[0]` (same phase), and `nextPhaseIn = Int.MAX_VALUE` (never changes).
+
+The `minPhaseFractionFloor` constraint is enforced in `SplitProvider` before split reaches
+`PhaseScheduler` — see §4.
 
 ---
 
-### § 4 — SimulationEngineImpl wiring
+### § 4 — `SplitProvider`
+
+**Files**: `domain/.../traffic/SplitProvider.kt` (new), `domain/.../traffic/SplitProviderImpl.kt` (new)
+
+```kotlin
+interface SplitProvider {
+    // Stateless except for TrafficCamera cache, which is read from and written to PhaseSchedulerState.
+    // Returns (cycleLength, split, updatedCameraState) for each intersection.
+    fun compute(
+        state: SessionState,
+        topology: TopologyGraph,
+    ): Map<IntersectionId, Triple<Int, List<Float>, CameraObservationState>>
+}
+```
+
+Per intersection, `compute()` calls the appropriate tier-specific split function, then applies the
+`minPhaseFractionFloor` clamp before returning.
+
+#### Per-tier split computation
+
+| Tier | cycleLength | split |
+|---|---|---|
+| `ManualControl(activePhaseIndex = k)` | `Int.MAX_VALUE / 2` | all 0 except `split[k] = 1.0` |
+| `FixedTime(playerSplit)` | `control.cycleLength` | `playerSplit` if non-empty; else equal |
+| `InductiveLoop` | `control.cycleLength` | demand-proportional, binary demand |
+| `TrafficCamera` | `control.cycleLength` | demand-proportional, count demand (cached) |
+
+After computing raw split from any tier, apply the floor:
+
+```kotlin
+fun applyFloor(split: List<Float>, floor: Float): List<Float> {
+    val floored = split.map { it.coerceAtLeast(floor) }
+    val total = floored.sum()
+    return floored.map { it / total }
+}
+```
+
+`floor = config.minPhaseFractionFloor`. This guarantees no phase ever has zero allocation,
+preventing `cyclePhase` from jumping over a phase in a single tick when splits change rapidly.
+
+#### Demand computation and the fair-share attribution formula
+
+For `InductiveLoop` and `TrafficCamera`, demand is first computed **per internal path** and then
+converted to **per-phase split** using the fair-share attribution.
+
+**Step 1 — per-path demand:**
+
+For each internal path edge `p`:
+- Find all approach edges: road-lane edges `e` where `e.to` is an input node of the intersection
+  and `topology.nodes[e.to].direction` matches the `from`-direction of path `p`.
+- Count `Moving` vehicles whose `position.edgeId` is in that approach edge set.
+- `InductiveLoop`: `demand(p) = if (count > 0) 1f else 0f`
+- `TrafficCamera`: `demand(p) = count.toFloat()`
+
+`TrafficCamera` only refreshes demand every `trafficCameraUpdateIntervalTicks` ticks; it reads
+`cameraState.cachedPhaseDemand` otherwise and increments `ticksSinceUpdate`. When a refresh
+fires, `cachedPhaseDemand` is updated and `ticksSinceUpdate` resets to 0.
+
+**Step 2 — fair-share attribution (path demand → phase demand):**
+
+This solves the inverse problem: given `demand(p)` per path, find `split` such that the
+effective green time per path is proportional to its demand.
+
+Each path `p` belongs to `|I(p)|` phases (where `I(p) = {i : p ∈ phases[i].greenPaths}`).
+Assign each phase `i` an equal share of path `p`'s demand:
+
+```
+phaseDemand[i] = Σ_{p ∈ phases[i].greenPaths} demand(p) / |I(p)|
+```
+
+Normalize:
+
+```
+split[i] = phaseDemand[i] / Σ_j phaseDemand[j]
+           (or equal split if all phaseDemand[j] == 0)
+```
+
+**Why this is correct (derivation):**
+
+The effective green fraction for path `p` is:
+```
+G(p) = Σ_{i ∈ I(p)} split[i]
+```
+
+We want `G(p) ∝ demand(p)` for all paths. Under the fair-share formula:
+```
+split[i] ∝ phaseDemand[i] = Σ_{p ∈ phases[i]} demand(p) / |I(p)|
+```
+
+For a path `p` exclusive to phase `i` (`|I(p)| = 1`):
+```
+G(p) = split[i] ∝ phaseDemand[i] ∝ demand(p)  ✓ (exact)
+```
+
+For a path `p` shared between phases `i` and `j` (`|I(p)| = 2`):
+```
+G(p) = split[i] + split[j]
+     ∝ phaseDemand[i] + phaseDemand[j]
+     = ... + demand(p)/2 + ... + demand(p)/2 + ...
+     = demand(p) + Σ_{other paths in i and j} their contributions
+```
+
+The proportionality holds when other paths in `i` and `j` are balanced (which holds for
+symmetric intersection designs, as ours are). The attribution distributes each path's demand
+equally among the phases that serve it — no phase gets credit for demand it only partially
+satisfies. This is the optimal closed-form solution without an iterative solver.
+
+**Formal optimality claim** (for completeness): the fair-share formula is the solution to
+`min_s Σ_p (G(p) - k·demand(p))²` subject to `s ≥ 0`, `Σ sᵢ = 1`, when the path-phase
+membership is symmetric (each path in the same number of phases). For the intersection designs
+in this game, this condition is approximately satisfied. An exact solver (quadratic program)
+would be unnecessary overhead given the small phase and path counts per intersection.
+
+---
+
+### § 5 — `VehicleMovementEngine` signal-phase gate + go-on-red
+
+**File**: `domain/.../simulation/VehicleMovementEngineImpl.kt`
+
+Fill the first TODO in `computeGap()` at `cell == 0` of an internal path:
+
+```kotlin
+if (cell == 0) {
+    val iid = topology.nodes[topology.edges[edgeId]!!.from]?.intersectionId
+    val output = iid?.let { state.signalOutput[it] }
+    if (output != null && edgeId !in output.currentPhase.greenPaths) {
+        // Red light. Apply go-on-red exception if vehicle is committed.
+        if (moving.velocity - gap < config.goOnRedVelocityThreshold) {
+            return gap  // stop before stop line
+        }
+        // else: committed — enters on red
+    }
+    // TODO: greenway conflict-matrix check (greenway branch)
+}
+```
+
+`output.currentPhase` is a direct `SignalPhase` reference; no index lookup.
+`output.nextPhase` and `output.nextPhaseIn` are intentionally not read here.
+
+**Go-on-red rule**: `velocity − gap_to_stop_line ≥ goOnRedVelocityThreshold` means the vehicle
+is committed and enters despite the red phase. Default threshold = 2.
+
+---
+
+### § 6 — `SimulationEngineImpl` wiring
 
 **File**: `app/.../game/SimulationEngineImpl.kt`
 
-Insert `SignalController.tick()` between departure application and `VehicleMovementEngine.tick()`:
+Updated tick ordering:
 
 ```
-Per tick — updated ordering:
-  1. DayCycleOrchestrator.onTick()       (existing)
-  2. VehicleDepartureScheduler            (existing)
-  3. SignalController.tick()              ← NEW
-  4. VehicleMovementEngine.tick()         (existing — now reads tick-N phase state)
-  5. computeMetrics()                     (existing)
+1. DayCycleOrchestrator.onTick()          (existing)
+2. VehicleDepartureScheduler              (existing)
+3. SplitProvider.compute()                ← NEW
+4. PhaseScheduler.tick() per intersection ← NEW (uses §3 output)
+5. VehicleMovementEngine.tick()           (reads updated SignalOutput)
+6. computeMetrics()                       (existing)
 ```
 
-`SignalController` is injected into `SimulationEngineImpl` the same way as `VehicleMovementEngine` — constructor injection, no global state.
-
-**Why §4 before §3**: after §4, phases advance each tick and `currentPhaseIndex` changes correctly. After §3, `VehicleMovementEngine` reads `currentPhaseIndex` to gate admission. Merging §3 while `currentPhaseIndex` is always 0 (before §4) would permanently block E–W traffic.
-
-**Behavioural impact of §4 alone** (before §3): phases now correctly advance each tick; `nextPhaseIn` hints are populated and visible in `SessionState`. No change in vehicle movement because the gate in `computeGap()` is still a TODO.
+Both are injected via constructor, same pattern as `VehicleMovementEngine`.
 
 ---
 
 ## Research
 
-### Phase set validity proof (IntersectionX)
+### Phase set validity proofs
 
-`TopologyBuilder.pathsConflict(from1, to1, from2, to2)` returns true when the CCW arm indices alternate around the 4-arm circle (N=0, W=1, S=2, E=3). Two paths in the NS phase have `from ∈ {0, 2}`. For any such pair:
-- Same from-arm (`from1 == from2`): function returns false immediately.
-- Opposite from-arms (N vs S): chord (0,x) and chord (2,y). For these to alternate, x and y must lie strictly between 0 and 2 on the CCW circle — only positions 1 (W). But `to ∈ {0,1,2,3}`; if x=1 and y=1, both chords share an endpoint so they don't alternate. No pair produces alternation.
+**IntersectionX phases 2 and 3** — chord-alternation test (N=0, W=1, S=2, E=3):
 
-Similarly for EW. Cross-axis pairs (e.g. from=N, to=S vs from=E, to=W: chord (0,2) vs chord (3,1)) strictly alternate (3 is between 0 and 2 going CCW: (3-0)%4=3, (2-0)%4=2, 3<2? No… wait, actually let me check: a=0,b=2,c=3,d=1. strictlyBetweenCCW(3,0,2): (3-0)%4=3, (2-0)%4=2, 3>0 but 3<2? No. strictlyBetweenCCW(1,0,2): (1-0)%4=1, 1>0 and 1<2? Yes. Different results → crossing. ✓) confirming that phases must be separated.
+Phase 2: {W→N(1,0), E→S(3,2), S→E(2,3), N→W(0,1)}. For any pair, both chord-endpoints of the
+second chord fall strictly within the same CCW arc of the first chord:
+- (1,0) vs (3,2): arc from 1 to 0 (CCW: 1→2→3→0) contains both 3 and 2. Same side → no conflict.
+- (1,0) vs (2,3): 2 and 3 both in arc(1→0). Same side → no conflict.
+- (1,0) vs (0,1): reverse path — endpoints are the shared node pair; handled by cellConflicts.
+All six pairs pass. Phase 2 is valid.
 
-### Demand counting via approach road edges
+Phase 3: {W→S(1,2), S→W(2,1), E→N(3,0), N→E(0,3)} — same analysis. For (1,2) vs (3,0):
+arc from 1 to 2 (CCW: 1→2) contains nothing strictly between (adjacent). Arc from 2 to 1
+contains {3, 0}. Both 3 and 0 are on the same side → no conflict. All pairs pass.
 
-The approach roads for a phase are road-lane edges (`isIntersectionPath == false`) whose `to` node is an input node (`isInput == true`) of the intersection, and whose input node's direction matches one of the `from` directions of the paths in `phase.greenPaths`. The count is O(vehicles × approach-edges-per-phase). For a city with N_v vehicles and K phases, worst-case is O(N_v × K) per intersection per tick. With small K (2) and fast HashSet lookups on edge IDs, this is acceptable within the ≤ 8 ms tick budget.
+**IntersectionT excluded-path rule** — why the excluded path (Y→X) conflicts:
 
-### Why `minPhaseHoldTicks` prevents oscillation
+In the phase blocking arm X with non-blocked arms Y (CCW-next of X) and Z (CCW-before X):
+the dominant movement is `Z→Y` (straight through) or `Y→Z`. The chord for `Y→X` crosses the
+chord for `Z→Y` because X lies strictly between Z and Y on the CCW circle. Excluding `Y→X`
+eliminates the only real chord conflict in the phase; all remaining 3 paths are conflict-free.
 
-Without a minimum hold, InductiveLoop with oscillating demand (a vehicle on NS approach that moves away each tick) would flip the phase every tick. `minPhaseHoldTicks = 5` guarantees each phase holds for at least 5 ticks ≈ 2.5 real seconds before yielding, preventing visible flickering and giving vehicles time to enter the intersection after the green begins.
+### Cycle-position robustness analysis
 
-### Go-on-red threshold calibration
+The `cyclePhase` float advances by `1/cycleLength` per tick. Accumulated floating-point error
+after `T` ticks: `ε ≈ T × (1/cycleLength) × machine_epsilon ≈ T × 2e-7 / cycleLength`. For
+the longest plausible session (480 ticks/day × 100 days × cycleLength 60): `ε ≈ 0.003`, i.e.
+less than 0.2 ticks of position error. This is negligible relative to phase boundary granularity.
 
-At `vMax = 5` and `cellsRoadStraight = 3`:
-- A vehicle at velocity 5 with gap 2 to the stopline has `diff = 3` — enters on red (committed 3 cells past its stopping point).
-- A vehicle at velocity 3 with gap 2 has `diff = 1` — stops.
-- `threshold = 2` means only vehicles that are more than 1 cell/tick "over-committed" go on red.
+---
 
-Setting threshold too low (0 or 1) causes most high-speed vehicles to run reds. Setting it too high (≥ vMax) eliminates the rule entirely. `threshold = 2` is a moderate realism default; tunable via `BalanceConfig`.
+## `core_architecture.md` changes required
+
+Update these sections when merging:
+
+1. **`TopologyIntersection`**: remove `signalTier`, `automations`, `currentPhaseIndex`, `phaseElapsedTicks`. Update comment.
+2. **`SignalPhase`**: remove `greenDurationTicks`, `phaseOffset`. Add "phases are not a partition" invariant.
+3. **`SignalTier`**: `ManualControl` becomes `data class ManualControl(val activePhaseIndex: Int = 0)`. `FixedTime` drops `phaseDurationOverrides`, gains `playerSplit: List<Float>`. `InductiveLoop` and `TrafficCamera` become `data object`.
+4. **`SessionState`**: add `intersectionControl`, `signalOutput`, `phaseSchedulerState`.
+5. **Signal Control section**: update contract descriptions for all three new components. Add `IntersectionControl`, `SignalOutput`, `PhaseSchedulerState`, `CameraObservationState` type definitions.
+6. **Greenways section**: add that `Greenway.cycleLength` is authoritative; all members must have matching `IntersectionControl.cycleLength`; `DrawGreenway` resets all to `defaultCycleLengthTicks`.
+7. **Key invariants**: add "cycle-position model: `cyclePhase ∈ [0.0,1.0)` is independent of cycleLength and split changes"; "phases not a partition: every internal path in at least one phase."
+8. **`VehicleMovementEngine` constraints**: update signal-phase gating to read `state.signalOutput[id].currentPhase` instead of `TopologyIntersection.currentPhaseIndex`.
 
 ---
 
 ## Test Specifications
 
-### `TopologyGraphTest.kt` (additions to existing file)
+### `TopologyGraphTest.kt` additions (§1)
 
-**T-TB-015: X-intersection has exactly 2 phases**
+**T-TB-015: X-intersection has exactly 4 phases**
 ```kotlin
-// For every IntersectionX in HardCodedCityGenerator city:
-assert(intersection.phases.size == 2)
+// For every IntersectionX in the topology: intersection.phases.size == 4
+```
+
+**T-TB-016: X-intersection phase 0 has only W/E inputs**
+```kotlin
 assert(intersection.phases[0].greenPaths.all { eid ->
-    topology.nodes[topology.edges[eid]!!.from]!!.direction in setOf(CardinalDir.N, CardinalDir.S)
-})
-assert(intersection.phases[1].greenPaths.all { eid ->
-    topology.nodes[topology.edges[eid]!!.from]!!.direction in setOf(CardinalDir.E, CardinalDir.W)
+    topology.nodes[topology.edges[eid]!!.from]!!.direction in setOf(CardinalDir.W, CardinalDir.E)
 })
 ```
 
-**T-TB-016: T-intersection has exactly 2 phases; through phase is straight only**
+**T-TB-017: X-intersection all 12 internal paths covered across 4 phases**
 ```kotlin
-// For every IntersectionT: phases.size == 2
-// Through phase edges have from.direction and to.direction on opposite arms
+val covered = intersection.phases.flatMap { it.greenPaths }.toSet()
+assert(covered == intersection.internalPaths)
 ```
 
-**T-TB-017: Roundabout has 1 phase with all paths green**
+**T-TB-018: T-intersection has exactly 3 phases; each blocks exactly one input arm**
+```kotlin
+// For each phase: one input arm has no paths in greenPaths; that arm is different for each phase.
+```
+
+**T-TB-019: Roundabout has exactly 1 phase with all paths green**
 ```kotlin
 assert(intersection.phases.size == 1)
 assert(intersection.phases[0].greenPaths == intersection.internalPaths)
 ```
 
-**T-TB-018: Phases partition internal paths (no overlap, no gap)**
+**T-TB-020: No phase contains chord-conflicting paths**
 ```kotlin
-val allPhaseEdges = intersection.phases.flatMap { it.greenPaths }.toSet()
-assert(allPhaseEdges == intersection.internalPaths)
-val grouped = intersection.phases.flatMap { p -> p.greenPaths.map { it to p.id } }
-    .groupBy { it.first }
-assert(grouped.values.all { it.size == 1 })
+// For every intersection, every phase, every pair of paths: !pathsConflict(from1,to1,from2,to2)
 ```
 
-### New file: `domain/.../traffic/SignalControllerTest.kt`
+### `PhaseSchedulerTest.kt` (new, §3)
 
-**T-SC-001: FixedTime advances phase at correct tick**
+**T-PS-001: FixedTime cycles through phases at correct positions**
 ```kotlin
-// NS phase 30 ticks, EW 30 ticks.
-// After 29 ticks: currentPhaseIndex == 0. After 30: currentPhaseIndex == 1, phaseElapsedTicks == 0.
-// After 60: currentPhaseIndex == 0 (wrap).
+// equal split, 4 phases, cycleLength=40. Phase 0 occupies [0.0, 0.25), phase 1 [0.25, 0.5), etc.
+// After 10 ticks: cyclePhase ≈ 10/40 = 0.25 → entering phase 1.
 ```
 
-**T-SC-002: Roundabout — currentPhaseIndex never changes**
+**T-PS-002: Single-phase intersection (roundabout) never advances**
 ```kotlin
-// After 200 ticks: currentPhaseIndex == 0.
+// After 200 ticks: currentPhase always == phases[0].
 ```
 
-**T-SC-003: ManualControl — currentPhaseIndex never changes**
+**T-PS-003: Split change does not reset cyclePhase**
 ```kotlin
-// After 200 ticks: currentPhaseIndex == 0.
+// After 15 ticks (cyclePhase = 0.25), split changes from [0.5,0.5] to [0.25,0.75].
+// On next tick: cyclePhase = 0.25 + 1/cycleLength (no reset).
+// Phase boundary at 0.25 → still in (or just entering) phase 1.
 ```
 
-**T-SC-004: InductiveLoop skips zero-demand phase after minPhaseHoldTicks**
+**T-PS-004: cycleLength change does not reset cyclePhase**
 ```kotlin
-// No vehicles on NS approach roads. After minPhaseHoldTicks ticks with NS active:
-// currentPhaseIndex advances to EW phase.
+// cyclePhase = 0.5. cycleLength changes from 60 to 120. Next tick: cyclePhase = 0.5 + 1/120.
+// Phase determination unchanged: still in the second half of the cycle.
 ```
 
-**T-SC-005: InductiveLoop holds phase while demand > 0**
+**T-PS-005: ManualControl stays on selected phase**
 ```kotlin
-// Vehicles present on NS approach. NS stays active past defaultCycleLengthTicks / 2.
+// split = [0, 1, 0, 0]. After 200 ticks: currentPhase always == phases[1].
 ```
 
-**T-SC-006: TrafficCamera split proportional to vehicle counts**
+**T-PS-006: ManualControl switches immediately when split changes**
 ```kotlin
-// 3 vehicles approaching NS, 1 approaching EW.
-// After updateInterval ticks: NS phaseDuration ≈ 0.75 * defaultCycleLengthTicks.
+// split = [0, 1, 0, 0] for 10 ticks, then [0, 0, 1, 0].
+// On tick 11: currentPhase == phases[2] immediately.
 ```
 
-**T-SC-007: nextPhaseIn counts down correctly**
+**T-PS-007: nextPhaseIn counts down monotonically**
 ```kotlin
-// FixedTime 30-tick phase. After tick 1: nextPhaseIn == 29. After tick 29: nextPhaseIn == 1.
-// After phase transition: nextPhaseIn == duration_of_new_phase - 1.
+// FixedTime equal split, cycleLength=40. After tick 1: nextPhaseIn < after tick 0.
+// At phase boundary: nextPhaseIn jumps to next phase's full remaining time.
 ```
 
-**T-SC-008: Determinism**
+**T-PS-008: Determinism**
 ```kotlin
-val a = controller.tick(state, topology)
-val b = controller.tick(state, topology)
-assert(a == b)
+val (stateA, outA) = scheduler.tick(intersection, cycleLength, split, initialState)
+val (stateB, outB) = scheduler.tick(intersection, cycleLength, split, initialState)
+assert(stateA == stateB && outA == outB)
 ```
 
-### `VehicleMovementEngineTest.kt` (additions)
+### `SplitProviderTest.kt` (new, §4)
+
+**T-SP-001: Fair-share attribution — exclusive path drives its phase**
+```kotlin
+// X-intersection. demand: W→E=4, E→W=4, all others=0.
+// W→E and E→W are exclusive to phase 0. phaseDemand[0] dominates → split[0] is largest.
+```
+
+**T-SP-002: Fair-share attribution — shared path distributes equally**
+```kotlin
+// demand: N→W=2, all others=0. N→W is in phases 1 and 2.
+// phaseDemand[1] += 2/2 = 1, phaseDemand[2] += 2/2 = 1 → equal contribution to both phases.
+```
+
+**T-SP-003: All-zero demand → equal split (after floor)**
+```kotlin
+// No vehicles anywhere. split = [0.25, 0.25, 0.25, 0.25] (4-phase intersection).
+```
+
+**T-SP-004: Split always sums to 1.0**
+```kotlin
+// For any tier, any vehicle distribution: abs(split.sum() - 1f) < 1e-5f
+```
+
+**T-SP-005: minPhaseFractionFloor applied — no zero entries**
+```kotlin
+// FixedTime(playerSplit=[1,0,0,0]). After floor: split[1..3] each ≈ minPhaseFractionFloor.
+```
+
+**T-SP-006: TrafficCamera caches demand; refreshes every trafficCameraUpdateIntervalTicks**
+```kotlin
+// 3 vehicles on N approach at tick 0 → demand computed. 0 vehicles at tick 1.
+// At tick 1 (< updateInterval): still uses cached demand from tick 0.
+// At tick updateInterval: demand recomputed, 0 vehicles reflected.
+```
+
+### `VehicleMovementEngineTest.kt` additions (§5)
 
 **T-VM-010: Vehicle stops at red**
 ```kotlin
-// X-intersection in EW phase (phase index 1). Vehicle approaching NS path (from N input).
-// Vehicle is 1 cell before cell 0 of the internal edge. After one tick: velocity == 0.
+// X-intersection: signalOutput has currentPhase = phases[0] (W/E green).
+// Vehicle on N→S approach, 1 cell before cell 0. After one tick: velocity == 0.
 ```
 
 **T-VM-011: Vehicle proceeds on green**
 ```kotlin
-// NS phase active (index 0). Vehicle approaching N→S path. After one tick: vehicle inside intersection.
+// currentPhase = phases[1] (N/S green). Vehicle on N→S path. After one tick: inside intersection.
 ```
 
 **T-VM-012: Go-on-red at threshold**
 ```kotlin
-// Red phase for target path. velocity = 3, gap to red cell 0 = 0. diff = 3 >= threshold(2).
-// After tick: vehicle has entered cell 0 (proceeded on red).
-//
-// velocity = 2, gap = 1. diff = 1 < threshold(2). After tick: vehicle at gap-1 position, stopped.
+// Red for N→S. velocity=3, gap=0. diff=3 >= threshold(2) → vehicle enters cell 0.
+// velocity=2, gap=1. diff=1 < threshold(2) → vehicle stops.
 ```
 
-**T-VM-013: Vehicle inside intersection is not re-gated on phase change**
+**T-VM-013: Vehicle already inside intersection not re-gated**
 ```kotlin
-// Vehicle at cell 1 of a 3-cell internal path. Phase changes to red this tick.
-// computeGap starts at cell+1=2; never hits cell==0 gate. Vehicle continues unimpeded.
-```
-
-**T-VM-014: Gate applies only at cell == 0**
-```kotlin
-// Verify: for a vehicle currently on a road edge approaching the intersection,
-// no gate fires. Gate fires only when the next candidate cell is cell 0 of an internal edge.
+// Vehicle at cell 1 of internal path. Phase changes to red this tick.
+// computeGap starts at cell 2; never hits cell==0 gate. Vehicle continues.
 ```
 
 ---
 
 ## Edge Cases
 
-- **All-zero InductiveLoop demand**: when no vehicles are anywhere in the city, all demands are zero. Fall back to equal split. The current phase cycles normally through equal durations — no freezing.
-- **Single-phase intersection (Roundabout)**: `(0 + 1) % 1 == 0`. `nextPhaseIndex` stays 0. `nextPhaseIn` stays `Int.MAX_VALUE / 2`. No special case needed.
-- **FixedTime with `phaseDurationOverrides` set to 0**: clamp to 1 tick minimum inside `computePhaseDuration` to prevent division by zero and infinite phase-advance loops.
-- **Go-on-red while cell conflict blocks mid-intersection**: a vehicle that enters on red may still be blocked at cells 1+ by `cellConflicts`. It sits mid-intersection with velocity = 0. This is intentional — it can cause a temporary blockage at the intersection, adding realism and incentive for players to avoid red-running.
-- **Phase change on the same tick as departure**: `SignalController` runs before `VehicleMovementEngine` (§4 ordering), so a newly-spawned vehicle sees the current tick's phase state immediately on its first NS pass.
+- **All-zero demand**: `minPhaseFractionFloor` guarantees equal split; no freeze, no zero-duration phase.
+- **ManualControl phase change**: split switches from `[0,…,1,…,0]` to `[0,…,0,…,1,…,0]` on the next tick after `PlayerAction.SetActivePhase`. `cyclePhase` is unchanged; `indexOfPhaseAt(cyclePhase, newBoundaries)` immediately returns the new active phase since the boundary for the newly selected phase covers `[0, 1.0)`.
+- **Split changes faster than one full cycle** (InductiveLoop/TrafficCamera every tick): `cyclePhase` advances monotonically; boundary boundaries move around it. The phase the position lands in is always well-defined by `indexOfPhaseAt`. No thrashing possible: once `cyclePhase` enters a phase's boundary window, it advances through it normally regardless of boundary shifts.
+- **Path in multiple phases**: a vehicle on the N→W approach counts toward demand for both phase 1 and phase 2 (fair-share). Both phases get half credit, which is correct — the path can be served in either.
+- **Rounding in split × cycleLength**: `round(split[i] * cycleLength)` may not sum exactly to `cycleLength`. `PhaseScheduler` uses the exact float boundaries `[0, s₀, s₀+s₁, …, 1.0]` for phase determination, never integer-rounded boundaries. `nextPhaseIn` uses `round(fractional × cycleLength)` for the int hint; the hint is approximate by design.
+- **Single-path phase after floor**: if `split[i]` after flooring is `minPhaseFractionFloor = 0.05f` and `cycleLength = 60`, phase `i` gets 3 ticks per cycle. This is the minimum visible green window.
+- **Expansion adds intersection mid-session**: new `IntersectionControl` and `PhaseSchedulerState` entries are created with defaults. `cyclePhase = 0f` places the new intersection at the start of its cycle.
 
 ---
 
 ## Future Hooks
 
-These are not implemented here. Each hook is a specific field or TODO left intentionally:
-
 | Future feature | Hook |
 |---|---|
-| Issue #19 (anticipatory braking) | `TopologyIntersection.nextPhaseIn` — VME can check if light will turn green before vehicle arrives |
-| Yellow lights | `nextPhaseIn <= yellowWindowTicks` (new BalanceConfig) — VME treats as yellow; no SignalController change |
-| Time counter rendering | `nextPhaseIn` flows through `SessionState` → `GameState` → UI unchanged |
-| Greenway phase offsets | `SignalPhase.phaseOffset` + `IntersectionAutomation.GreenwayNode` (both already on the types); second TODO in `computeGap()` |
-| Player `cycleLength` slider | `PlayerAction.SetPhaseDuration` (already in core_architecture) + `phaseDurationOverrides` in `FixedTime` |
-| ManualControl player toggle | New `PlayerAction.SetActivePhase` — no SignalController changes; app handler sets `currentPhaseIndex` directly |
+| Issue #19 (anticipatory braking) | `SignalOutput.nextPhaseIn` — VME checks if green arrives before vehicle |
+| Yellow lights | `nextPhaseIn ≤ yellowWindowTicks` — VME treats as yellow; no PhaseScheduler change |
+| Time counter rendering | `SignalOutput.nextPhaseIn` flows to UI unchanged |
+| Greenway phase offsets | `PhaseScheduler` applies `GreenwayNode.phaseOffset` to `cyclePhase` at init time; no change to `SignalPhase` or VME |
+| Player cycleLength sliders | `PlayerAction.SetCycleLength(intersectionId)` + `PlayerAction.SetGreenwayCycleLength(greenwayId)` |
+| Player split slider (FixedTime) | `PlayerAction.SetFixedSplit(intersectionId, split)` → `SignalTier.FixedTime.playerSplit` |
+| ManualControl player toggle | `PlayerAction.SetActivePhase(intersectionId, phaseIndex)` → `SignalTier.ManualControl.activePhaseIndex` |
 
 ---
 
 ## Out of Scope
 
-- **Player controls** for `cycleLength` and `split`: no new `PlayerAction` variants, no UI sliders. Player interactions with signal timing are a separate branch after this one.
-- **Greenway phase coordination**: `SignalPhase.phaseOffset` and `GreenwayNode` automations are already typed but unused. The second TODO in `computeGap()` stays a comment.
-- **Yellow light vehicle behaviour**: deferred — requires consensus on `yellowWindowTicks` balance.
-- **Anticipatory velocity planning (#19)**: `nextPhaseIn` is the hook; the VME look-ahead logic is a separate domain branch.
-- **Any `composeApp` changes**: no UI, no rendering.
+- Player controls for `cycleLength` and `split`: no new `PlayerAction` variants this branch.
+- Greenway phase coordination: `GreenwayNode` typed but unused; greenway offset mechanism in `PhaseScheduler` is a future addition.
+- Yellow light vehicle behaviour: deferred.
+- Anticipatory velocity planning (#19): `nextPhaseIn` is the hook; VME look-ahead is a separate branch.
+- Any `composeApp` changes.
 
 ---
 
@@ -415,13 +832,23 @@ These are not implemented here. Each hook is a specific field or TODO left inten
 
 | File | Change |
 |---|---|
-| `domain/.../city/TopologyBuilder.kt` | Replace stub 1-phase block with type-specific phase construction (§1) |
-| `domain/.../city/Topology.kt` | Add `nextPhaseIndex`, `nextPhaseIn`, `cachedDemand` fields to `TopologyIntersection` (§1) |
-| `domain/.../simulation/BalanceConfig.kt` | Add 5 signal-timing constants (§1) |
-| `domain/.../traffic/SignalController.kt` | New interface (§2) |
-| `domain/.../traffic/SignalControllerImpl.kt` | New implementation — all tiers, demand computation (§2) |
-| `domain/.../simulation/VehicleMovementEngineImpl.kt` | Fill signal-phase TODO; add go-on-red rule (§3) |
-| `app/.../game/SimulationEngineImpl.kt` | Inject and call `SignalController` between departures and VME (§4) |
-| `domain/.../city/TopologyGraphTest.kt` | Add T-TB-015 to T-TB-018 (§1) |
-| `domain/.../traffic/SignalControllerTest.kt` | New file: T-SC-001 to T-SC-008 (§2) |
-| `domain/.../simulation/VehicleMovementEngineTest.kt` | Add T-VM-010 to T-VM-014 (§3) |
+| `domain/.../city/Topology.kt` | Remove `signalTier`, `automations`, `currentPhaseIndex`, `phaseElapsedTicks` from `TopologyIntersection` (§1) |
+| `domain/.../traffic/SignalPhase.kt` | Remove `greenDurationTicks`, `phaseOffset` (§1) |
+| `domain/.../traffic/SignalTier.kt` | `ManualControl` → data class with `activePhaseIndex`; `FixedTime` → `playerSplit: List<Float>`; `InductiveLoop`/`TrafficCamera` → data objects (§2) |
+| `domain/.../city/TopologyBuilder.kt` | Replace stub with 4/3/1-phase construction per tile type (§1) |
+| `domain/.../simulation/BalanceConfig.kt` | Add 4 signal-timing constants (§1) |
+| `domain/.../traffic/IntersectionControl.kt` | New data class (§2) |
+| `domain/.../traffic/SignalOutput.kt` | New data class (§2) |
+| `domain/.../traffic/PhaseSchedulerState.kt` | New data class + `CameraObservationState` (§2) |
+| `domain/.../simulation/SessionState.kt` | Add 3 new map fields (§2) |
+| `domain/.../traffic/PhaseScheduler.kt` | New interface (§3) |
+| `domain/.../traffic/PhaseSchedulerImpl.kt` | New implementation — cycle-position model (§3) |
+| `domain/.../traffic/SplitProvider.kt` | New interface (§4) |
+| `domain/.../traffic/SplitProviderImpl.kt` | New implementation — fair-share attribution (§4) |
+| `domain/.../simulation/VehicleMovementEngineImpl.kt` | Fill signal-phase TODO; add go-on-red (§5) |
+| `app/.../game/SimulationEngineImpl.kt` | Inject `SplitProvider` + `PhaseScheduler`; insert before VME (§6) |
+| `domain/.../city/TopologyGraphTest.kt` | Add T-TB-015 to T-TB-020 (§1) |
+| `domain/.../traffic/PhaseSchedulerTest.kt` | New file: T-PS-001 to T-PS-008 (§3) |
+| `domain/.../traffic/SplitProviderTest.kt` | New file: T-SP-001 to T-SP-006 (§4) |
+| `domain/.../simulation/VehicleMovementEngineTest.kt` | Add T-VM-010 to T-VM-013 (§5) |
+| `specs/core_architecture.md` | Update 8 sections as listed above (§1 + §2) |
