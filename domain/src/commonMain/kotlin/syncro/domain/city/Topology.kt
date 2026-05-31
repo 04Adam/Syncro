@@ -22,19 +22,23 @@ data class TopologyEdge(
     val to: NodeId,
     val cellCount: Int,
     val isIntersectionPath: Boolean,  // true = internal intersection path; false = road lane
+    val maxVelocity: Int = Int.MAX_VALUE,  // per-edge NS velocity cap; Int.MAX_VALUE = no limit
 )
 
 // An intersection tile with its signal-control logic.
 // Inputs and outputs are topology nodes; internal paths connect them.
-// `phases` and `conflicts` are hard-coded per tile type at graph derivation time;
-// roundabouts have exactly one phase with all internalPaths in greenPaths and an empty conflict set.
+// `phases` and `cellConflicts` are hard-coded per tile type at graph derivation time.
+// Each entry in cellConflicts maps a cell on one internal path to the cells on other internal
+// paths that physically overlap with it; a vehicle may not enter a cell if any conflicting cell
+// is already occupied. Roundabouts use a ring-segment model; regular intersections use a
+// chord-crossing model. The map is empty for cells that have no conflicting counterparts.
 data class TopologyIntersection(
     val id: IntersectionId,
     val inputs: Map<CardinalDir, NodeId>,   // incoming-traffic node per connected side
     val outputs: Map<CardinalDir, NodeId>,  // outgoing-traffic node per connected side
     val internalPaths: Set<EdgeId>,         // topology edges internal to this tile
     val phases: List<SignalPhase>,          // signal phases intrinsic to this tile type
-    val conflicts: Set<Pair<EdgeId, EdgeId>>,
+    val cellConflicts: Map<CellPos, List<CellPos>>,
     val signalTier: SignalTier,
     val automations: Set<IntersectionAutomation>,
     val currentPhaseIndex: Int = 0,

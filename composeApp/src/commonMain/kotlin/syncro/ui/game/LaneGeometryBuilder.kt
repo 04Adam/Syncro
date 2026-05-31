@@ -214,9 +214,17 @@ object LaneGeometryBuilder {
         // To ensure smooth right-hand turns into and out of the CCW flow, we advance
         // the entry point and retreat the exit point along the ring by 45 degrees.
         // CCW is negative sweep, so we subtract for entry and add for exit.
+        //
+        // The first exit (right turn) has a natural arc of only PI/2 (90°). An uncapped
+        // PI/4 snap on each side would consume the full arc, collapsing it to 0° and causing
+        // counterClockwiseSweep to wrap around to a full 360° circle. We cap the snap offset
+        // so the adjusted ring arc retains at least PI/6 (30°) of arc.
         val snapOffset = (PI / 4.0).toFloat()
-        val adjustedAEntry = aEntry - snapOffset
-        val adjustedAExit  = aExit + snapOffset
+        val naturalSweep = counterClockwiseSweep(aEntry, aExit)  // always negative
+        val maxSnap = ((-naturalSweep - (PI / 6.0).toFloat()) / 2f).coerceAtLeast(0f)
+        val actualSnapOffset = minOf(snapOffset, maxSnap)
+        val adjustedAEntry = aEntry - actualSnapOffset
+        val adjustedAExit  = aExit + actualSnapOffset
 
         // True points on the roundabout ring circle.
         val pRingEntry = TileF(

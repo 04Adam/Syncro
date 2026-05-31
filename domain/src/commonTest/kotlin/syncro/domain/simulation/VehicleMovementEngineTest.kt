@@ -291,6 +291,258 @@ class VehicleMovementEngineTest {
         assertNotEquals(CellPos(fix.ringId, 3), v2After.position, "V2 should advance from its initial cell")
     }
 
+    // ── Roundabout arc-length proportionality ─────────────────────────────────
+
+    /**
+     * With the per-edge velocity cap (vMaxRoundabout=1) and zero dawdling, a vehicle advances
+     * exactly 1 cell per tick on any roundabout path regardless of the global road vMax.
+     * Transit time therefore equals path cell count: 2/4/6/8 ticks for the 4 roundabout exits.
+     *
+     * Without the cap, a vehicle would accelerate on longer paths (e.g. the 8-cell U-turn path
+     * is cleared in ~4 ticks at vMax=5, the same time as a 2-cell path takes 2 ticks — a 2×
+     * artificial speed-up compared to the expected 4× ratio).
+     */
+    @Test
+    fun roundaboutTransitTimeEqualsPathLengthWithPerEdgeCap() {
+        // Road vMax=5 (realistic); per-edge cap on roundabout paths is vMaxRoundabout=1.
+        val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        for (cellCount in listOf(2, 4, 6, 8)) {
+            val fix = roundaboutSinglePathFixture(cellCount, maxVelocity = config.vMaxRoundabout)
+            val vehicle = movingVehicle(
+                "v",
+                position = CellPos(fix.ringId, 0),
+                velocity = 0,
+                route = listOf(fix.ringId, fix.exitId),
+            )
+            var state = sessionWith(listOf(vehicle), config)
+
+            var ticks = 0
+            while (true) {
+                state = engine.tick(state, fix.graph, Random(0))
+                ticks++
+                val pos = (state.vehicles.single().state as VehicleState.Moving).position
+                if (pos.edgeId != fix.ringId) break
+                check(ticks <= cellCount + 4) {
+                    "Vehicle still on $cellCount-cell path after $ticks ticks — possible infinite loop"
+                }
+            }
+
+            assertEquals(cellCount, ticks,
+                "A $cellCount-cell roundabout path should take exactly $cellCount ticks " +
+                    "(per-edge cap vMaxRoundabout=1, no dawdling). " +
+                    "Fewer ticks would indicate artificial acceleration on longer arcs.")
+        }
+    }
+
+    /**
+     * A vehicle approaching the roundabout at full road speed (vMax=5) must arrive at cell 0
+     * of the ring — not skip deep into it.  The gap-computation speed-limit boundary caps the
+     * visible gap to `remainingApproachCells + vMaxRoundabout`, forcing NS braking before entry.
+     */
+    @Test
+    fun vehicleApproachingRoundaboutAtHighSpeedEntersAtCellZero() {
+        val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        // approach (10 cells) → 8-cell U-turn ring → exit (20 cells)
+        val fix = roundaboutApproachFixture(approachCells = 10, ringCells = 8,
+                                            maxVelocity = config.vMaxRoundabout)
+        // Vehicle starts at cell 0 of approach at full speed.
+        val vehicle = movingVehicle("v", CellPos(fix.approachId, 0), velocity = 5,
+                                    route = listOf(fix.approachId, fix.ringId, fix.exitId))
+        var state = sessionWith(listOf(vehicle), config)
+
+        // Run until the vehicle first appears on the ring edge.
+        var entryCell: Int? = null
+        for (tick in 1..20) {
+            state = engine.tick(state, fix.graph, Random(0))
+            val pos = (state.vehicles.single().state as VehicleState.Moving).position
+            if (pos.edgeId == fix.ringId) { entryCell = pos.cell; break }
+        }
+
+        assertNotNull(entryCell, "Vehicle should reach the ring within 20 ticks")
+        assertEquals(0, entryCell,
+            "Vehicle should enter the ring at cell 0, not skip to cell $entryCell. " +
+                "A skipped entry means the speed-limit boundary is not capping the gap correctly.")
+    }
+
+    // ── T049: intersection "look left" entry rule ─────────────────────────────
+
+    /**
+     * At a regular intersection, a vehicle from arm W must yield to a vehicle from arm N
+     * (N is to W's left when heading east). When a vehicle from N is at N's entry cell (cell 0),
+     * the W-arm vehicle must be blocked from entering, even though the intersection centre is free.
+     */
+    @Test
+    fun intersectionLookLeftBlocksEntryWhenPriorityVehicleAtEntry() {
+        val config = BalanceConfig(vMax = 5f, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val fix = intersectionLookLeftFixture()
+
+        // V1 (N arm, priority): already at cell 0 of path_N (entry).
+        val v1 = movingVehicle("v1", CellPos(fix.pathNId, 0), velocity = 1,
+            route = listOf(fix.pathNId, fix.exitNId))
+        // V2 (W arm, yields): at last approach cell, trying to enter path_W.
+        val v2 = movingVehicle("v2", CellPos(fix.approachWId, 0), velocity = 1,
+            route = listOf(fix.approachWId, fix.pathWId, fix.exitWId))
+
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
+        assertEquals(fix.approachWId, v2After.position.edgeId,
+            "V2 (W arm) must not enter the intersection while V1 (N arm) is at N's entry cell")
+    }
+
+    /**
+     * A vehicle at the exit cell (cell 2) of the priority path must still block the yielding
+     * vehicle from entering. Previously only entry and centre cells were checked; the car
+     * near the exit was invisible to the conflict check.
+     */
+    @Test
+    fun intersectionEntryBlockedByExitCellVehicle() {
+        val config = BalanceConfig(vMax = 5f, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val fix = intersectionLookLeftFixture()
+
+        // V1 (N arm, priority): at cell 2 — the last/exit cell of the 3-cell path_N.
+        val v1 = movingVehicle("v1", CellPos(fix.pathNId, 2), velocity = 1,
+            route = listOf(fix.pathNId, fix.exitNId))
+        // V2 (W arm, yields): at approach, trying to enter path_W.
+        val v2 = movingVehicle("v2", CellPos(fix.approachWId, 0), velocity = 1,
+            route = listOf(fix.approachWId, fix.pathWId, fix.exitWId))
+
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
+        assertEquals(fix.approachWId, v2After.position.edgeId,
+            "V2 (W arm) must not enter while V1 is still at exit cell of path_N")
+    }
+
+    /**
+     * When the priority path's entry AND centre are both free, the yielding vehicle may enter.
+     */
+    @Test
+    fun intersectionEntryAllowedWhenPriorityPathFree() {
+        val config = BalanceConfig(vMax = 5f, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val fix = intersectionLookLeftFixture()
+
+        // No vehicle on the N-arm path — W-arm vehicle should enter freely.
+        val v2 = movingVehicle("v2", CellPos(fix.approachWId, 0), velocity = 1,
+            route = listOf(fix.approachWId, fix.pathWId, fix.exitWId))
+
+        val result = engine.tick(sessionWith(listOf(v2), config), fix.graph, Random(0))
+
+        val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
+        assertEquals(fix.pathWId, v2After.position.edgeId,
+            "V2 (W arm) must enter the intersection when N-arm path is clear")
+    }
+
+    // ── T050: roundabout cell-conflict admission check ────────────────────────
+
+    /**
+     * A vehicle waiting to enter ring_A cell 0 must be blocked when another vehicle occupies
+     * ring_B cell 2, which shares the same physical ring position as ring_A cell 0.
+     * The conflict check must fire before the speed-limit boundary return so it is never bypassed.
+     */
+    @Test
+    fun roundaboutCellConflictBlocksAdmissionAtCellZero() {
+        val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val fix = roundaboutConflictFixture()
+
+        // V1 at the last approach cell, about to enter ring_A; ring_A cell 0 itself is free.
+        val v1 = movingVehicle("v1", CellPos(fix.approachId, 0), velocity = 1,
+            route = listOf(fix.approachId, fix.ringAId, fix.exitAId))
+        // V2 sits at ring_B cell 2 — the cell that conflicts with ring_A cell 0.
+        val v2 = movingVehicle("v2", CellPos(fix.ringBId, 2), velocity = 0,
+            route = listOf(fix.ringBId, fix.exitBId))
+
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
+        assertEquals(fix.approachId, v1After.position.edgeId,
+            "V1 must not enter ring_A while ring_B cell 2 (conflict cell) is occupied")
+        assertEquals(0, v1After.position.cell, "V1 must remain at approach cell 0")
+    }
+
+    /**
+     * "Look left" rule: a vehicle entering ring_A at cell 0 (arm-s entry, addr (s,0)) must be
+     * blocked when a vehicle occupies the last position of the upstream segment (addr (s-1,1)).
+     * Without this check the entering vehicle would merge with the passing/exiting upstream vehicle.
+     */
+    @Test
+    fun roundaboutAdjacentSegmentConflictBlocksEntry() {
+        val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val fix = roundaboutAdjacentConflictFixture()
+
+        // V1 at last approach cell, about to enter ring_A (addr s=1, entry cell addr (1,0)).
+        val v1 = movingVehicle("v1", CellPos(fix.approachId, 0), velocity = 1,
+            route = listOf(fix.approachId, fix.ringAId, fix.exitAId))
+        // V2 at ring_B cell 1 — last cell of a 2-cell N-arm path at addr (0,1),
+        // which is the upstream adjacent position for the W-arm entry (addr (1,0)).
+        val v2 = movingVehicle("v2", CellPos(fix.ringBId, 1), velocity = 0,
+            route = listOf(fix.ringBId, fix.exitBId))
+
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
+        assertEquals(fix.approachId, v1After.position.edgeId,
+            "V1 must not enter ring_A while ring_B cell 1 (upstream adjacent cell) is occupied")
+        assertEquals(0, v1After.position.cell, "V1 must remain at approach cell 0")
+    }
+
+    /**
+     * A vehicle already on ring_A (at cell 0) must be blocked from advancing to cell 1 when
+     * ring_B's exit cell (cell 5, the last cell of a 6-cell path) is occupied and shares the
+     * same physical ring position as ring_A cell 1. The conflict check must apply to all ring
+     * cells, not just cell 0, so stuck exit-cell vehicles block mid-ring movement.
+     */
+    @Test
+    fun roundaboutExitCellConflictBlocksMidRingAdvancement() {
+        val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        // Re-use the same fixture; ring_A cell 1 conflicts with ring_B cell 2+1=3... actually
+        // we need a fixture where ring_A cell 1 conflicts with ring_B LAST CELL (cell 5).
+        val fix = roundaboutExitConflictFixture()
+
+        // V1 already on ring_A at cell 0, wants to advance to cell 1.
+        val v1 = movingVehicle("v1", CellPos(fix.ringAId, 0), velocity = 1,
+            route = listOf(fix.ringAId, fix.exitAId))
+        // V2 stuck at ring_B cell 5 (last cell = exit cell), which conflicts with ring_A cell 1.
+        val v2 = movingVehicle("v2", CellPos(fix.ringBId, 5), velocity = 0,
+            route = listOf(fix.ringBId, fix.exitBId))
+
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
+        assertEquals(fix.ringAId, v1After.position.edgeId,
+            "V1 must stay on ring_A when ring_B exit cell (cell 5) conflicts with ring_A cell 1")
+        assertEquals(0, v1After.position.cell, "V1 must not advance past cell 0")
+    }
+
+    /** When the conflicting cell is free, the vehicle must be admitted to the ring normally. */
+    @Test
+    fun roundaboutAdmissionAllowedWhenConflictCellFree() {
+        val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val fix = roundaboutConflictFixture()
+
+        // V1 alone: ring_A cell 0 is free and no conflict cell is occupied.
+        val v1 = movingVehicle("v1", CellPos(fix.approachId, 0), velocity = 1,
+            route = listOf(fix.approachId, fix.ringAId, fix.exitAId))
+
+        val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0))
+
+        val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
+        assertEquals(fix.ringAId, v1After.position.edgeId,
+            "V1 must be admitted to ring_A when no conflict cell is occupied")
+        assertEquals(0, v1After.position.cell, "V1 must enter at cell 0")
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private data class IntersectionTopologyFixture(
@@ -322,7 +574,7 @@ class VehicleMovementEngineTest {
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(internalId),
             phases = listOf(SignalPhase("p0", setOf(internalId), 70)),
-            conflicts = emptySet(),
+            cellConflicts = emptyMap(),
             signalTier = SignalTier.ManualControl,
             automations = emptySet(),
         )
@@ -368,7 +620,7 @@ class VehicleMovementEngineTest {
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(int1Id, int2Id),
             phases = listOf(SignalPhase("p0", setOf(int1Id, int2Id), 70)),
-            conflicts = emptySet(),
+            cellConflicts = emptyMap(),
             signalTier = SignalTier.ManualControl,
             automations = emptySet(),
         )
@@ -383,6 +635,352 @@ class VehicleMovementEngineTest {
     }
 
     private data class RoundaboutFixture(val graph: TopologyGraph, val ringId: EdgeId, val exitId: EdgeId)
+
+    private data class RoundaboutApproachFixture(
+        val graph: TopologyGraph,
+        val approachId: EdgeId,
+        val ringId: EdgeId,
+        val exitId: EdgeId,
+    )
+
+    /** approach road → roundabout internal path (with [maxVelocity] cap) → exit road. */
+    private fun roundaboutApproachFixture(
+        approachCells: Int,
+        ringCells: Int,
+        maxVelocity: Int,
+    ): RoundaboutApproachFixture {
+        val approachId = EdgeId("approach")
+        val ringId     = EdgeId("ring")
+        val exitId     = EdgeId("exit")
+        val intId      = IntersectionId(TilePos(5, 5))
+
+        val srcOut  = TopologyNode(NodeId("src_out"),  IntersectionId(TilePos(0, 5)),  CardinalDir.E, isInput = false)
+        val intInW  = TopologyNode(NodeId("int_in_W"), intId, CardinalDir.W, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E"),intId, CardinalDir.E, isInput = false)
+        val dstIn   = TopologyNode(NodeId("dst_in"),   IntersectionId(TilePos(10, 5)), CardinalDir.W, isInput = true)
+
+        val approach = TopologyEdge(approachId, srcOut.id,  intInW.id,  approachCells, isIntersectionPath = false)
+        val ring     = TopologyEdge(ringId,     intInW.id,  intOutE.id, ringCells,     isIntersectionPath = true,
+                                    maxVelocity = maxVelocity)
+        val exit     = TopologyEdge(exitId,     intOutE.id, dstIn.id,   20,            isIntersectionPath = false)
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs  = mapOf(CardinalDir.W to intInW.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id),
+            internalPaths = setOf(ringId),
+            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            cellConflicts = emptyMap(),
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        return RoundaboutApproachFixture(
+            TopologyGraph(
+                nodes = mapOf(srcOut.id to srcOut, intInW.id to intInW, intOutE.id to intOutE, dstIn.id to dstIn),
+                edges = mapOf(approachId to approach, ringId to ring, exitId to exit),
+                intersections = mapOf(intId to intersection),
+            ),
+            approachId, ringId, exitId,
+        )
+    }
+
+    /** Single roundabout internal path of [cellCount] cells with [maxVelocity] cap, followed by a long exit road. */
+    private fun roundaboutSinglePathFixture(cellCount: Int, maxVelocity: Int = Int.MAX_VALUE): RoundaboutFixture {
+        val ringId = EdgeId("ring_$cellCount")
+        val exitId = EdgeId("exit_$cellCount")
+        val intId = IntersectionId(TilePos(5, 5))
+
+        val intInW  = TopologyNode(NodeId("int_in_W_$cellCount"),  intId, CardinalDir.W, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E_$cellCount"), intId, CardinalDir.E, isInput = false)
+        val dstIn   = TopologyNode(NodeId("dst_in_$cellCount"), IntersectionId(TilePos(10, 5)), CardinalDir.W, isInput = true)
+
+        val ring = TopologyEdge(ringId, intInW.id, intOutE.id, cellCount, isIntersectionPath = true,
+                                maxVelocity = maxVelocity)
+        val exit = TopologyEdge(exitId, intOutE.id, dstIn.id, 20, isIntersectionPath = false)
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs  = mapOf(CardinalDir.W to intInW.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id),
+            internalPaths = setOf(ringId),
+            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            cellConflicts = emptyMap(),
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        return RoundaboutFixture(
+            TopologyGraph(
+                nodes = mapOf(intInW.id to intInW, intOutE.id to intOutE, dstIn.id to dstIn),
+                edges = mapOf(ringId to ring, exitId to exit),
+                intersections = mapOf(intId to intersection),
+            ),
+            ringId, exitId,
+        )
+    }
+
+    private data class RoundaboutConflictFixture(
+        val graph: TopologyGraph,
+        val approachId: EdgeId,
+        val ringAId: EdgeId,
+        val exitAId: EdgeId,
+        val ringBId: EdgeId,
+        val exitBId: EdgeId,
+    )
+
+    /**
+     * Two roundabout internal paths in the same intersection.
+     * ring_A: 2-cell path (W-input → N-output).
+     * ring_B: 6-cell path (E-input → S-output).
+     * cellConflicts: ring_A cell 0 ↔ ring_B cell 2 (same physical ring position).
+     * A 1-cell approach road feeds ring_A; ring_B needs no approach (V2 spawns on it directly).
+     */
+    private fun roundaboutConflictFixture(): RoundaboutConflictFixture {
+        val approachId = EdgeId("approach_A")
+        val ringAId    = EdgeId("ring_A")
+        val exitAId    = EdgeId("exit_A")
+        val ringBId    = EdgeId("ring_B")
+        val exitBId    = EdgeId("exit_B")
+        val intId      = IntersectionId(TilePos(5, 5))
+
+        val srcOut  = TopologyNode(NodeId("src_out"),   IntersectionId(TilePos(0, 5)), CardinalDir.E, isInput = false)
+        val intInW  = TopologyNode(NodeId("int_in_W"),  intId, CardinalDir.W, isInput = true)
+        val intOutN = TopologyNode(NodeId("int_out_N"), intId, CardinalDir.N, isInput = false)
+        val intInE  = TopologyNode(NodeId("int_in_E"),  intId, CardinalDir.E, isInput = true)
+        val intOutS = TopologyNode(NodeId("int_out_S"), intId, CardinalDir.S, isInput = false)
+        val dstAIn  = TopologyNode(NodeId("dst_A_in"), IntersectionId(TilePos(5, 0)),  CardinalDir.S, isInput = true)
+        val dstBIn  = TopologyNode(NodeId("dst_B_in"), IntersectionId(TilePos(5, 10)), CardinalDir.N, isInput = true)
+
+        val approach = TopologyEdge(approachId, srcOut.id,  intInW.id,  1, isIntersectionPath = false)
+        val ringA    = TopologyEdge(ringAId,    intInW.id,  intOutN.id, 2, isIntersectionPath = true,  maxVelocity = 1)
+        val exitA    = TopologyEdge(exitAId,    intOutN.id, dstAIn.id,  5, isIntersectionPath = false)
+        val ringB    = TopologyEdge(ringBId,    intInE.id,  intOutS.id, 6, isIntersectionPath = true,  maxVelocity = 1)
+        val exitB    = TopologyEdge(exitBId,    intOutS.id, dstBIn.id,  5, isIntersectionPath = false)
+
+        val cellA0 = CellPos(ringAId, 0)
+        val cellB2 = CellPos(ringBId, 2)
+        val cellConflicts = mapOf(cellA0 to listOf(cellB2), cellB2 to listOf(cellA0))
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.E to intInE.id),
+            outputs = mapOf(CardinalDir.N to intOutN.id, CardinalDir.S to intOutS.id),
+            internalPaths = setOf(ringAId, ringBId),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            cellConflicts = cellConflicts,
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        val graph = TopologyGraph(
+            nodes = mapOf(
+                srcOut.id to srcOut, intInW.id to intInW, intOutN.id to intOutN,
+                intInE.id to intInE, intOutS.id to intOutS, dstAIn.id to dstAIn, dstBIn.id to dstBIn,
+            ),
+            edges = mapOf(approachId to approach, ringAId to ringA, exitAId to exitA, ringBId to ringB, exitBId to exitB),
+            intersections = mapOf(intId to intersection),
+        )
+        return RoundaboutConflictFixture(graph, approachId, ringAId, exitAId, ringBId, exitBId)
+    }
+
+    private data class IntersectionLookLeftFixture(
+        val graph: TopologyGraph,
+        val approachWId: EdgeId,
+        val pathWId: EdgeId,
+        val exitWId: EdgeId,
+        val pathNId: EdgeId,
+        val exitNId: EdgeId,
+    )
+
+    /**
+     * Minimal intersection with two conflicting internal paths:
+     *   path_N: 3-cell path from N arm (priority). Entry = cell 0, centre = cell 1.
+     *   path_W: 3-cell path from W arm (yields to N). Entry = cell 0, centre = cell 1.
+     * cellConflicts: path_W cell 0 blocked by path_N cell 0 (entry) and path_N cell 1 (centre).
+     * A 1-cell approach road feeds path_W. path_N has no approach (V1 starts directly on it).
+     */
+    private fun intersectionLookLeftFixture(): IntersectionLookLeftFixture {
+        val approachWId = EdgeId("approach_W")
+        val pathWId     = EdgeId("path_W")
+        val exitWId     = EdgeId("exit_W")
+        val pathNId     = EdgeId("path_N")
+        val exitNId     = EdgeId("exit_N")
+        val intId       = IntersectionId(TilePos(5, 5))
+
+        val srcOut  = TopologyNode(NodeId("src_out"),    IntersectionId(TilePos(0, 5)), CardinalDir.E, isInput = false)
+        val intInW  = TopologyNode(NodeId("int_in_W"),   intId, CardinalDir.W, isInput = true)
+        val intOutE = TopologyNode(NodeId("int_out_E"),  intId, CardinalDir.E, isInput = false)
+        val intInN  = TopologyNode(NodeId("int_in_N"),   intId, CardinalDir.N, isInput = true)
+        val intOutS = TopologyNode(NodeId("int_out_S"),  intId, CardinalDir.S, isInput = false)
+        val dstW    = TopologyNode(NodeId("dst_W"), IntersectionId(TilePos(10, 5)), CardinalDir.W, isInput = true)
+        val dstN    = TopologyNode(NodeId("dst_N"), IntersectionId(TilePos(5, 10)), CardinalDir.N, isInput = true)
+
+        val approach = TopologyEdge(approachWId, srcOut.id, intInW.id, 1, isIntersectionPath = false)
+        val pathW    = TopologyEdge(pathWId, intInW.id, intOutE.id, 3, isIntersectionPath = true)
+        val exitW    = TopologyEdge(exitWId, intOutE.id, dstW.id,   5, isIntersectionPath = false)
+        val pathN    = TopologyEdge(pathNId, intInN.id, intOutS.id, 3, isIntersectionPath = true)
+        val exitN    = TopologyEdge(exitNId, intOutS.id, dstN.id,   5, isIntersectionPath = false)
+
+        // N arm is to W arm's left (W heading east, left = north).
+        // W-arm path yields to N-arm path: path_W entry blocked by ALL cells of path_N.
+        // N entry blocked by W entry only (right-of-way: N waits only when W is at boundary).
+        val centreN = CellPos(pathNId, 1)
+        val entryN  = CellPos(pathNId, 0)
+        val entryW  = CellPos(pathWId, 0)
+        val centreW = CellPos(pathWId, 1)
+        val allPathNCells = (0 until 3).map { CellPos(pathNId, it) }
+        val cellConflicts = mapOf(
+            entryW  to allPathNCells,              // W yields to N: blocked by all cells of path_N
+            entryN  to listOf(entryW),             // N blocked when W is at entry
+            centreW to listOf(centreN),            // mutual centre conflict
+            centreN to listOf(centreW),
+        )
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
+            outputs = mapOf(CardinalDir.E to intOutE.id, CardinalDir.S to intOutS.id),
+            internalPaths = setOf(pathWId, pathNId),
+            phases = listOf(SignalPhase("p0", setOf(pathWId, pathNId), 70)),
+            cellConflicts = cellConflicts,
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        val graph = TopologyGraph(
+            nodes = mapOf(
+                srcOut.id to srcOut, intInW.id to intInW, intOutE.id to intOutE,
+                intInN.id to intInN, intOutS.id to intOutS, dstW.id to dstW, dstN.id to dstN,
+            ),
+            edges = mapOf(approachWId to approach, pathWId to pathW, exitWId to exitW, pathNId to pathN, exitNId to exitN),
+            intersections = mapOf(intId to intersection),
+        )
+        return IntersectionLookLeftFixture(graph, approachWId, pathWId, exitWId, pathNId, exitNId)
+    }
+
+    private data class RoundaboutAdjacentConflictFixture(
+        val graph: TopologyGraph,
+        val approachId: EdgeId,
+        val ringAId: EdgeId,
+        val exitAId: EdgeId,
+        val ringBId: EdgeId,
+        val exitBId: EdgeId,
+    )
+
+    /**
+     * Two roundabout internal paths in the same intersection.
+     * ring_A: 2-cell W-arm path (startSeg=1), cell 0 at ring addr (1, 0).
+     * ring_B: 2-cell N-arm path (startSeg=0), cell 1 (last) at ring addr (0, 1).
+     * Adjacent-position conflict: ring_A cell 0 ↔ ring_B cell 1 (upstream segment last position).
+     * A 1-cell approach road feeds ring_A; V2 spawns directly on ring_B.
+     */
+    private fun roundaboutAdjacentConflictFixture(): RoundaboutAdjacentConflictFixture {
+        val approachId = EdgeId("approach_adj")
+        val ringAId    = EdgeId("ring_A_adj")
+        val exitAId    = EdgeId("exit_A_adj")
+        val ringBId    = EdgeId("ring_B_adj")
+        val exitBId    = EdgeId("exit_B_adj")
+        val intId      = IntersectionId(TilePos(5, 5))
+
+        val srcOut  = TopologyNode(NodeId("src_out_adj"),   IntersectionId(TilePos(0, 5)), CardinalDir.E, isInput = false)
+        val intInW  = TopologyNode(NodeId("int_in_W_adj"),  intId, CardinalDir.W, isInput = true)
+        val intOutS = TopologyNode(NodeId("int_out_S_adj"), intId, CardinalDir.S, isInput = false)
+        val intInN  = TopologyNode(NodeId("int_in_N_adj"),  intId, CardinalDir.N, isInput = true)
+        val intOutW = TopologyNode(NodeId("int_out_W_adj"), intId, CardinalDir.W, isInput = false)
+        val dstAIn  = TopologyNode(NodeId("dst_A_adj"), IntersectionId(TilePos(5, 10)), CardinalDir.N, isInput = true)
+        val dstBIn  = TopologyNode(NodeId("dst_B_adj"), IntersectionId(TilePos(0, 5)),  CardinalDir.E, isInput = true)
+
+        val approach = TopologyEdge(approachId, srcOut.id,  intInW.id,  1, isIntersectionPath = false)
+        // ring_A: W arm (startSeg=1), first exit → S arm, 2 cells. Cell 0 = addr (1,0).
+        val ringA    = TopologyEdge(ringAId,    intInW.id,  intOutS.id, 2, isIntersectionPath = true,  maxVelocity = 1)
+        val exitA    = TopologyEdge(exitAId,    intOutS.id, dstAIn.id,  5, isIntersectionPath = false)
+        // ring_B: N arm (startSeg=0), first exit → W arm, 2 cells. Cell 1 = addr (0,1).
+        val ringB    = TopologyEdge(ringBId,    intInN.id,  intOutW.id, 2, isIntersectionPath = true,  maxVelocity = 1)
+        val exitB    = TopologyEdge(exitBId,    intOutW.id, dstBIn.id,  5, isIntersectionPath = false)
+
+        // Adjacent-position conflict: ring_A cell 0 (addr 1,0) ↔ ring_B cell 1 (addr 0,1).
+        // This models the "look left" rule: W-arm entry must yield to N-arm traffic at last N-W position.
+        val cellA0 = CellPos(ringAId, 0)
+        val cellB1 = CellPos(ringBId, 1)
+        val cellConflicts = mapOf(cellA0 to listOf(cellB1), cellB1 to listOf(cellA0))
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
+            outputs = mapOf(CardinalDir.S to intOutS.id, CardinalDir.W to intOutW.id),
+            internalPaths = setOf(ringAId, ringBId),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            cellConflicts = cellConflicts,
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        val graph = TopologyGraph(
+            nodes = mapOf(
+                srcOut.id to srcOut, intInW.id to intInW, intOutS.id to intOutS,
+                intInN.id to intInN, intOutW.id to intOutW, dstAIn.id to dstAIn, dstBIn.id to dstBIn,
+            ),
+            edges = mapOf(approachId to approach, ringAId to ringA, exitAId to exitA, ringBId to ringB, exitBId to exitB),
+            intersections = mapOf(intId to intersection),
+        )
+        return RoundaboutAdjacentConflictFixture(graph, approachId, ringAId, exitAId, ringBId, exitBId)
+    }
+
+    private data class RoundaboutExitConflictFixture(
+        val graph: TopologyGraph,
+        val ringAId: EdgeId,
+        val exitAId: EdgeId,
+        val ringBId: EdgeId,
+        val exitBId: EdgeId,
+    )
+
+    /**
+     * Two roundabout internal paths in the same intersection.
+     * ring_A: 2-cell path. ring_B: 6-cell path.
+     * cellConflicts: ring_A cell 1 (last cell of A) ↔ ring_B cell 5 (last / exit cell of B).
+     * No approach road — V1 starts directly on ring_A cell 0.
+     */
+    private fun roundaboutExitConflictFixture(): RoundaboutExitConflictFixture {
+        val ringAId = EdgeId("ring_A_exit")
+        val exitAId = EdgeId("exit_A_exit")
+        val ringBId = EdgeId("ring_B_exit")
+        val exitBId = EdgeId("exit_B_exit")
+        val intId   = IntersectionId(TilePos(5, 5))
+
+        val intInW  = TopologyNode(NodeId("int_in_W_e"),  intId, CardinalDir.W, isInput = true)
+        val intOutN = TopologyNode(NodeId("int_out_N_e"), intId, CardinalDir.N, isInput = false)
+        val intInE  = TopologyNode(NodeId("int_in_E_e"),  intId, CardinalDir.E, isInput = true)
+        val intOutS = TopologyNode(NodeId("int_out_S_e"), intId, CardinalDir.S, isInput = false)
+        val dstAIn  = TopologyNode(NodeId("dst_A_e"), IntersectionId(TilePos(5, 0)),  CardinalDir.S, isInput = true)
+        val dstBIn  = TopologyNode(NodeId("dst_B_e"), IntersectionId(TilePos(5, 10)), CardinalDir.N, isInput = true)
+
+        val ringA = TopologyEdge(ringAId, intInW.id, intOutN.id, 2, isIntersectionPath = true, maxVelocity = 1)
+        val exitA = TopologyEdge(exitAId, intOutN.id, dstAIn.id, 5, isIntersectionPath = false)
+        val ringB = TopologyEdge(ringBId, intInE.id, intOutS.id, 6, isIntersectionPath = true, maxVelocity = 1)
+        val exitB = TopologyEdge(exitBId, intOutS.id, dstBIn.id, 5, isIntersectionPath = false)
+
+        // ring_A cell 1 (last cell) and ring_B cell 5 (last / exit cell) share the same ring position.
+        val cellA1 = CellPos(ringAId, 1)
+        val cellB5 = CellPos(ringBId, 5)
+        val cellConflicts = mapOf(cellA1 to listOf(cellB5), cellB5 to listOf(cellA1))
+
+        val intersection = TopologyIntersection(
+            id = intId,
+            inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.E to intInE.id),
+            outputs = mapOf(CardinalDir.N to intOutN.id, CardinalDir.S to intOutS.id),
+            internalPaths = setOf(ringAId, ringBId),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            cellConflicts = cellConflicts,
+            signalTier = SignalTier.ManualControl,
+            automations = emptySet(),
+        )
+        val graph = TopologyGraph(
+            nodes = mapOf(
+                intInW.id to intInW, intOutN.id to intOutN,
+                intInE.id to intInE, intOutS.id to intOutS,
+                dstAIn.id to dstAIn, dstBIn.id to dstBIn,
+            ),
+            edges = mapOf(ringAId to ringA, exitAId to exitA, ringBId to ringB, exitBId to exitB),
+            intersections = mapOf(intId to intersection),
+        )
+        return RoundaboutExitConflictFixture(graph, ringAId, exitAId, ringBId, exitBId)
+    }
 
     /** Roundabout ring segment (isIntersectionPath=true, 6 cells) followed by an exit road edge. */
     private fun roundaboutRingTopology(): RoundaboutFixture {
@@ -403,7 +1001,7 @@ class VehicleMovementEngineTest {
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(ringId),
             phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
-            conflicts = emptySet(),
+            cellConflicts = emptyMap(),
             signalTier = SignalTier.ManualControl,
             automations = emptySet(),
         )
@@ -460,7 +1058,7 @@ class VehicleMovementEngineTest {
         outputs = outputs,
         internalPaths = emptySet(),
         phases = listOf(SignalPhase("${id.tilePos.col}_${id.tilePos.row}_p0", emptySet(), 70)),
-        conflicts = emptySet(),
+        cellConflicts = emptyMap(),
         signalTier = SignalTier.ManualControl,
         automations = emptySet(),
     )

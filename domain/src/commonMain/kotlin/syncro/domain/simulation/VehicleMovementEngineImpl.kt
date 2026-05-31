@@ -69,10 +69,15 @@ class VehicleMovementEngineImpl(
     ): MoveIntent {
         val moving = vehicle.state as VehicleState.Moving
 
-        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology)
+        // Per-edge velocity cap: computed before the gap so the gap function can use it to
+        // inject a "virtual brake point" when the route ahead enters a lower-vMax edge.
+        val edgeVMax = topology.edges[moving.position.edgeId]?.maxVelocity ?: Int.MAX_VALUE
+        val effectiveVMax = minOf(vMaxInt, edgeVMax)
 
-        var v = moving.velocity
-        if (v < vMaxInt && gap > v) v++                                       // 1. Acceleration
+        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology, effectiveVMax)
+
+        var v = minOf(moving.velocity, effectiveVMax)                         // cap on edge entry
+        if (v < effectiveVMax && gap > v) v++                                 // 1. Acceleration
         if (gap <= v) v = gap                                                 // 2. Braking
         // 3. Dawdling — skip when step 2 forced v = gap (braking regime): a further -1 would
         // stop the vehicle one cell short of the car ahead, creating the one-cell queue gap
@@ -129,18 +134,27 @@ class VehicleMovementEngineImpl(
     /**
      * Walk forward along [remainingRoute] counting unoccupied cells (T019: uses full topology
      * so intersection path edges are identified via [TopologyEdge.isIntersectionPath]).
+     *
+     * [effectiveVMax] is the velocity limit on the vehicle's current edge.  When the route
+     * ahead crosses into an edge with a lower [TopologyEdge.maxVelocity], the gap is capped at
+     * `gap + newEdge.maxVelocity` and counting stops.  This gives the NS braking step enough
+     * distance to decelerate to the new limit before entry — preventing vehicles from arriving
+     * at roundabout internal paths (maxVelocity = vMaxRoundabout = 1) with high velocity and
+     * skipping cells deep into the ring.
      */
     private fun computeGap(
         moving: VehicleState.Moving,
         destination: CellPos,
         occupancy: Set<CellPos>,
         topology: TopologyGraph,
+        effectiveVMax: Int,
     ): Int {
         val route = moving.remainingRoute
         val horizon = vMaxInt + 1  // beyond vMax+1 the gap value no longer affects NS decisions
         var gap = 0
         var edgeIdx = 0
         var cell = moving.position.cell + 1
+        var prevEdgeIdx = 0  // detects boundary crossings inside the loop
 
         while (gap < horizon) {
             // Cross to next edge if we've stepped off the current one.
@@ -154,12 +168,31 @@ class VehicleMovementEngineImpl(
             val edgeId = route[edgeIdx]
             val edge = topology.edges[edgeId]!!
             val pos = CellPos(edgeId, cell)
-            // FR-004: intersection admission decision point — cell 0 of each internal path.
-            if (edge.isIntersectionPath && cell == 0) {
-                // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
-                // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
-                //       an already-accepted greenway in the same tick.
+
+            // FR-004: intersection conflict check — applies to every cell of every internal path,
+            // not just cell 0, so that stuck vehicles at mid-ring or exit positions also block
+            // vehicles that would reach the same physical ring position.
+            // Must precede the speed-limit boundary return so conflict detection is never bypassed.
+            if (edge.isIntersectionPath) {
+                if (cell == 0) {
+                    // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
+                    // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
+                    //       an already-accepted greenway in the same tick.
+                }
+                val iid = topology.nodes[edge.from]?.intersectionId
+                val conflicts = iid?.let { topology.intersections[it]?.cellConflicts?.get(pos) }
+                if (conflicts != null && conflicts.any { it != moving.position && it in occupancy }) {
+                    return gap
+                }
             }
+
+            // Speed-limit boundary: when entering a new edge with a lower maxVelocity, allow
+            // the vehicle to see only that many more cells ahead.  The NS braking step will
+            // then decelerate the vehicle to the new limit before it crosses the boundary.
+            if (cell == 0 && edgeIdx > prevEdgeIdx && edge.maxVelocity < effectiveVMax) {
+                return minOf(gap + edge.maxVelocity, horizon)
+            }
+            prevEdgeIdx = edgeIdx
             // Occupancy check must precede the destination check: a Moving vehicle already at
             // this cell blocks approach like any other obstacle. Checking destination first would
             // grant gap+1 past an occupied cell, producing a phantom two-car collision that the

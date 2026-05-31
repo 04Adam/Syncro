@@ -9,9 +9,12 @@ data class BalanceConfig(
     // Simulation granularity: ticks per in-game day (480 = 2 ticks/sec × 240 sec = 4 real minutes per game day)
     val ticksPerInGameDay: Int = 480,
 
-    // NS physics globals (per-edge overrides deferred to a future branch)
+    // NS physics globals; per-edge overrides applied at cell-transition time.
     val vMax: Float = 5f,
     val dawdlingProbability: Float = 0.1f,
+    // Speed cap on roundabout internal paths; 1 cell/tick gives exact arc-length proportionality
+    // (2/4/6/8-cell paths take 2/4/6/8 ticks) and prevents artificial speed-up on long arcs.
+    val vMaxRoundabout: Int = 1,
 
     // Economy
     val baseTripValue: Float = 10f,
