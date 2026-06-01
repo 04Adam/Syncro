@@ -9,6 +9,8 @@ import kotlinx.coroutines.test.runTest
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.traffic.PhaseSchedulerImpl
+import syncro.domain.traffic.SplitProviderImpl
 import syncro.domain.vehicle.VehicleDepartureScheduler
 import syncro.domain.vehicle.VehicleDestinationSelector
 
@@ -30,6 +32,8 @@ class RenderFrameTest {
                 logger = NoOpGameLogger,
                 random = Random(0),
             ),
+            splitProvider = SplitProviderImpl(),
+            phaseScheduler = PhaseSchedulerImpl(),
         )
     }
 

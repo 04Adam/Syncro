@@ -14,6 +14,8 @@ import syncro.domain.city.VehicleId
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.traffic.PhaseSchedulerImpl
+import syncro.domain.traffic.SplitProviderImpl
 import syncro.domain.vehicle.Vehicle
 import syncro.domain.vehicle.VehicleDepartureScheduler
 import syncro.domain.vehicle.VehicleDestinationSelector
@@ -75,6 +77,8 @@ class SimulationEngineImplTest {
                 logger = NoOpGameLogger,
                 random = Random(0),
             ),
+            splitProvider = SplitProviderImpl(),
+            phaseScheduler = PhaseSchedulerImpl(),
         )
     }
 

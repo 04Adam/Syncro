@@ -17,6 +17,8 @@ import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.traffic.PhaseSchedulerImpl
+import syncro.domain.traffic.SplitProviderImpl
 import syncro.domain.vehicle.VehicleDepartureScheduler
 import syncro.domain.vehicle.VehicleDestinationSelector
 import syncro.ui.game.GameScreen
@@ -46,6 +48,8 @@ fun main() {
             logger = StderrGameLogger,
             random = random,
         ),
+        splitProvider = SplitProviderImpl(),
+        phaseScheduler = PhaseSchedulerImpl(),
     )
     val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope)
     val gameLoop = GameLoop(engine = engine, viewModel = viewModel)

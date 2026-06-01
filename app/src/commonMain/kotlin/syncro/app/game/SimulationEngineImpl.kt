@@ -10,6 +10,9 @@ import syncro.domain.simulation.GameClock
 import syncro.domain.simulation.GameTourPhase
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.VehicleMovementEngine
+import syncro.domain.traffic.PhaseScheduler
+import syncro.domain.traffic.PhaseSchedulerState
+import syncro.domain.traffic.SplitProvider
 import syncro.domain.vehicle.DepartureDecision
 import syncro.domain.vehicle.VehicleDepartureScheduler
 import syncro.domain.vehicle.VehicleState
@@ -21,6 +24,8 @@ class SimulationEngineImpl(
     private val topology: TopologyGraph,
     private val random: Random,
     private val departureScheduler: VehicleDepartureScheduler,
+    private val splitProvider: SplitProvider,
+    private val phaseScheduler: PhaseScheduler,
 ) : SimulationEngine {
 
     private var pendingDepartures: List<DepartureDecision> = emptyList()
@@ -40,7 +45,10 @@ class SimulationEngineImpl(
         // FR-012: schedule departures; decisions are applied at the start of the next tick.
         pendingDepartures = scheduleDepartures(state, result)
 
-        // NS pass — newly applied departures participate with velocity = 1 (FR-013)
+        // Advance signal phases: SplitProvider → PhaseScheduler → updated SignalOutput
+        state = advanceSignals(state)
+
+        // NS pass — reads updated SignalOutput; newly applied departures participate with velocity = 1 (FR-013)
         state = movementEngine.tick(state, topology, random)
 
         return state
@@ -99,6 +107,29 @@ class SimulationEngineImpl(
             )
         }
         return if (changed) state.copy(vehicles = updated) else state
+    }
+
+    private fun advanceSignals(state: SessionState): SessionState {
+        val splitResults = splitProvider.compute(state, topology)
+        val intersections = state.city.topology.intersections
+
+        val newSignalOutputs = HashMap(state.signalOutput)
+        val newSchedulerStates = HashMap(state.phaseSchedulerState)
+
+        for ((id, intersection) in intersections) {
+            val (cycleLength, split, newCameraState) = splitResults[id] ?: continue
+            val schedulerState = state.phaseSchedulerState[id] ?: PhaseSchedulerState(cyclePhase = 0f)
+            val (newSchedulerState, signalOutput) = phaseScheduler.tick(
+                intersection,
+                cycleLength,
+                split,
+                schedulerState.copy(cameraState = newCameraState),
+            )
+            newSignalOutputs[id] = signalOutput
+            newSchedulerStates[id] = newSchedulerState
+        }
+
+        return state.copy(signalOutput = newSignalOutputs, phaseSchedulerState = newSchedulerStates)
     }
 
     private fun scheduleDepartures(state: SessionState, result: OrchestratorResult): List<DepartureDecision> {
