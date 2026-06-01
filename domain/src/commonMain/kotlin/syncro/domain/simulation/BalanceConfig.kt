@@ -62,6 +62,11 @@ data class BalanceConfig(
     val cellsInternalRight: Int = 3,
     val cellsInternalLeft: Int = 4,
 
+    // Signal timing
+    val defaultCycleLengthTicks: Int = 60,
+    val goOnRedVelocityThreshold: Int = 2,
+    val trafficCameraUpdateIntervalTicks: Int = 5,
+
     // Upgrade costs (in currency units)
     val costFixedTimeSignal: Int = 50,
     val costInductiveLoop: Int = 150,
@@ -76,7 +81,7 @@ data class BalanceConfig(
 fun defaultDepartureParams(): Map<DayPhase, DepartureParameters> = mapOf(
     DayPhase.EARLY_MORNING to DepartureParameters(0.15f),
     DayPhase.MORNING_RUSH  to DepartureParameters(0.85f),
-    DayPhase.MIDDAY        to DepartureParameters(0.28f),
+    DayPhase.MIDDAY        to DepartureParameters(0.18f),
     DayPhase.MIDDAY_RUSH   to DepartureParameters(0.74f),
     DayPhase.AFTERNOON     to DepartureParameters(0.48f),
     DayPhase.EVENING_RUSH  to DepartureParameters(0.95f),

@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import syncro.domain.simulation.BalanceConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -494,6 +495,137 @@ class TopologyGraphTest {
                         "(${internalEdge.cellCount} cells), but route was: " +
                         result.route.map { it.value }
                 )
+            }
+        }
+    }
+
+    // ── T-TB-015 to T-TB-020: Phase set validation (§1) ──────────────────────
+
+    // T-TB-015: X-intersection has exactly 4 phases
+    @Test
+    fun intersectionXHasExactly4Phases() {
+        val xTiles = city.tiles.entries.filter { (_, t) -> t == TileType.IntersectionX }
+        assertTrue(xTiles.isNotEmpty(), "Expected at least one IntersectionX in city")
+        for ((pos, _) in xTiles) {
+            val intersection = assertNotNull(topology.intersections[IntersectionId(pos)])
+            assertEquals(4, intersection.phases.size, "IntersectionX at $pos must have exactly 4 phases")
+        }
+    }
+
+    // T-TB-016: X-intersection phase 0 has only W/E inputs
+    @Test
+    fun intersectionXPhase0HasOnlyWestEastInputs() {
+        val xTiles = city.tiles.entries.filter { (_, t) -> t == TileType.IntersectionX }
+        assertTrue(xTiles.isNotEmpty(), "Expected at least one IntersectionX in city")
+        for ((pos, _) in xTiles) {
+            val intersection = assertNotNull(topology.intersections[IntersectionId(pos)])
+            val phase0 = intersection.phases[0]
+            for (eid in phase0.greenPaths) {
+                val edge = assertNotNull(topology.edges[eid], "Edge $eid missing from topology")
+                val fromNode = assertNotNull(topology.nodes[edge.from], "Node ${edge.from} missing")
+                assertTrue(
+                    fromNode.direction in setOf(CardinalDir.W, CardinalDir.E),
+                    "IntersectionX at $pos phase 0: path $eid has from-direction ${fromNode.direction}, expected W or E",
+                )
+            }
+        }
+    }
+
+    // T-TB-017: X-intersection all 12 internal paths covered across 4 phases
+    @Test
+    fun intersectionXAllInternalPathsCoveredAcross4Phases() {
+        val xTiles = city.tiles.entries.filter { (_, t) -> t == TileType.IntersectionX }
+        assertTrue(xTiles.isNotEmpty(), "Expected at least one IntersectionX in city")
+        for ((pos, _) in xTiles) {
+            val intersection = assertNotNull(topology.intersections[IntersectionId(pos)])
+            val covered = intersection.phases.flatMap { it.greenPaths }.toSet()
+            assertEquals(
+                intersection.internalPaths,
+                covered,
+                "IntersectionX at $pos: not all internal paths covered across 4 phases",
+            )
+        }
+    }
+
+    // T-TB-018: T-intersection has exactly 3 phases; each blocks exactly one input arm
+    @Test
+    fun intersectionTHasExactly3PhasesEachBlockingOneArm() {
+        val tTiles = city.tiles.entries.filter { (_, t) -> t is TileType.IntersectionT }
+        assertTrue(tTiles.isNotEmpty(), "Expected at least one IntersectionT in city")
+        for ((pos, _) in tTiles) {
+            val intersection = assertNotNull(topology.intersections[IntersectionId(pos)])
+            assertEquals(3, intersection.phases.size, "IntersectionT at $pos must have exactly 3 phases")
+            val blockedArms = intersection.phases.map { phase ->
+                // Blocked arm = the input arm with no paths in greenPaths
+                val greenFromDirs = phase.greenPaths.map { eid ->
+                    topology.nodes[topology.edges[eid]!!.from]!!.direction
+                }.toSet()
+                intersection.inputs.keys.single { it !in greenFromDirs }
+            }
+            assertEquals(
+                3,
+                blockedArms.toSet().size,
+                "IntersectionT at $pos: phases must block 3 distinct input arms, got $blockedArms",
+            )
+        }
+    }
+
+    // T-TB-019: Roundabout has exactly 1 phase with all paths green
+    @Test
+    fun roundaboutHasExactly1PhaseWithAllPathsGreen() {
+        val roundaboutTiles = city.tiles.entries.filter { (_, t) -> t == TileType.Roundabout }
+        assertTrue(roundaboutTiles.isNotEmpty(), "Expected at least one Roundabout in city")
+        for ((pos, _) in roundaboutTiles) {
+            val intersection = assertNotNull(topology.intersections[IntersectionId(pos)])
+            assertEquals(1, intersection.phases.size, "Roundabout at $pos must have exactly 1 phase")
+            assertEquals(
+                intersection.internalPaths,
+                intersection.phases[0].greenPaths,
+                "Roundabout at $pos: single phase must have all internal paths green",
+            )
+        }
+    }
+
+    // T-TB-020: No phase contains chord-conflicting paths
+    @Test
+    fun noPhasesContainChordConflictingPaths() {
+        val armCCW = mapOf(CardinalDir.N to 0, CardinalDir.W to 1, CardinalDir.S to 2, CardinalDir.E to 3)
+
+        fun strictlyBetweenCCW(x: Int, start: Int, end: Int): Boolean {
+            val xRel = (x - start + 4) % 4
+            val endRel = (end - start + 4) % 4
+            return xRel > 0 && xRel < endRel
+        }
+
+        fun pathsConflict(from1: CardinalDir, to1: CardinalDir, from2: CardinalDir, to2: CardinalDir): Boolean {
+            if (from1 == from2) return false
+            val a = armCCW[from1]!!; val b = armCCW[to1]!!
+            val c = armCCW[from2]!!; val d = armCCW[to2]!!
+            if (a == b || c == d) return false
+            return strictlyBetweenCCW(c, a, b) != strictlyBetweenCCW(d, a, b)
+        }
+
+        // Roundabouts use the ring-segment conflict model, not chord-crossing; skip them.
+        val nonRoundaboutIntersections = topology.intersections.values
+            .filter { it.phases.none { p -> p.id.endsWith("_ring") } }
+        for (intersection in nonRoundaboutIntersections) {
+            for (phase in intersection.phases) {
+                val pathList = phase.greenPaths.toList()
+                for (i in pathList.indices) {
+                    for (j in i + 1 until pathList.size) {
+                        val e1 = topology.edges[pathList[i]] ?: continue
+                        val e2 = topology.edges[pathList[j]] ?: continue
+                        if (!e1.isIntersectionPath || !e2.isIntersectionPath) continue
+                        val from1 = topology.nodes[e1.from]!!.direction
+                        val to1   = topology.nodes[e1.to]!!.direction
+                        val from2 = topology.nodes[e2.from]!!.direction
+                        val to2   = topology.nodes[e2.to]!!.direction
+                        assertFalse(
+                            pathsConflict(from1, to1, from2, to2),
+                            "Intersection ${intersection.id.tilePos} phase ${phase.id}: paths $from1→$to1 and $from2→$to2 conflict",
+                        )
+                    }
+                }
             }
         }
     }

@@ -2,7 +2,6 @@ package syncro.domain.city
 
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.traffic.SignalPhase
-import syncro.domain.traffic.SignalTier
 
 internal class TopologyBuilder(
     private val tiles: Map<TilePos, TileType>,
@@ -214,15 +213,20 @@ internal class TopologyBuilder(
             else
                 buildIntersectionCellConflicts(internalPaths, edges, nodes)
 
+            val phases = when (type) {
+                TileType.IntersectionX -> buildIntersectionXPhases(pos)
+                is TileType.IntersectionT -> buildIntersectionTPhases(pos, arms)
+                TileType.Roundabout -> listOf(SignalPhase("${pos.col}_${pos.row}_ring", internalPaths))
+                else -> emptyList()
+            }
+
             intersections[iid] = TopologyIntersection(
                 id = iid,
                 inputs = inputs,
                 outputs = outputs,
                 internalPaths = internalPaths,
-                phases = listOf(SignalPhase("${pos.col}_${pos.row}_p0", internalPaths, 70)),
+                phases = phases,
                 cellConflicts = cellConflicts,
-                signalTier = SignalTier.ManualControl,
-                automations = emptySet(),
             )
         }
 
@@ -291,6 +295,39 @@ internal class TopologyBuilder(
             entranceMap = entranceMap,
             buildingEntrancesMap = buildingEntrancesMap,
         )
+    }
+
+    private fun buildIntersectionXPhases(pos: TilePos): List<SignalPhase> {
+        fun e(from: CardinalDir, to: CardinalDir) = EdgeId("${pos.col}_${pos.row}_${from.name}_${to.name}")
+        val prefix = "${pos.col}_${pos.row}"
+        return listOf(
+            SignalPhase("${prefix}_p0", setOf(e(CardinalDir.W, CardinalDir.E), e(CardinalDir.W, CardinalDir.S), e(CardinalDir.E, CardinalDir.W), e(CardinalDir.E, CardinalDir.N))),
+            SignalPhase("${prefix}_p1", setOf(e(CardinalDir.N, CardinalDir.W), e(CardinalDir.N, CardinalDir.S), e(CardinalDir.S, CardinalDir.N), e(CardinalDir.S, CardinalDir.E))),
+            SignalPhase("${prefix}_p2", setOf(e(CardinalDir.W, CardinalDir.N), e(CardinalDir.E, CardinalDir.S), e(CardinalDir.S, CardinalDir.E), e(CardinalDir.N, CardinalDir.W))),
+            SignalPhase("${prefix}_p3", setOf(e(CardinalDir.W, CardinalDir.S), e(CardinalDir.S, CardinalDir.W), e(CardinalDir.E, CardinalDir.N), e(CardinalDir.N, CardinalDir.E))),
+        )
+    }
+
+    // Derives 3 phases algorithmically from the present-arm set.
+    // For each blocking arm Xᵢ (in CCW order): greenPaths = all paths from the two non-blocked arms,
+    // minus the path from the CCW-next-arm (Y) into the blocked arm (Y→Xᵢ).
+    private fun buildIntersectionTPhases(pos: TilePos, presentArms: Set<CardinalDir>): List<SignalPhase> {
+        val prefix = "${pos.col}_${pos.row}"
+        val armsInCCW = presentArms.sortedBy { armCCW[it]!! }
+        return armsInCCW.mapIndexed { i, blockedArm ->
+            val nonBlocked = armsInCCW.filter { it != blockedArm }
+            val yArm = armsInCCW[(i + 1) % armsInCCW.size]
+            val greenPaths = buildSet<EdgeId> {
+                for (fromArm in nonBlocked) {
+                    for (toArm in presentArms) {
+                        if (toArm == fromArm) continue
+                        if (fromArm == yArm && toArm == blockedArm) continue
+                        add(EdgeId("${pos.col}_${pos.row}_${fromArm.name}_${toArm.name}"))
+                    }
+                }
+            }
+            SignalPhase("${prefix}_p${i}", greenPaths)
+        }
     }
 
     private fun internalPathCells(fromArm: CardinalDir, toArm: CardinalDir): Int = when (toArm) {

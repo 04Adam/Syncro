@@ -27,6 +27,9 @@ import syncro.domain.events.TrafficEvent
 import syncro.domain.greenway.Greenway
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
+import syncro.domain.traffic.IntersectionControl
+import syncro.domain.traffic.PhaseSchedulerState
+import syncro.domain.traffic.SignalOutput
 import syncro.domain.traffic.SignalPhase
 import syncro.domain.traffic.SignalTier
 import syncro.domain.vehicle.Vehicle
@@ -573,10 +576,8 @@ class VehicleMovementEngineTest {
             inputs = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(internalId),
-            phases = listOf(SignalPhase("p0", setOf(internalId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(internalId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return IntersectionTopologyFixture(
             TopologyGraph(
@@ -619,10 +620,8 @@ class VehicleMovementEngineTest {
             inputs = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(int1Id, int2Id),
-            phases = listOf(SignalPhase("p0", setOf(int1Id, int2Id), 70)),
+            phases = listOf(SignalPhase("p0", setOf(int1Id, int2Id))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return DualApproachFixture(
             TopologyGraph(
@@ -669,10 +668,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(ringId),
-            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return RoundaboutApproachFixture(
             TopologyGraph(
@@ -703,10 +700,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(ringId),
-            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return RoundaboutFixture(
             TopologyGraph(
@@ -765,10 +760,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.E to intInE.id),
             outputs = mapOf(CardinalDir.N to intOutN.id, CardinalDir.S to intOutS.id),
             internalPaths = setOf(ringAId, ringBId),
-            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -839,10 +832,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
             outputs = mapOf(CardinalDir.E to intOutE.id, CardinalDir.S to intOutS.id),
             internalPaths = setOf(pathWId, pathNId),
-            phases = listOf(SignalPhase("p0", setOf(pathWId, pathNId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(pathWId, pathNId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -906,10 +897,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
             outputs = mapOf(CardinalDir.S to intOutS.id, CardinalDir.W to intOutW.id),
             internalPaths = setOf(ringAId, ringBId),
-            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -965,10 +954,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.E to intInE.id),
             outputs = mapOf(CardinalDir.N to intOutN.id, CardinalDir.S to intOutS.id),
             internalPaths = setOf(ringAId, ringBId),
-            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -1000,10 +987,8 @@ class VehicleMovementEngineTest {
             inputs = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(ringId),
-            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return RoundaboutFixture(
             TopologyGraph(
@@ -1057,10 +1042,8 @@ class VehicleMovementEngineTest {
         inputs = inputs,
         outputs = outputs,
         internalPaths = emptySet(),
-        phases = listOf(SignalPhase("${id.tilePos.col}_${id.tilePos.row}_p0", emptySet(), 70)),
+        phases = listOf(SignalPhase("${id.tilePos.col}_${id.tilePos.row}_p0", emptySet())),
         cellConflicts = emptyMap(),
-        signalTier = SignalTier.ManualControl,
-        automations = emptySet(),
     )
 
     private fun movingVehicle(
@@ -1103,8 +1086,9 @@ class VehicleMovementEngineTest {
     private fun sessionWith(vehicles: List<Vehicle>, config: BalanceConfig): SessionState =
         sessionWithCity(vehicles, config, City.create(emptyMap(), emptyMap(), day = 1, config = config))
 
-    private fun sessionWithCity(vehicles: List<Vehicle>, config: BalanceConfig, city: City): SessionState =
-        SessionState(
+    private fun sessionWithCity(vehicles: List<Vehicle>, config: BalanceConfig, city: City): SessionState {
+        val intersections = city.topology.intersections
+        return SessionState(
             city = city,
             vehicles = vehicles,
             greenways = emptyList<Greenway>(),
@@ -1122,7 +1106,15 @@ class VehicleMovementEngineTest {
             randomSeed = 0L,
             totalPenaltyTicks = 0,
             savedAt = 0L,
+            intersectionControl = intersections.mapValues {
+                IntersectionControl(SignalTier.ManualControl(), emptySet(), config.defaultCycleLengthTicks)
+            },
+            signalOutput = intersections.mapValues { (_, intersection) ->
+                SignalOutput(intersection.phases[0], intersection.phases.getOrNull(1), Int.MAX_VALUE)
+            },
+            phaseSchedulerState = intersections.mapValues { PhaseSchedulerState(0f) },
         )
+    }
 
     // ── Single-vehicle guaranteed arrival (regression for applyDepartures destination mismatch) ──
 
