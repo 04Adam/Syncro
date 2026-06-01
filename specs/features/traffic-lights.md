@@ -19,8 +19,8 @@ gating in VME. Touches `domain/` (primary) and `app/` (`SimulationEngineImpl`).
 |---|---|---|
 | 1 | Structural cleanup: slim `TopologyIntersection`, slim `SignalPhase`, correct per-type phases | ✅ Implemented |
 | 2 | New `SessionState` fields: `IntersectionControl`, `SignalOutput`, `PhaseSchedulerState` | ✅ Implemented |
-| 3 | `PhaseScheduler` — cycle-position model, phase advancement, continuity | ⬜ Pending |
-| 4 | `SplitProvider` — demand→split computation per tier | ⬜ Pending |
+| 3 | `PhaseScheduler` — cycle-position model, phase advancement, continuity | ✅ Implemented |
+| 4 | `SplitProvider` — demand→split computation per tier | ✅ Implemented |
 | 5 | `VehicleMovementEngine` — read `SignalOutput`; signal-phase gate + go-on-red | ⬜ Pending |
 | 6 | `SimulationEngineImpl` wiring — insert `SplitProvider` → `PhaseScheduler` into tick pipeline | ⬜ Pending |
 
