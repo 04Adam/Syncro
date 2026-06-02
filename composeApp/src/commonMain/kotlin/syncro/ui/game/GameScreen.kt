@@ -33,6 +33,10 @@ private const val SCROLL_ZOOM_SPEED = 0.1f
 fun GameScreen(viewModel: GameViewModel) {
     val renderFrame by viewModel.renderFrame.collectAsState()
     val city = renderFrame.nextSnapshot.city
+    val balance = renderFrame.nextSnapshot.config
+    val geometry = remember(city, balance) {
+        LaneGeometryBuilder.build(city.topology, city.tiles, city.buildings, balance)
+    }
 
     val density = LocalDensity.current
     val tileSizePx = with(density) { TILE_SIZE_DP.dp.toPx() }
@@ -140,12 +144,22 @@ fun GameScreen(viewModel: GameViewModel) {
             }
         }
 
+        // Signal-phase overlay above city tiles, below vehicles.
+        if (viewport.scale > 0f) {
+            SignalPhaseLayer(
+                viewModel = viewModel,
+                viewport = viewport,
+                geometry = geometry,
+            )
+        }
+
         // Vehicle layer rendered on top of city tiles (T043, FR-016)
         if (viewport.scale > 0f) {
             VehicleLayer(
                 viewModel = viewModel,
                 viewport = viewport,
                 frameNs = frameNs,
+                geometry = geometry,
             )
         }
     }

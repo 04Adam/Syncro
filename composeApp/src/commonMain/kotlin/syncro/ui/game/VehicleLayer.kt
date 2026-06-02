@@ -29,17 +29,13 @@ fun VehicleLayer(
     viewModel: GameViewModel,
     viewport: ViewportTransform,
     frameNs: Long,
+    geometry: GeometryCache,
     modifier: Modifier = Modifier,
 ) {
     val renderFrame by viewModel.renderFrame.collectAsState()
     val density = LocalDensity.current
     val tileSizePx = with(density) { TILE_SIZE_DP.dp.toPx() }
     val city = renderFrame.nextSnapshot.city
-    val balance = renderFrame.nextSnapshot.config
-
-    val geometry = remember(city, balance) {
-        LaneGeometryBuilder.build(city.topology, city.tiles, city.buildings, balance)
-    }
 
     val pathCache = remember { VehiclePathCache() }
     val nextSnapshot = renderFrame.nextSnapshot
