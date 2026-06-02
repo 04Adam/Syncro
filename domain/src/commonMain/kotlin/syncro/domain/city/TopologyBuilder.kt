@@ -20,6 +20,15 @@ internal class TopologyBuilder(
     // N=0, W=1, S=2, E=3 — matches geographic CCW rotation starting from North.
     private val armCCW = mapOf(CardinalDir.N to 0, CardinalDir.W to 1, CardinalDir.S to 2, CardinalDir.E to 3)
 
+    // For each arm, the arm immediately before it in CCW order (= the arm "on the left" of traffic
+    // entering from that direction). Used by buildIntersectionPhases for the bonus right-turn path.
+    private val ccwPrevOf = mapOf(
+        CardinalDir.N to CardinalDir.E,
+        CardinalDir.W to CardinalDir.N,
+        CardinalDir.S to CardinalDir.W,
+        CardinalDir.E to CardinalDir.S,
+    )
+
     // Returns true when the chord from1→to1 strictly crosses the chord from2→to2 on the
     // 4-arm CCW circle.  Two chords cross iff their endpoints alternate around the circle.
     private fun pathsConflict(from1: CardinalDir, to1: CardinalDir, from2: CardinalDir, to2: CardinalDir): Boolean {
@@ -214,8 +223,7 @@ internal class TopologyBuilder(
                 buildIntersectionCellConflicts(internalPaths, edges, nodes)
 
             val phases = when (type) {
-                TileType.IntersectionX -> buildIntersectionXPhases(pos)
-                is TileType.IntersectionT -> buildIntersectionTPhases(pos, arms)
+                TileType.IntersectionX, is TileType.IntersectionT -> buildIntersectionPhases(pos, arms)
                 TileType.Roundabout -> listOf(SignalPhase("${pos.col}_${pos.row}_ring", internalPaths))
                 else -> emptyList()
             }
@@ -297,37 +305,25 @@ internal class TopologyBuilder(
         )
     }
 
-    private fun buildIntersectionXPhases(pos: TilePos): List<SignalPhase> {
+    // Input-priority phase construction for IntersectionX and IntersectionT.
+    // One phase per present arm: all own paths from that arm are green, plus the right-turn
+    // bonus from the CCW-previous arm (the arm "on the left" of the prioritized traffic) if
+    // that arm is present. Phase id suffix is _p${armCCW[prioritizedArm]}.
+    private fun buildIntersectionPhases(pos: TilePos, presentArms: Set<CardinalDir>): List<SignalPhase> {
+        val prefix = "${pos.col}_${pos.row}"
         fun e(from: CardinalDir, to: CardinalDir) = EdgeId("${pos.col}_${pos.row}_${from.name}_${to.name}")
-        val prefix = "${pos.col}_${pos.row}"
-        return listOf(
-            SignalPhase("${prefix}_p0", setOf(e(CardinalDir.W, CardinalDir.E), e(CardinalDir.W, CardinalDir.S), e(CardinalDir.E, CardinalDir.W), e(CardinalDir.E, CardinalDir.N))),
-            SignalPhase("${prefix}_p1", setOf(e(CardinalDir.N, CardinalDir.W), e(CardinalDir.N, CardinalDir.S), e(CardinalDir.S, CardinalDir.N), e(CardinalDir.S, CardinalDir.E))),
-            SignalPhase("${prefix}_p2", setOf(e(CardinalDir.W, CardinalDir.N), e(CardinalDir.E, CardinalDir.S), e(CardinalDir.S, CardinalDir.E), e(CardinalDir.N, CardinalDir.W))),
-            SignalPhase("${prefix}_p3", setOf(e(CardinalDir.W, CardinalDir.S), e(CardinalDir.S, CardinalDir.W), e(CardinalDir.E, CardinalDir.N), e(CardinalDir.N, CardinalDir.E))),
-        )
-    }
-
-    // Derives 3 phases algorithmically from the present-arm set.
-    // For each blocking arm Xᵢ (in CCW order): greenPaths = all paths from the two non-blocked arms,
-    // minus the path from the CCW-next-arm (Y) into the blocked arm (Y→Xᵢ).
-    private fun buildIntersectionTPhases(pos: TilePos, presentArms: Set<CardinalDir>): List<SignalPhase> {
-        val prefix = "${pos.col}_${pos.row}"
-        val armsInCCW = presentArms.sortedBy { armCCW[it]!! }
-        return armsInCCW.mapIndexed { i, blockedArm ->
-            val nonBlocked = armsInCCW.filter { it != blockedArm }
-            val yArm = armsInCCW[(i + 1) % armsInCCW.size]
-            val greenPaths = buildSet<EdgeId> {
-                for (fromArm in nonBlocked) {
-                    for (toArm in presentArms) {
-                        if (toArm == fromArm) continue
-                        if (fromArm == yArm && toArm == blockedArm) continue
-                        add(EdgeId("${pos.col}_${pos.row}_${fromArm.name}_${toArm.name}"))
-                    }
+        return presentArms
+            .sortedBy { armCCW[it]!! }
+            .map { prioritizedArm ->
+                val ownPaths = (presentArms - prioritizedArm).map { exitArm -> e(prioritizedArm, exitArm) }.toSet()
+                val leftArm = ccwPrevOf[prioritizedArm]!!
+                val bonus = when {
+                    leftArm in presentArms -> setOf(e(leftArm, prioritizedArm))
+                    prioritizedArm.opposite() in presentArms -> setOf(e(prioritizedArm.opposite(), prioritizedArm))
+                    else -> emptySet()
                 }
+                SignalPhase("${prefix}_p${armCCW[prioritizedArm]}", ownPaths + bonus)
             }
-            SignalPhase("${prefix}_p${i}", greenPaths)
-        }
     }
 
     private fun internalPathCells(fromArm: CardinalDir, toArm: CardinalDir): Int = when (toArm) {

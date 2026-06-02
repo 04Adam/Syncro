@@ -114,33 +114,32 @@ class SplitProviderTest {
         )
     }
 
-    // T-SP-001: Fair-share attribution — exclusive paths on W/E approaches drive phase 0
+    // T-SP-001: Fair-share attribution — exclusive paths on W approach drive Phase W (index 1)
     @Test
-    fun fairShareAttributionExclusivePathsDrivesPhase0() {
-        // W→E and E→W are exclusive to phase 0.
+    fun fairShareAttributionExclusivePathsDrivesPhaseW() {
+        // W→E and W→N are both exclusive to Phase W (index 1).
         val wApproach = approachEdge(xIid, CardinalDir.W)
-        val eApproach = approachEdge(xIid, CardinalDir.E)
         val wToE = internalPath(xIid, CardinalDir.W, CardinalDir.E)
-        val eToW = internalPath(xIid, CardinalDir.E, CardinalDir.W)
+        val wToN = internalPath(xIid, CardinalDir.W, CardinalDir.N)
 
-        val vehicles = (0 until 4).map { movingVehicle("w$it", wApproach, wToE) } +
-                       (0 until 4).map { movingVehicle("e$it", eApproach, eToW) }
+        val vehicles = (0 until 4).map { movingVehicle("we$it", wApproach, wToE) } +
+                       (0 until 4).map { movingVehicle("wn$it", wApproach, wToN) }
 
         val state = sessionWith(vehicles, tierOverrides = mapOf(xIid to SignalTier.InductiveLoop))
         val (_, split, _) = compute(state).getValue(xIid)
 
         assertEquals(4, split.size, "X-intersection must have 4 split values")
-        assertTrue(split[0] > split[1], "split[0] must be largest; W/E exclusive paths dominate phase 0")
-        assertTrue(split[0] > split[2], "split[0] must be larger than split[2]")
-        assertTrue(split[0] > split[3], "split[0] must be larger than split[3]")
+        assertTrue(split[1] > split[0], "split[1] (Phase W) must be largest; W exclusive paths dominate")
+        assertTrue(split[1] > split[2], "split[1] must be larger than split[2]")
+        assertTrue(split[1] > split[3], "split[1] must be larger than split[3]")
     }
 
-    // T-SP-002: Fair-share attribution — N→W (shared phases 1,2) + N→S (exclusive phase 1)
+    // T-SP-002: Fair-share attribution — N→W (shared Phase N=0 and Phase W=1) + N→S (exclusive Phase N=0)
     @Test
     fun fairShareAttributionSharedPathDistributesEqually() {
-        // Vehicle intending N→W contributes equally to phases 1 and 2.
-        // Vehicle intending N→S contributes only to phase 1.
-        // → split[1] > split[2], and both are > 0.
+        // N→W is shared between Phase N (index 0) and Phase W (index 1): contributes 0.5 to each.
+        // N→S is exclusive to Phase N (index 0): contributes 1.0 to phase 0.
+        // Total: phaseDemand[0] = 1.5, phaseDemand[1] = 0.5 → split[0] > split[1].
         val nApproach = approachEdge(xIid, CardinalDir.N)
         val nToW = internalPath(xIid, CardinalDir.N, CardinalDir.W)
         val nToS = internalPath(xIid, CardinalDir.N, CardinalDir.S)
@@ -153,9 +152,10 @@ class SplitProviderTest {
         val state = sessionWith(vehicles, tierOverrides = mapOf(xIid to SignalTier.InductiveLoop))
         val (_, split, _) = compute(state).getValue(xIid)
 
-        assertEquals(0f, split[0], absoluteTolerance = 1e-5f, "No W/E demand → split[0] must be 0")
-        assertTrue(split[1] > split[2], "N→S exclusive to phase 1 makes split[1] > split[2]")
-        assertTrue(split[2] > 0f, "N→W shared path must give phase 2 a non-zero share")
+        assertEquals(0f, split[2], absoluteTolerance = 1e-5f, "No S demand → split[2] must be 0")
+        assertEquals(0f, split[3], absoluteTolerance = 1e-5f, "No E demand → split[3] must be 0")
+        assertTrue(split[0] > split[1], "N→S exclusive to Phase N makes split[0] > split[1]")
+        assertTrue(split[1] > 0f, "N→W shared path must give Phase W a non-zero share")
     }
 
     // T-SP-003: All-zero demand → equal split
@@ -210,16 +210,16 @@ class SplitProviderTest {
     @Test
     fun trafficCameraRefreshesEveryUpdateInterval() {
         val nApproach = approachEdge(xIid, CardinalDir.N)
-        val nToS = internalPath(xIid, CardinalDir.N, CardinalDir.S)  // exclusive to phase 1
+        val nToS = internalPath(xIid, CardinalDir.N, CardinalDir.S)  // exclusive to Phase N (index 0)
         val updateInterval = config.trafficCameraUpdateIntervalTicks
 
-        // Tick 0: 3 vehicles on N approach intending N→S → demand for phase 1 is non-zero
+        // Tick 0: 3 vehicles on N approach intending N→S → demand for Phase N (index 0) is non-zero
         val vehiclesAtTick0 = (0 until 3).map { movingVehicle("n$it", nApproach, nToS) }
         val state0 = sessionWith(vehiclesAtTick0, tierOverrides = mapOf(xIid to SignalTier.TrafficCamera))
         val result0 = compute(state0)
         val (_, split0, camera0) = result0.getValue(xIid)
 
-        assertTrue(split0[1] > 0f, "N→S vehicles must drive phase 1 split at tick 0")
+        assertTrue(split0[0] > 0f, "N→S vehicles must drive Phase N (index 0) split at tick 0")
 
         // Tick 1: 0 vehicles — but camera must still use cached demand from tick 0
         val state1 = state0.copy(

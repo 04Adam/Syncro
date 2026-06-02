@@ -512,21 +512,30 @@ class TopologyGraphTest {
         }
     }
 
-    // T-TB-016: X-intersection phase 0 has only W/E inputs
+    // T-TB-016: X-intersection each phase prioritizes one input (3 own paths) plus CCW-prev bonus (1 path)
     @Test
-    fun intersectionXPhase0HasOnlyWestEastInputs() {
+    fun intersectionXEachPhasePrioritizesOneInputWithBonus() {
+        val phaseOrder = listOf(CardinalDir.N, CardinalDir.W, CardinalDir.S, CardinalDir.E)
+        val ccwPrevOf = mapOf(
+            CardinalDir.N to CardinalDir.E, CardinalDir.W to CardinalDir.N,
+            CardinalDir.S to CardinalDir.W, CardinalDir.E to CardinalDir.S,
+        )
         val xTiles = city.tiles.entries.filter { (_, t) -> t == TileType.IntersectionX }
         assertTrue(xTiles.isNotEmpty(), "Expected at least one IntersectionX in city")
         for ((pos, _) in xTiles) {
             val intersection = assertNotNull(topology.intersections[IntersectionId(pos)])
-            val phase0 = intersection.phases[0]
-            for (eid in phase0.greenPaths) {
-                val edge = assertNotNull(topology.edges[eid], "Edge $eid missing from topology")
-                val fromNode = assertNotNull(topology.nodes[edge.from], "Node ${edge.from} missing")
-                assertTrue(
-                    fromNode.direction in setOf(CardinalDir.W, CardinalDir.E),
-                    "IntersectionX at $pos phase 0: path $eid has from-direction ${fromNode.direction}, expected W or E",
-                )
+            for ((idx, phase) in intersection.phases.withIndex()) {
+                val prioritizedArm = phaseOrder[idx]
+                val countByDir = phase.greenPaths
+                    .groupBy { eid -> topology.nodes[topology.edges[eid]!!.from]!!.direction }
+                    .mapValues { it.value.size }
+                assertEquals(3, countByDir[prioritizedArm],
+                    "IntersectionX at $pos phase $idx: expected 3 own paths from $prioritizedArm, got $countByDir")
+                val bonusArm = ccwPrevOf[prioritizedArm]!!
+                assertEquals(1, countByDir[bonusArm],
+                    "IntersectionX at $pos phase $idx: expected 1 bonus path from $bonusArm, got $countByDir")
+                assertEquals(2, countByDir.size,
+                    "IntersectionX at $pos phase $idx: paths must come from exactly 2 arms, got $countByDir")
             }
         }
     }
@@ -547,25 +556,26 @@ class TopologyGraphTest {
         }
     }
 
-    // T-TB-018: T-intersection has exactly 3 phases; each blocks exactly one input arm
+    // T-TB-018: T-intersection has exactly 3 phases; each prioritizes exactly one input arm
+    //           (all its own n-1 paths present). Prioritized arms are distinct across all 3 phases.
     @Test
-    fun intersectionTHasExactly3PhasesEachBlockingOneArm() {
+    fun intersectionTHasExactly3PhasesWithOneInputPrioritizedPerPhase() {
         val tTiles = city.tiles.entries.filter { (_, t) -> t is TileType.IntersectionT }
         assertTrue(tTiles.isNotEmpty(), "Expected at least one IntersectionT in city")
         for ((pos, _) in tTiles) {
             val intersection = assertNotNull(topology.intersections[IntersectionId(pos)])
             assertEquals(3, intersection.phases.size, "IntersectionT at $pos must have exactly 3 phases")
-            val blockedArms = intersection.phases.map { phase ->
-                // Blocked arm = the input arm with no paths in greenPaths
-                val greenFromDirs = phase.greenPaths.map { eid ->
-                    topology.nodes[topology.edges[eid]!!.from]!!.direction
-                }.toSet()
-                intersection.inputs.keys.single { it !in greenFromDirs }
+            val n = intersection.inputs.size  // == 3
+            val prioritizedArms = intersection.phases.map { phase ->
+                val countByDir = phase.greenPaths
+                    .groupBy { eid -> topology.nodes[topology.edges[eid]!!.from]!!.direction }
+                    .mapValues { it.value.size }
+                // Prioritized arm contributes all n-1 own paths
+                intersection.inputs.keys.single { arm -> (countByDir[arm] ?: 0) == n - 1 }
             }
             assertEquals(
-                3,
-                blockedArms.toSet().size,
-                "IntersectionT at $pos: phases must block 3 distinct input arms, got $blockedArms",
+                3, prioritizedArms.toSet().size,
+                "IntersectionT at $pos: phases must prioritize 3 distinct arms, got $prioritizedArms",
             )
         }
     }

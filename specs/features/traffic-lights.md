@@ -18,6 +18,7 @@ gating in VME. Touches `domain/` (primary) and `app/` (`SimulationEngineImpl`).
 | § | Description | Status |
 |---|---|---|
 | 1 | Structural cleanup: slim `TopologyIntersection`, slim `SignalPhase`, correct per-type phases | ✅ Implemented |
+| 1a | Phase redesign: input-priority scheme for X and T intersections | ✅ Implemented |
 | 2 | New `SessionState` fields: `IntersectionControl`, `SignalOutput`, `PhaseSchedulerState` | ✅ Implemented |
 | 3 | `PhaseScheduler` — cycle-position model, phase advancement, continuity | ✅ Implemented |
 | 4 | `SplitProvider` — demand→split computation per tier | ✅ Implemented |
@@ -147,64 +148,73 @@ phase (coverage invariant). No two paths within one phase may have crossing chor
 
 ##### `IntersectionX` — 4 phases, 12 internal paths
 
-| # | Path | | # | Path | | # | Path |
-|---|------|---|---|------|---|---|------|
-| 1 | N→W | | 5 | W→E | | 9  | S→E |
-| 2 | N→S | | 6 | W→S | | 10 | E→S |
-| 3 | N→E | | 7 | S→W | | 11 | E→W |
-| 4 | W→N | | 8 | S→N | | 12 | E→N |
+**Design rationale**: the old scheme grouped paths by crossing geometry, so a queue on the N
+approach had to wait for a phase matching its first car's specific destination. With the
+input-priority scheme each phase dedicates all green time to one input direction — every vehicle
+on the prioritized approach can proceed regardless of destination, so the queue drains at
+full intersection throughput. One bonus right-turn movement is added: the right turn from the
+**input on the left** of the prioritized traffic. "On the left" means the CCW-previous arm on
+the N=0, W=1, S=2, E=3 circle (the arm a driver at input I sees on their left hand side).
+This bonus never conflicts with any own-phase path — see Research for the proof.
 
-| Phase | id suffix | greenPaths | Blocked inputs |
-|---|---|---|---|
-| 0 | `"_p0"` | W→E, W→S, E→W, E→N | N and S inputs wait |
-| 1 | `"_p1"` | N→W, N→S, S→N, S→E | W and E inputs wait |
-| 2 | `"_p2"` | W→N, E→S, S→E, N→W | Secondary crossing phase |
-| 3 | `"_p3"` | W→S, S→W, E→N, N→E | Secondary crossing phase |
+| Phase | id suffix | Prioritized input | Own paths | Bonus (right turn from CCW-prev arm) |
+|---|---|---|---|---|
+| 0 | `"_p0"` | N | N→W, N→S, N→E | E→N |
+| 1 | `"_p1"` | W | W→N, W→E, W→S | N→W |
+| 2 | `"_p2"` | S | S→W, S→N, S→E | W→S |
+| 3 | `"_p3"` | E | E→S, E→W, E→N | S→E |
 
 Coverage (every path appears in at least one phase):
 
 | Path | Phases | | Path | Phases |
 |---|---|---|---|---|
-| N→W | 1, 2 | | S→W | 3 |
-| N→S | 1 | | S→N | 1 |
-| N→E | 3 | | S→E | 1, 2 |
-| W→N | 2 | | E→S | 2 |
-| W→E | 0 | | E→W | 0 |
-| W→S | 0, 3 | | E→N | 0, 3 |
+| N→W | 0, 1 | | S→W | 2 |
+| N→S | 0 | | S→N | 2 |
+| N→E | 0 | | S→E | 2, 3 |
+| W→N | 1 | | E→S | 3 |
+| W→E | 1 | | E→W | 3 |
+| W→S | 1, 2 | | E→N | 0, 3 |
 
-Phases 2 and 3 are confirmed non-conflicting: for every pair of paths in phase 2
-({W→N, E→S, S→E, N→W}), both chord endpoints fall on the same CCW arc — they don't alternate,
-so no chord crossing. Phase 3 ({W→S, S→W, E→N, N→E}) passes the same check. See Research
-section for the full proof.
+The 4 right-turn bonus paths (E→N, N→W, W→S, S→E) each appear in exactly 2 phases (`|I(p)| = 2`).
+All other 8 paths are exclusive to their prioritized phase (`|I(p)| = 1`).
 
 ##### `IntersectionT` — 3 phases, 6 internal paths
 
-Construction rule for any `missingArm` — deterministic from the arm set:
+Same input-priority rule as IntersectionX, adapted for the 3 present arms. For each present
+input arm `I`:
 
-1. Let `{A, B, C}` be the three present arms in CCW order on the N=0,W=1,S=2,E=3 circle.
-2. For phase `i` blocking input arm `Xᵢ`, let `Y` = the present arm immediately CCW-after `Xᵢ`:
-   - `greenPaths` = all paths from the two non-blocked arms, **except** the path `Y→Xᵢ` (the
-     path from the CCW-next arm into the blocked arm's output direction).
-   - This excluded path is the one that crosses the dominant straight-through movement in the phase.
+1. **Own paths**: all paths from `I` to each other present arm (always 2 paths for a T-intersection).
+2. **Bonus** — one of two cases, in priority order:
+   - If CCW-prev(`I`) **is present**: add the right turn CCW-prev(`I`)→`I` (same as IntersectionX).
+   - If CCW-prev(`I`) **is the missing arm**: add opp(`I`)→`I` instead — the reverse
+     straight-through from the opposite arm. This is always safe (shared endpoint `I`) and
+     always available (opp(`I`) is guaranteed present when CCW-prev is the missing arm, because
+     only one arm is missing and it cannot be both CCW-prev and opp of the same arm).
+
+Every phase ends up with exactly 3 paths.
 
 Concrete example for `missingArm = N` (present CCW order: W=1, S=2, E=3):
 
-| Phase | id suffix | Blocked input | greenPaths | Excluded path |
-|---|---|---|---|---|
-| 0 | `"_p0"` | S | W→E, E→W, W→S | E→S (CCW-next of S is E) |
-| 1 | `"_p1"` | W | E→W, E→S, S→E | S→W (CCW-next of W is S) |
-| 2 | `"_p2"` | E | S→E, S→W, W→S | W→E (CCW-next of E is W) |
+| Phase | id suffix | Prioritized input | Own paths | CCW-prev arm | Bonus | greenPaths |
+|---|---|---|---|---|---|---|
+| 1 | `"_p1"` | W | W→S, W→E | N (missing) | E→W (reverse straight-through) | W→S, W→E, E→W |
+| 2 | `"_p2"` | S | S→W, S→E | W (present) | W→S (right turn) | S→W, S→E, W→S |
+| 3 | `"_p3"` | E | E→W, E→S | S (present) | S→E (right turn) | E→W, E→S, S→E |
+
+Phase id suffix is `_p${armCCW[prioritizedArm]}` — consistent with IntersectionX
+(W=1 → `_p1`, S=2 → `_p2`, E=3 → `_p3`).
 
 Coverage for `missingArm = N`:
 
 | Path | Phases | | Path | Phases |
 |---|---|---|---|---|
-| W→E | 0 | | S→W | 2 |
-| W→S | 0, 2 | | S→E | 1, 2 |
-| E→W | 0, 1 | | E→S | 1 |
+| W→S | 1, 2 | | S→E | 2, 3 |
+| W→E | 1 | | E→W | 1, 3 |
+| S→W | 2 | | E→S | 3 |
 
-`TopologyBuilder` derives phases algorithmically from the present-arm set; no hardcoded tables
-per `missingArm` variant.
+`TopologyBuilder` uses a single `buildIntersectionPhases(pos, presentArms)` function for both
+IntersectionX and IntersectionT — no hardcoded tables per variant. The bonus selection is a
+two-branch `when`: CCW-prev present → right turn; CCW-prev missing → reverse straight-through.
 
 ##### `Roundabout` — 1 phase
 
@@ -762,18 +772,23 @@ Pass `approachQueues` to `splitProvider.compute()`. Store it as a local variable
 
 ### Phase set validity proofs
 
-**IntersectionX phases 2 and 3** — chord-alternation test (N=0, W=1, S=2, E=3):
+**IntersectionX and IntersectionT — shared-endpoint proof (input-priority scheme)**
 
-Phase 2: {W→N(1,0), E→S(3,2), S→E(2,3), N→W(0,1)}. For any pair, both chord-endpoints of the
-second chord fall strictly within the same CCW arc of the first chord:
-- (1,0) vs (3,2): arc from 1 to 0 (CCW: 1→2→3→0) contains both 3 and 2. Same side → no conflict.
-- (1,0) vs (2,3): 2 and 3 both in arc(1→0). Same side → no conflict.
-- (1,0) vs (0,1): reverse path — endpoints are the shared node pair; handled by cellConflicts.
-All six pairs pass. Phase 2 is valid.
+Each phase contains (a) own paths all starting from the prioritized arm `I`, and (b) one bonus
+path ending at the output side of arm `I`: either the right-turn X→I (CCW-prev arm X) or the
+reverse straight-through opp(`I`)→`I`.
 
-Phase 3: {W→S(1,2), S→W(2,1), E→N(3,0), N→E(0,3)} — same analysis. For (1,2) vs (3,0):
-arc from 1 to 2 (CCW: 1→2) contains nothing strictly between (adjacent). Arc from 2 to 1
-contains {3, 0}. Both 3 and 0 are on the same side → no conflict. All pairs pass.
+Two chords share an endpoint on the CCW circle ↔ they cannot have alternating endpoints ↔ they
+cannot cross. All pairs within a phase share arm `I` as an endpoint:
+
+- Any two own paths (I→Y) and (I→Z): both chords start at `I` → shared source. → No crossing. ✓
+- Any own path (I→Y) vs right-turn bonus (X→I): chord (I,Y) and chord (X,I) share endpoint `I`. → No crossing. ✓
+- Any own path (I→Y) vs reverse straight-through (opp(I)→I): chord (I,Y) and chord (opp(I),I) share endpoint `I`. → No crossing. ✓
+
+All phases for both IntersectionX and IntersectionT are valid under this proof. ✓
+
+The proof is structurally simpler than the old scheme's CCW-arc containment analysis and applies
+uniformly to all 4+4 phases without case enumeration.
 
 **IntersectionT excluded-path rule** — why the excluded path (Y→X) conflicts:
 
@@ -870,11 +885,20 @@ Update these sections when merging:
 // For every IntersectionX in the topology: intersection.phases.size == 4
 ```
 
-**T-TB-016: X-intersection phase 0 has only W/E inputs**
+**T-TB-016: X-intersection each phase prioritizes one input (3 own paths) plus CCW-prev bonus (1 path)**
 ```kotlin
-assert(intersection.phases[0].greenPaths.all { eid ->
-    topology.nodes[topology.edges[eid]!!.from]!!.direction in setOf(CardinalDir.W, CardinalDir.E)
-})
+// Phase order: N=0, W=1, S=2, E=3. CCW-prev: N←E, W←N, S←W, E←S.
+// For each phase index i: exactly 3 paths from phaseOrder[i] + 1 path from ccwPrevOf[phaseOrder[i]].
+val phaseOrder = listOf(N, W, S, E)
+val ccwPrevOf = mapOf(N to E, W to N, S to W, E to S)
+for ((idx, phase) in intersection.phases.withIndex()) {
+    val pArm = phaseOrder[idx]
+    val countByDir = phase.greenPaths.groupBy { topology.nodes[topology.edges[it]!!.from]!!.direction }
+        .mapValues { it.value.size }
+    assert(countByDir[pArm] == 3)               // all own paths present
+    assert(countByDir[ccwPrevOf[pArm]] == 1)    // bonus right-turn present
+    assert(countByDir.size == 2)                 // no other from-directions
+}
 ```
 
 **T-TB-017: X-intersection all 12 internal paths covered across 4 phases**
@@ -883,9 +907,18 @@ val covered = intersection.phases.flatMap { it.greenPaths }.toSet()
 assert(covered == intersection.internalPaths)
 ```
 
-**T-TB-018: T-intersection has exactly 3 phases; each blocks exactly one input arm**
+**T-TB-018: T-intersection has exactly 3 phases; each prioritizes exactly one input arm**
 ```kotlin
-// For each phase: one input arm has no paths in greenPaths; that arm is different for each phase.
+// Prioritized arm = the arm whose count of paths in greenPaths equals n-1 (all own paths, where n=3).
+// The 3 phases must prioritize 3 distinct arms.
+val n = intersection.inputs.size  // == 3
+val prioritizedArms = intersection.phases.map { phase ->
+    val countByDir = phase.greenPaths
+        .groupBy { topology.nodes[topology.edges[it]!!.from]!!.direction }
+        .mapValues { it.value.size }
+    intersection.inputs.keys.single { arm -> (countByDir[arm] ?: 0) == n - 1 }
+}
+assert(prioritizedArms.toSet().size == 3)
 ```
 
 **T-TB-019: Roundabout has exactly 1 phase with all paths green**
@@ -957,16 +990,16 @@ set `remainingRoute = listOf(edgeId, intendedPath)`.
 
 **T-SP-001: Fair-share attribution — exclusive path drives its phase**
 ```kotlin
-// X-intersection. 4 vehicles intending W→E (exclusive to phase 0) + 4 vehicles intending E→W (exclusive to phase 0).
-// All vehicles stopped (velocity=0) at the front of the W and E approach edges.
-// phaseDemand[0] dominates → split[0] is largest.
+// X-intersection. 4 vehicles intending W→E (exclusive to Phase W = index 1).
+// All vehicles stopped (velocity=0) at the front of the W approach edge.
+// phaseDemand[1] (Phase W) dominates → split[1] is largest.
 ```
 
 **T-SP-002: Fair-share attribution — shared path distributes equally**
 ```kotlin
-// 2 vehicles on N approach, all intending N→W (shared between phases 1 and 2).
-// phaseDemand[1] += 2/2 = 1, phaseDemand[2] += 2/2 = 1 → equal contribution.
-// phase 1 > phase 2 only if some N-approach vehicles intend N→S (exclusive to phase 1).
+// 2 vehicles on N approach, all intending N→W (shared between Phase N=index 0 and Phase W=index 1).
+// phaseDemand[0] += 2/2 = 1, phaseDemand[1] += 2/2 = 1 → equal contribution.
+// Phase N > Phase W only if additional N-approach vehicles intend N→S or N→E (exclusive to Phase N).
 ```
 
 **T-SP-003: All-zero demand → equal split**
@@ -1078,7 +1111,7 @@ set `remainingRoute = listOf(edgeId, intendedPath)`.
 | `domain/.../city/Topology.kt` | Remove `signalTier`, `automations`, `currentPhaseIndex`, `phaseElapsedTicks` from `TopologyIntersection` (§1) |
 | `domain/.../traffic/SignalPhase.kt` | Remove `greenDurationTicks`, `phaseOffset` (§1) |
 | `domain/.../traffic/SignalTier.kt` | `ManualControl` → data class with `activePhaseIndex`; `FixedTime` → `playerSplit: List<Float>`; `InductiveLoop`/`TrafficCamera` → data objects (§2) |
-| `domain/.../city/TopologyBuilder.kt` | Replace stub with 4/3/1-phase construction per tile type (§1) |
+| `domain/.../city/TopologyBuilder.kt` | Replace stub with 4/3/1-phase construction per tile type (§1); replace with unified input-priority `buildIntersectionPhases` (§1a) |
 | `domain/.../simulation/BalanceConfig.kt` | Add 4 signal-timing constants (§1) |
 | `domain/.../traffic/IntersectionControl.kt` | New data class (§2) |
 | `domain/.../traffic/SignalOutput.kt` | New data class (§2) |
@@ -1093,8 +1126,8 @@ set `remainingRoute = listOf(edgeId, intendedPath)`.
 | `domain/.../traffic/QueueComputation.kt` | New file: `QueueEntry` + `computeApproachQueues()` (§7) |
 | `domain/.../traffic/SplitProvider.kt` | Add `approachQueues` parameter to `compute()` (§7) |
 | `domain/.../traffic/SplitProviderImpl.kt` | Replace demand computation with queue-based, route-aware version (§7) |
-| `domain/.../city/TopologyGraphTest.kt` | Add T-TB-015 to T-TB-020 (§1) |
+| `domain/.../city/TopologyGraphTest.kt` | Add T-TB-015 to T-TB-020 (§1); update T-TB-016 and T-TB-018 for input-priority scheme (§1a) |
 | `domain/.../traffic/PhaseSchedulerTest.kt` | New file: T-PS-001 to T-PS-008 (§3) |
-| `domain/.../traffic/SplitProviderTest.kt` | New file: T-SP-001 to T-SP-008 (§4 + §7) |
+| `domain/.../traffic/SplitProviderTest.kt` | New file: T-SP-001 to T-SP-008 (§4 + §7); update T-SP-001 and T-SP-002 for input-priority phase indices (§1a) |
 | `domain/.../simulation/VehicleMovementEngineTest.kt` | Add T-VM-010 to T-VM-013 (§5) |
 | `specs/core_architecture.md` | Update 8 sections as listed above (§1 + §2) |
