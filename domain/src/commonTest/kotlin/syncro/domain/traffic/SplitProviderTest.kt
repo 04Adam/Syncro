@@ -7,6 +7,7 @@ import syncro.domain.city.City
 import syncro.domain.city.EdgeId
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.city.IntersectionId
+import syncro.domain.city.NodeId
 import syncro.domain.city.TilePos
 import syncro.domain.city.TopologyGraph
 import syncro.domain.city.VehicleId
@@ -35,29 +36,44 @@ class SplitProviderTest {
     private val xIid = IntersectionId(TilePos(12, 6))
     private val xIntersection get() = topology.intersections.getValue(xIid)
 
-    // Returns the first road-lane edge whose destination is the intersection's input node for [arm].
+    // Returns the approach edge (road-lane edge whose `to` is the input node for [arm]).
     private fun approachEdge(iid: IntersectionId, arm: CardinalDir): EdgeId {
-        val intersection = topology.intersections.getValue(iid)
-        val inputNodeId = intersection.inputs.getValue(arm)
+        val inputNodeId = topology.intersections.getValue(iid).inputs.getValue(arm)
         return topology.edges.values
             .first { !it.isIntersectionPath && it.to == inputNodeId }
             .id
     }
 
-    private fun movingVehicle(id: String, edgeId: EdgeId): Vehicle {
-        val route = listOf(edgeId)
+    // Returns the internal path EdgeId for the given (from arm → to arm) at [iid].
+    private fun internalPath(iid: IntersectionId, from: CardinalDir, to: CardinalDir): EdgeId {
+        val intersection = topology.intersections.getValue(iid)
+        val fromNode = intersection.inputs.getValue(from)
+        val toNode = intersection.outputs.getValue(to)
+        return topology.edges.values
+            .first { it.isIntersectionPath && it.from == fromNode && it.to == toNode }
+            .id
+    }
+
+    // Creates a stopped vehicle at the front of [edgeId] intending [intendedPath] next.
+    private fun movingVehicle(id: String, edgeId: EdgeId, intendedPath: EdgeId, cell: Int = 0): Vehicle {
+        val route = listOf(edgeId, intendedPath)
         return Vehicle(
             id = VehicleId(id),
             homeBuilding = BuildingId("home"),
             currentDestination = CellPos(edgeId, 0),
             state = VehicleState.Moving(
-                position = CellPos(edgeId, 0),
+                position = CellPos(edgeId, cell),
                 velocity = 0,
                 stationaryTicks = 0,
                 remainingRoute = route,
                 wholeRoute = route,
             ),
         )
+    }
+
+    private fun compute(state: SessionState): Map<IntersectionId, Triple<Int, List<Float>, CameraObservationState>> {
+        val approachQueues = computeApproachQueues(topology, state.vehicles)
+        return provider.compute(state, topology, approachQueues)
     }
 
     private fun sessionWith(
@@ -101,16 +117,17 @@ class SplitProviderTest {
     // T-SP-001: Fair-share attribution — exclusive paths on W/E approaches drive phase 0
     @Test
     fun fairShareAttributionExclusivePathsDrivesPhase0() {
-        // W→E and E→W are exclusive to phase 0. Placing vehicles on W and E approaches
-        // means phase 0 receives the largest share.
+        // W→E and E→W are exclusive to phase 0.
         val wApproach = approachEdge(xIid, CardinalDir.W)
         val eApproach = approachEdge(xIid, CardinalDir.E)
-        val vehicles = (0 until 4).map { movingVehicle("w$it", wApproach) } +
-                       (0 until 4).map { movingVehicle("e$it", eApproach) }
+        val wToE = internalPath(xIid, CardinalDir.W, CardinalDir.E)
+        val eToW = internalPath(xIid, CardinalDir.E, CardinalDir.W)
+
+        val vehicles = (0 until 4).map { movingVehicle("w$it", wApproach, wToE) } +
+                       (0 until 4).map { movingVehicle("e$it", eApproach, eToW) }
 
         val state = sessionWith(vehicles, tierOverrides = mapOf(xIid to SignalTier.InductiveLoop))
-        val result = provider.compute(state, topology)
-        val (_, split, _) = result.getValue(xIid)
+        val (_, split, _) = compute(state).getValue(xIid)
 
         assertEquals(4, split.size, "X-intersection must have 4 split values")
         assertTrue(split[0] > split[1], "split[0] must be largest; W/E exclusive paths dominate phase 0")
@@ -118,25 +135,26 @@ class SplitProviderTest {
         assertTrue(split[0] > split[3], "split[0] must be larger than split[3]")
     }
 
-    // T-SP-002: Fair-share attribution — N→W (shared between phases 1 and 2) distributes equally
+    // T-SP-002: Fair-share attribution — N→W (shared phases 1,2) + N→S (exclusive phase 1)
     @Test
     fun fairShareAttributionSharedPathDistributesEqually() {
-        // Only N approach has vehicles. N→W is in phases 1 and 2 (equal share to both).
-        // N→S is only in phase 1, N→E only in phase 3.
-        // So phaseDemand[1] > phaseDemand[2] (N→S adds extra to phase 1),
-        // but both phases 1 and 2 receive N→W's contribution equally.
+        // Vehicle intending N→W contributes equally to phases 1 and 2.
+        // Vehicle intending N→S contributes only to phase 1.
+        // → split[1] > split[2], and both are > 0.
         val nApproach = approachEdge(xIid, CardinalDir.N)
-        val vehicles = (0 until 2).map { movingVehicle("n$it", nApproach) }
+        val nToW = internalPath(xIid, CardinalDir.N, CardinalDir.W)
+        val nToS = internalPath(xIid, CardinalDir.N, CardinalDir.S)
+
+        val vehicles = listOf(
+            movingVehicle("nw", nApproach, nToW),
+            movingVehicle("ns", nApproach, nToS),
+        )
 
         val state = sessionWith(vehicles, tierOverrides = mapOf(xIid to SignalTier.InductiveLoop))
-        val result = provider.compute(state, topology)
-        val (_, split, _) = result.getValue(xIid)
+        val (_, split, _) = compute(state).getValue(xIid)
 
-        // phase 0 gets nothing (no W or E demand)
         assertEquals(0f, split[0], absoluteTolerance = 1e-5f, "No W/E demand → split[0] must be 0")
-        // phase 2 only receives N→W's half-share; phase 1 receives N→W half-share + N→S full-share
-        assertTrue(split[1] > split[2], "phase 1 gets more than phase 2 (N→S exclusive to phase 1)")
-        // Both phases 1 and 2 receive a non-zero share from N→W
+        assertTrue(split[1] > split[2], "N→S exclusive to phase 1 makes split[1] > split[2]")
         assertTrue(split[2] > 0f, "N→W shared path must give phase 2 a non-zero share")
     }
 
@@ -147,8 +165,7 @@ class SplitProviderTest {
             vehicles = emptyList(),
             tierOverrides = mapOf(xIid to SignalTier.InductiveLoop),
         )
-        val result = provider.compute(state, topology)
-        val (_, split, _) = result.getValue(xIid)
+        val (_, split, _) = compute(state).getValue(xIid)
 
         val expected = 1f / xIntersection.phases.size
         for (s in split) {
@@ -160,7 +177,8 @@ class SplitProviderTest {
     @Test
     fun splitAlwaysSumsToOne() {
         val wApproach = approachEdge(xIid, CardinalDir.W)
-        val vehicles = (0 until 3).map { movingVehicle("v$it", wApproach) }
+        val wToE = internalPath(xIid, CardinalDir.W, CardinalDir.E)
+        val vehicles = (0 until 3).map { movingVehicle("v$it", wApproach, wToE) }
 
         val tiers = listOf(
             SignalTier.ManualControl(1),
@@ -170,8 +188,7 @@ class SplitProviderTest {
         )
         for (tier in tiers) {
             val state = sessionWith(vehicles, tierOverrides = mapOf(xIid to tier))
-            val result = provider.compute(state, topology)
-            val (_, split, _) = result.getValue(xIid)
+            val (_, split, _) = compute(state).getValue(xIid)
             assertEquals(
                 1f, split.sum(), absoluteTolerance = 1e-5f,
                 "split must sum to 1.0 for tier $tier; got ${split.sum()}",
@@ -184,8 +201,7 @@ class SplitProviderTest {
     fun fixedTimeZeroSplitPhasesArePreserved() {
         val playerSplit = listOf(1f, 0f, 0f, 0f)
         val state = sessionWith(tierOverrides = mapOf(xIid to SignalTier.FixedTime(playerSplit)))
-        val result = provider.compute(state, topology)
-        val (_, split, _) = result.getValue(xIid)
+        val (_, split, _) = compute(state).getValue(xIid)
 
         assertEquals(listOf(1f, 0f, 0f, 0f), split, "FixedTime playerSplit must be returned as-is")
     }
@@ -194,31 +210,30 @@ class SplitProviderTest {
     @Test
     fun trafficCameraRefreshesEveryUpdateInterval() {
         val nApproach = approachEdge(xIid, CardinalDir.N)
-        val updateInterval = config.trafficCameraUpdateIntervalTicks  // 5
+        val nToS = internalPath(xIid, CardinalDir.N, CardinalDir.S)  // exclusive to phase 1
+        val updateInterval = config.trafficCameraUpdateIntervalTicks
 
-        // Tick 0: 3 vehicles on N approach → demand computed
-        val vehiclesAtTick0 = (0 until 3).map { movingVehicle("n$it", nApproach) }
+        // Tick 0: 3 vehicles on N approach intending N→S → demand for phase 1 is non-zero
+        val vehiclesAtTick0 = (0 until 3).map { movingVehicle("n$it", nApproach, nToS) }
         val state0 = sessionWith(vehiclesAtTick0, tierOverrides = mapOf(xIid to SignalTier.TrafficCamera))
-        val result0 = provider.compute(state0, topology)
+        val result0 = compute(state0)
         val (_, split0, camera0) = result0.getValue(xIid)
 
-        // Phases driven by N demand must be non-zero
-        assertTrue(split0[1] > 0f || split0[2] > 0f || split0[3] > 0f,
-            "N-approach vehicles must influence split at tick 0")
+        assertTrue(split0[1] > 0f, "N→S vehicles must drive phase 1 split at tick 0")
 
-        // Tick 1: 0 vehicles — but camera should still use cached demand from tick 0
+        // Tick 1: 0 vehicles — but camera must still use cached demand from tick 0
         val state1 = state0.copy(
             vehicles = emptyList(),
             phaseSchedulerState = state0.phaseSchedulerState + (xIid to
                 state0.phaseSchedulerState.getValue(xIid).copy(cameraState = camera0)),
         )
-        val result1 = provider.compute(state1, topology)
+        val result1 = compute(state1)
         val (_, split1, camera1) = result1.getValue(xIid)
 
         assertEquals(split0, split1, "split must be unchanged at tick 1 (< updateInterval): cache must be used")
         assertEquals(1, camera1.ticksSinceUpdate, "ticksSinceUpdate must be 1 after one cache tick")
 
-        // Advance to tick updateInterval: demand should be recomputed (0 vehicles → equal split)
+        // Advance to tick updateInterval: demand must be recomputed (0 vehicles → equal split)
         var cameraState = camera1
         var state = state1
         repeat(updateInterval - 1) {
@@ -226,18 +241,81 @@ class SplitProviderTest {
                 phaseSchedulerState = state.phaseSchedulerState + (xIid to
                     state.phaseSchedulerState.getValue(xIid).copy(cameraState = cameraState)),
             )
-            val r = provider.compute(state, topology)
+            val r = compute(state)
             cameraState = r.getValue(xIid).third
         }
-        val finalSplit = provider.compute(state.copy(
+        val finalSplit = compute(state.copy(
             phaseSchedulerState = state.phaseSchedulerState + (xIid to
                 state.phaseSchedulerState.getValue(xIid).copy(cameraState = cameraState)),
-        ), topology).getValue(xIid).second
+        )).getValue(xIid).second
 
         val expected = 1f / xIntersection.phases.size
         for (s in finalSplit) {
             assertEquals(expected, s, absoluteTolerance = 1e-5f,
                 "After updateInterval ticks with 0 vehicles, split must be equal (refreshed)")
         }
+    }
+
+    // T-SP-007: A gap > 1 cell between consecutive vehicles breaks the queue.
+    @Test
+    fun queueGapBreaksQueue() {
+        val wApproach = approachEdge(xIid, CardinalDir.W)
+        val wInputNode: NodeId = topology.intersections.getValue(xIid).inputs.getValue(CardinalDir.W)
+        val wToE = internalPath(xIid, CardinalDir.W, CardinalDir.E)
+
+        // Vehicles at cells 5, 3, 0 on the approach edge (cells used are arbitrary;
+        // computeApproachQueues does not validate bounds against edge.cellCount).
+        // A→B gap: cell 5 - cell 3 = 2 ≤ 2 (1 empty cell) → B included.
+        // B→C gap: cell 3 - cell 0 = 3 > 2 (2 empty cells) → queue breaks; C excluded.
+        fun vehicleAtCell(id: String, cell: Int) = movingVehicle(id, wApproach, wToE, cell)
+        val vehicles = listOf(
+            vehicleAtCell("a", 5),
+            vehicleAtCell("b", 3),
+            vehicleAtCell("c", 0),
+        )
+
+        val approachQueues = computeApproachQueues(topology, vehicles)
+        val queue = approachQueues[wInputNode].orEmpty()
+
+        assertEquals(2, queue.size, "Only vehicles A and B are in the queue; C is past the gap limit")
+        assertEquals(VehicleId("a"), queue[0].vehicle.id)
+        assertEquals(VehicleId("b"), queue[1].vehicle.id)
+    }
+
+    // T-SP-008: A vehicle with velocity > 1 breaks the queue at that point.
+    @Test
+    fun queueVelocityBreaksQueue() {
+        val wApproach = approachEdge(xIid, CardinalDir.W)
+        val wInputNode: NodeId = topology.intersections.getValue(xIid).inputs.getValue(CardinalDir.W)
+        val wToE = internalPath(xIid, CardinalDir.W, CardinalDir.E)
+
+        val route = listOf(wApproach, wToE)
+        fun vehicleWithVelocity(id: String, cell: Int, velocity: Int) = Vehicle(
+            id = VehicleId(id),
+            homeBuilding = BuildingId("home"),
+            currentDestination = CellPos(wApproach, 0),
+            state = VehicleState.Moving(
+                position = CellPos(wApproach, cell),
+                velocity = velocity,
+                stationaryTicks = 0,
+                remainingRoute = route,
+                wholeRoute = route,
+            ),
+        )
+
+        // Vehicle A at cell 4, velocity=0 (stopped at front of queue).
+        // Vehicle B at cell 2, velocity=2 (freely moving) → queue breaks at B; C excluded too.
+        // Vehicle C at cell 0, velocity=0.
+        val vehicles = listOf(
+            vehicleWithVelocity("a", 4, 0),
+            vehicleWithVelocity("b", 2, 2),
+            vehicleWithVelocity("c", 0, 0),
+        )
+
+        val approachQueues = computeApproachQueues(topology, vehicles)
+        val queue = approachQueues[wInputNode].orEmpty()
+
+        assertEquals(1, queue.size, "Only vehicle A is in the queue; B's velocity > 1 breaks the queue")
+        assertEquals(VehicleId("a"), queue[0].vehicle.id)
     }
 }

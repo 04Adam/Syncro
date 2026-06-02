@@ -21,8 +21,9 @@ gating in VME. Touches `domain/` (primary) and `app/` (`SimulationEngineImpl`).
 | 2 | New `SessionState` fields: `IntersectionControl`, `SignalOutput`, `PhaseSchedulerState` | ✅ Implemented |
 | 3 | `PhaseScheduler` — cycle-position model, phase advancement, continuity | ✅ Implemented |
 | 4 | `SplitProvider` — demand→split computation per tier | ✅ Implemented |
-| 5 | `VehicleMovementEngine` — read `SignalOutput`; signal-phase gate + go-on-red | ⬜ Pending |
-| 6 | `SimulationEngineImpl` wiring — insert `SplitProvider` → `PhaseScheduler` into tick pipeline | ⬜ Pending |
+| 5 | `VehicleMovementEngine` — read `SignalOutput`; signal-phase gate + go-on-red | ✅ Implemented |
+| 6 | `SimulationEngineImpl` wiring — insert `SplitProvider` → `PhaseScheduler` into tick pipeline | ✅ Implemented |
+| 7 | `QueueComputation` — queue-based, route-aware demand; shared queue snapshot for metrics | ✅ Implemented |
 
 **Merge ordering**: §1 + §2 together (structural, no behavioural impact). §3 + §4 as a single PR
 (`domain/` only, two new components in one module). §6 merged before §5 — phases must advance
@@ -521,23 +522,60 @@ If all raw split values are zero (no demand, equal-split fallback applies), retu
 | `InductiveLoop` | `control.cycleLength` | demand-proportional, binary demand; 0 for zero-demand phases |
 | `TrafficCamera` | `control.cycleLength` | demand-proportional, count demand (cached); 0 for zero-demand phases |
 
+#### Queue computation (shared concept)
+
+Demand is derived from the **queue** in front of each intersection input, not from raw vehicle
+counts on approach edges. Queue data is computed once per tick in `SimulationEngineImpl` before
+`SplitProvider` runs; the same snapshot is available to the future `MetricsCollector`.
+
+The shared utility lives in `domain/traffic/QueueComputation.kt`:
+
+```kotlin
+// A vehicle that is part of the queue in front of one intersection input.
+data class QueueEntry(
+    val vehicle: Vehicle,
+    val intendedInternalPath: EdgeId,  // remainingRoute[1]; always resolves to an intersection-path edge
+)
+
+// Returns, for every intersection input node, the ordered queue (front-to-back).
+// Only the final approach edge (the road-lane edge whose `to` == the input node) is examined.
+fun computeApproachQueues(
+    topology: TopologyGraph,
+    vehicles: List<Vehicle>,
+): Map<NodeId, List<QueueEntry>>
+```
+
+**Queue definition**: a connected run of vehicles at the front of the approach edge satisfying:
+1. Take all `Moving` vehicles on the approach edge sorted by **descending cell** (front = highest
+   cell index = closest to the intersection input node).
+2. Include the frontmost vehicle if `velocity ≤ 1`.
+3. Continue including each subsequent vehicle while `velocity ≤ 1` **and**
+   `cell[prev] − cell[curr] ≤ 2` (at most 1 empty cell between consecutive vehicles).
+4. Stop at the first vehicle that fails either condition.
+
+`intendedInternalPath` is `remainingRoute[1]` — the edge the vehicle will enter after leaving
+the approach edge. This is always a valid internal-path edge (destinations are always on road
+edges, so the route always continues through the intersection).
+
 #### Demand computation and the fair-share attribution formula
 
-For `InductiveLoop` and `TrafficCamera`, demand is first computed **per internal path** and then
-converted to **per-phase split** using the fair-share attribution.
+For `InductiveLoop` and `TrafficCamera`, demand is first computed **per internal path** using the
+approach queues, then converted to **per-phase split** using the fair-share attribution.
 
-**Step 1 — per-path demand:**
+**Step 1 — per-path demand (queue-based, route-aware):**
 
 For each internal path edge `p`:
-- Find all approach edges: road-lane edges `e` where `e.to` is an input node of the intersection
-  and `topology.nodes[e.to].direction` matches the `from`-direction of path `p`.
-- Count `Moving` vehicles whose `position.edgeId` is in that approach edge set.
+- Collect all `QueueEntry` items across the input nodes of this intersection (from `approachQueues`).
+- Count entries whose `intendedInternalPath == p`.
 - `InductiveLoop`: `demand(p) = if (count > 0) 1f else 0f`
 - `TrafficCamera`: `demand(p) = count.toFloat()`
 
 `TrafficCamera` only refreshes demand every `trafficCameraUpdateIntervalTicks` ticks; it reads
 `cameraState.cachedPhaseDemand` otherwise and increments `ticksSinceUpdate`. When a refresh
 fires, `cachedPhaseDemand` is updated and `ticksSinceUpdate` resets to 0.
+
+**`SplitProvider.compute()` receives `approachQueues` as a parameter** (pre-computed by
+`SimulationEngineImpl`); it does not call `computeApproachQueues()` itself.
 
 **Step 2 — fair-share attribution (path demand → phase demand):**
 
@@ -629,18 +667,94 @@ is committed and enters despite the red phase. Default threshold = 2.
 
 **File**: `app/.../game/SimulationEngineImpl.kt`
 
-Updated tick ordering:
+Updated tick ordering (as implemented):
 
 ```
 1. DayCycleOrchestrator.onTick()          (existing)
 2. VehicleDepartureScheduler              (existing)
-3. SplitProvider.compute()                ← NEW
-4. PhaseScheduler.tick() per intersection ← NEW (uses §3 output)
-5. VehicleMovementEngine.tick()           (reads updated SignalOutput)
-6. computeMetrics()                       (existing)
+3. computeApproachQueues()                ← §7: computed once; passed to SplitProvider and future MetricsCollector
+4. SplitProvider.compute(approachQueues)  ← §7: updated signature takes pre-computed queues
+5. PhaseScheduler.tick() per intersection ← uses §4 output
+6. VehicleMovementEngine.tick()           (reads updated SignalOutput)
+7. computeMetrics()                       (existing; will receive approachQueues in §7)
 ```
 
-Both are injected via constructor, same pattern as `VehicleMovementEngine`.
+`SplitProvider` and `PhaseScheduler` are injected via constructor, same pattern as
+`VehicleMovementEngine`.
+
+---
+
+### § 7 — `QueueComputation` + updated `SplitProvider` interface
+
+**Files**: `domain/.../traffic/QueueComputation.kt` (new),
+`domain/.../traffic/SplitProvider.kt` (signature change),
+`domain/.../traffic/SplitProviderImpl.kt` (demand rewrite),
+`app/.../game/SimulationEngineImpl.kt` (call `computeApproachQueues` before `SplitProvider.compute`)
+
+#### `QueueComputation.kt`
+
+```kotlin
+data class QueueEntry(
+    val vehicle: Vehicle,
+    val intendedInternalPath: EdgeId,
+)
+
+fun computeApproachQueues(
+    topology: TopologyGraph,
+    vehicles: List<Vehicle>,
+): Map<NodeId, List<QueueEntry>>
+```
+
+Algorithm:
+1. Build `vehiclesByEdge: Map<EdgeId, List<Vehicle>>` — Moving vehicles only, grouped by `position.edgeId`.
+2. For each `TopologyNode` that is an input node (`isInput == true`): find the unique approach edge
+   `e` where `!e.isIntersectionPath && e.to == node.id`.
+3. Sort the vehicles on that edge by **descending cell** (front-first).
+4. Walk the sorted list: include a vehicle if `velocity ≤ 1` and either it's the first, or
+   `prevCell − currCell ≤ 2`. Stop on the first vehicle that fails.
+5. For each included vehicle: `intendedInternalPath = (state as Moving).remainingRoute[1]`.
+
+#### `SplitProvider` interface change
+
+```kotlin
+interface SplitProvider {
+    fun compute(
+        state: SessionState,
+        topology: TopologyGraph,
+        approachQueues: Map<NodeId, List<QueueEntry>>,
+    ): Map<IntersectionId, Triple<Int, List<Float>, CameraObservationState>>
+}
+```
+
+#### `SplitProviderImpl` demand rewrite
+
+Replace `vehicleCountByEdge` + `pathDemand` with:
+
+```kotlin
+private fun pathDemand(
+    intersection: TopologyIntersection,
+    approachQueues: Map<NodeId, List<QueueEntry>>,
+    demandFn: (Int) -> Float,
+): Map<EdgeId, Float> {
+    val queuedByPath = intersection.inputs.values
+        .flatMap { nodeId -> approachQueues[nodeId].orEmpty() }
+        .groupingBy { it.intendedInternalPath }
+        .eachCount()
+    return intersection.internalPaths.associateWith { p ->
+        demandFn(queuedByPath[p] ?: 0)
+    }
+}
+```
+
+`TrafficCamera` uses the same queue-based count for its cached per-path demand.
+
+#### `SimulationEngineImpl` change
+
+Before calling `splitProvider.compute()`, call:
+```kotlin
+val approachQueues = computeApproachQueues(topology, state.vehicles)
+```
+Pass `approachQueues` to `splitProvider.compute()`. Store it as a local variable in `advanceSignals()` so it is available to pass to `computeMetrics()` in §7.
 
 ---
 
@@ -835,21 +949,27 @@ val (stateB, outB) = scheduler.tick(intersection, cycleLength, split, initialSta
 assert(stateA == stateB && outA == outB)
 ```
 
-### `SplitProviderTest.kt` (new, §4)
+### `SplitProviderTest.kt` (§4 + §7 updates)
+
+Test vehicles must have `remainingRoute = listOf(approachEdge, internalPathEdge)` so
+`intendedInternalPath` is populated. The test helper `movingVehicle(edgeId, intendedPath)` should
+set `remainingRoute = listOf(edgeId, intendedPath)`.
 
 **T-SP-001: Fair-share attribution — exclusive path drives its phase**
 ```kotlin
-// X-intersection. demand: W→E=4, E→W=4, all others=0.
-// W→E and E→W are exclusive to phase 0. phaseDemand[0] dominates → split[0] is largest.
+// X-intersection. 4 vehicles intending W→E (exclusive to phase 0) + 4 vehicles intending E→W (exclusive to phase 0).
+// All vehicles stopped (velocity=0) at the front of the W and E approach edges.
+// phaseDemand[0] dominates → split[0] is largest.
 ```
 
 **T-SP-002: Fair-share attribution — shared path distributes equally**
 ```kotlin
-// demand: N→W=2, all others=0. N→W is in phases 1 and 2.
-// phaseDemand[1] += 2/2 = 1, phaseDemand[2] += 2/2 = 1 → equal contribution to both phases.
+// 2 vehicles on N approach, all intending N→W (shared between phases 1 and 2).
+// phaseDemand[1] += 2/2 = 1, phaseDemand[2] += 2/2 = 1 → equal contribution.
+// phase 1 > phase 2 only if some N-approach vehicles intend N→S (exclusive to phase 1).
 ```
 
-**T-SP-003: All-zero demand → equal split (after floor)**
+**T-SP-003: All-zero demand → equal split**
 ```kotlin
 // No vehicles anywhere. split = [0.25, 0.25, 0.25, 0.25] (4-phase intersection).
 ```
@@ -867,9 +987,24 @@ assert(stateA == stateB && outA == outB)
 
 **T-SP-006: TrafficCamera caches demand; refreshes every trafficCameraUpdateIntervalTicks**
 ```kotlin
-// 3 vehicles on N approach at tick 0 → demand computed. 0 vehicles at tick 1.
-// At tick 1 (< updateInterval): still uses cached demand from tick 0.
-// At tick updateInterval: demand recomputed, 0 vehicles reflected.
+// 3 vehicles on N approach, intending specific N→X paths, velocity=0 at front — demand computed.
+// At tick 1 (< updateInterval): still uses cached demand.
+// At tick updateInterval: demand recomputed, 0 vehicles → equal split.
+```
+
+**T-SP-007: Queue gap breaks demand — vehicles behind gap > 1 cell are excluded**
+```kotlin
+// Approach edge has 6 cells. Vehicle A at cell 5 (front), velocity=0.
+// Vehicle B at cell 3, velocity=0 — gap = 1 cell (cell 4 empty). B is included.
+// Vehicle C at cell 1, velocity=0 — gap = 1 cell from B (cell 2 empty). C is included.
+// Vehicle D at cell 0, velocity=0 — gap = 0 from C. D is included.
+// But: if vehicle B is at cell 2, gap from A = 2 cells → B and everything behind excluded.
+```
+
+**T-SP-008: High-velocity vehicle breaks queue**
+```kotlin
+// Approach edge. Vehicle A at cell 4, velocity=0 (queued).
+// Vehicle B at cell 2, velocity=2 (moving freely). B is excluded; queue = [A] only.
 ```
 
 ### `VehicleMovementEngineTest.kt` additions (§5)
@@ -904,7 +1039,7 @@ assert(stateA == stateB && outA == outB)
 - **All-zero demand**: falls back to equal split; no freeze. Zero-duration phases (demand=0, split=0) are allowed for non-demand phases — `cyclePhase` simply skips them.
 - **ManualControl phase change**: split switches from `[0,…,1,…,0]` to `[0,…,0,…,1,…,0]` on the next tick after `PlayerAction.SetActivePhase`. `cyclePhase` is unchanged; `indexOfPhaseAt(cyclePhase, newBoundaries)` immediately returns the new active phase since the boundary for the newly selected phase covers `[0, 1.0)`.
 - **Split changes faster than one full cycle** (InductiveLoop/TrafficCamera every tick): `cyclePhase` advances monotonically; boundary boundaries move around it. The phase the position lands in is always well-defined by `indexOfPhaseAt`. No thrashing possible: once `cyclePhase` enters a phase's boundary window, it advances through it normally regardless of boundary shifts.
-- **Path in multiple phases**: a vehicle on the N→W approach counts toward demand for both phase 1 and phase 2 (fair-share). Both phases get half credit, which is correct — the path can be served in either.
+- **Path in multiple phases**: a queued vehicle intending N→W counts toward demand for both phase 1 and phase 2 (fair-share). Both phases get half credit, which is correct — the path can be served in either.
 - **Rounding in split × cycleLength**: `round(split[i] * cycleLength)` may not sum exactly to `cycleLength`. `PhaseScheduler` uses the exact float boundaries `[0, s₀, s₀+s₁, …, 1.0]` for phase determination, never integer-rounded boundaries. `nextPhaseIn` uses `round(fractional × cycleLength)` for the int hint; the hint is approximate by design.
 - **Single-path phase after floor**: if `split[i]` after flooring is `minPhaseFractionFloor = 0.05f` and `cycleLength = 60`, phase `i` gets 3 ticks per cycle. This is the minimum visible green window.
 - **Expansion adds intersection mid-session**: new `IntersectionControl` and `PhaseSchedulerState` entries are created with defaults. `cyclePhase = 0f` places the new intersection at the start of its cycle.
@@ -953,10 +1088,13 @@ assert(stateA == stateB && outA == outB)
 | `domain/.../traffic/PhaseSchedulerImpl.kt` | New implementation — cycle-position model (§3) |
 | `domain/.../traffic/SplitProvider.kt` | New interface (§4) |
 | `domain/.../traffic/SplitProviderImpl.kt` | New implementation — fair-share attribution (§4) |
-| `domain/.../simulation/VehicleMovementEngineImpl.kt` | Fill signal-phase TODO; add go-on-red (§5) |
-| `app/.../game/SimulationEngineImpl.kt` | Inject `SplitProvider` + `PhaseScheduler`; insert before VME (§6) |
+| `domain/.../simulation/VehicleMovementEngineImpl.kt` | Fill signal-phase TODO; add go-on-red (§5) ✅ |
+| `app/.../game/SimulationEngineImpl.kt` | Inject `SplitProvider` + `PhaseScheduler`; insert before VME (§6) ✅; call `computeApproachQueues` before `SplitProvider.compute` (§7) |
+| `domain/.../traffic/QueueComputation.kt` | New file: `QueueEntry` + `computeApproachQueues()` (§7) |
+| `domain/.../traffic/SplitProvider.kt` | Add `approachQueues` parameter to `compute()` (§7) |
+| `domain/.../traffic/SplitProviderImpl.kt` | Replace demand computation with queue-based, route-aware version (§7) |
 | `domain/.../city/TopologyGraphTest.kt` | Add T-TB-015 to T-TB-020 (§1) |
 | `domain/.../traffic/PhaseSchedulerTest.kt` | New file: T-PS-001 to T-PS-008 (§3) |
-| `domain/.../traffic/SplitProviderTest.kt` | New file: T-SP-001 to T-SP-006 (§4) |
+| `domain/.../traffic/SplitProviderTest.kt` | New file: T-SP-001 to T-SP-008 (§4 + §7) |
 | `domain/.../simulation/VehicleMovementEngineTest.kt` | Add T-VM-010 to T-VM-013 (§5) |
 | `specs/core_architecture.md` | Update 8 sections as listed above (§1 + §2) |

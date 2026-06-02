@@ -13,6 +13,7 @@ import syncro.domain.simulation.VehicleMovementEngine
 import syncro.domain.traffic.PhaseScheduler
 import syncro.domain.traffic.PhaseSchedulerState
 import syncro.domain.traffic.SplitProvider
+import syncro.domain.traffic.computeApproachQueues
 import syncro.domain.vehicle.DepartureDecision
 import syncro.domain.vehicle.VehicleDepartureScheduler
 import syncro.domain.vehicle.VehicleState
@@ -110,7 +111,8 @@ class SimulationEngineImpl(
     }
 
     private fun advanceSignals(state: SessionState): SessionState {
-        val splitResults = splitProvider.compute(state, topology)
+        val approachQueues = computeApproachQueues(topology, state.vehicles)
+        val splitResults = splitProvider.compute(state, topology, approachQueues)
         val intersections = state.city.topology.intersections
 
         val newSignalOutputs = HashMap(state.signalOutput)
