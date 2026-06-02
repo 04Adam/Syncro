@@ -3,9 +3,11 @@ package syncro.domain.simulation
 import kotlin.random.Random
 import syncro.domain.city.CellPos
 import syncro.domain.city.EdgeId
+import syncro.domain.city.IntersectionId
 import syncro.domain.city.TopologyGraph
 import syncro.domain.city.VehicleId
 import syncro.domain.persistence.SessionState
+import syncro.domain.traffic.SignalOutput
 import syncro.domain.vehicle.Vehicle
 import syncro.domain.vehicle.VehicleState
 
@@ -31,7 +33,7 @@ class VehicleMovementEngineImpl(
         // Compute each vehicle's intended outcome (gap → NS rules → tentative new position).
         val intents = HashMap<VehicleId, MoveIntent>(movingVehicles.size * 2)
         for (v in movingVehicles) {
-            intents[v.id] = computeIntent(v, occupancy, topology, random)
+            intents[v.id] = computeIntent(v, occupancy, topology, random, stateAfterArrivals.signalOutput)
         }
 
         // FR-006: output-node conflict resolution — when ≥ 2 vehicles target the same new CellPos,
@@ -66,6 +68,7 @@ class VehicleMovementEngineImpl(
         occupancy: Set<CellPos>,
         topology: TopologyGraph,
         random: Random,
+        signalOutput: Map<IntersectionId, SignalOutput>,
     ): MoveIntent {
         val moving = vehicle.state as VehicleState.Moving
 
@@ -74,7 +77,7 @@ class VehicleMovementEngineImpl(
         val edgeVMax = topology.edges[moving.position.edgeId]?.maxVelocity ?: Int.MAX_VALUE
         val effectiveVMax = minOf(vMaxInt, edgeVMax)
 
-        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology, effectiveVMax)
+        val gap = computeGap(moving, vehicle.currentDestination, occupancy, topology, effectiveVMax, signalOutput)
 
         var v = minOf(moving.velocity, effectiveVMax)                         // cap on edge entry
         if (v < effectiveVMax && gap > v) v++                                 // 1. Acceleration
@@ -148,6 +151,7 @@ class VehicleMovementEngineImpl(
         occupancy: Set<CellPos>,
         topology: TopologyGraph,
         effectiveVMax: Int,
+        signalOutput: Map<IntersectionId, SignalOutput>,
     ): Int {
         val route = moving.remainingRoute
         val horizon = vMaxInt + 1  // beyond vMax+1 the gap value no longer affects NS decisions
@@ -174,12 +178,18 @@ class VehicleMovementEngineImpl(
             // vehicles that would reach the same physical ring position.
             // Must precede the speed-limit boundary return so conflict detection is never bypassed.
             if (edge.isIntersectionPath) {
-                if (cell == 0) {
-                    // TODO: signal-phase check (signalisation branch) — admit only when downstream phase is green.
-                    // TODO: conflict-matrix check (signalisation branch) — block internal paths that conflict with
-                    //       an already-accepted greenway in the same tick.
-                }
                 val iid = topology.nodes[edge.from]?.intersectionId
+                if (cell == 0) {
+                    val output = iid?.let { signalOutput[it] }
+                    if (output != null && edgeId !in output.currentPhase.greenPaths) {
+                        // Red light. Apply go-on-red exception if vehicle is committed.
+                        if (moving.velocity - gap < config.goOnRedVelocityThreshold) {
+                            return gap  // stop before stop line
+                        }
+                        // else: committed — enters on red
+                    }
+                    // TODO: greenway conflict-matrix check (greenway branch)
+                }
                 val conflicts = iid?.let { topology.intersections[it]?.cellConflicts?.get(pos) }
                 if (conflicts != null && conflicts.any { it != moving.position && it in occupancy }) {
                     return gap

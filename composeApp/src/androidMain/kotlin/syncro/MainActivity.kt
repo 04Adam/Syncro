@@ -20,6 +20,8 @@ import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
+import syncro.domain.traffic.PhaseSchedulerImpl
+import syncro.domain.traffic.SplitProviderImpl
 import syncro.domain.vehicle.VehicleDepartureScheduler
 import syncro.domain.vehicle.VehicleDestinationSelector
 import syncro.ui.game.GameScreen
@@ -55,6 +57,8 @@ class MainActivity : ComponentActivity() {
                 logger = NoOpGameLogger,
                 random = random,
             ),
+            splitProvider = SplitProviderImpl(),
+            phaseScheduler = PhaseSchedulerImpl(config),
         )
         viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope)
         gameLoop = GameLoop(engine = engine, viewModel = viewModel)

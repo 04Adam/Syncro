@@ -12,4 +12,6 @@ object CityPalette {
     val ShoppingMall     = Color(0xFFE8C07A)
     val Garage           = Color(0xFFC4B8A8)
     val CarDealership    = Color(0xFFB8A8C8)
+    // Signal-phase overlay: muted sage green matching the warm palette, 80% alpha.
+    val SignalGreen      = Color(0xCC84B096)
 }

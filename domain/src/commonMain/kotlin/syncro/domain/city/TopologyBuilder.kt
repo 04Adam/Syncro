@@ -2,7 +2,6 @@ package syncro.domain.city
 
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.traffic.SignalPhase
-import syncro.domain.traffic.SignalTier
 
 internal class TopologyBuilder(
     private val tiles: Map<TilePos, TileType>,
@@ -20,6 +19,15 @@ internal class TopologyBuilder(
     // CCW arm order used by the chord-crossing and ring-segment models.
     // N=0, W=1, S=2, E=3 — matches geographic CCW rotation starting from North.
     private val armCCW = mapOf(CardinalDir.N to 0, CardinalDir.W to 1, CardinalDir.S to 2, CardinalDir.E to 3)
+
+    // For each arm, the arm immediately before it in CCW order (= the arm "on the left" of traffic
+    // entering from that direction). Used by buildIntersectionPhases for the bonus right-turn path.
+    private val ccwPrevOf = mapOf(
+        CardinalDir.N to CardinalDir.E,
+        CardinalDir.W to CardinalDir.N,
+        CardinalDir.S to CardinalDir.W,
+        CardinalDir.E to CardinalDir.S,
+    )
 
     // Returns true when the chord from1→to1 strictly crosses the chord from2→to2 on the
     // 4-arm CCW circle.  Two chords cross iff their endpoints alternate around the circle.
@@ -214,15 +222,19 @@ internal class TopologyBuilder(
             else
                 buildIntersectionCellConflicts(internalPaths, edges, nodes)
 
+            val phases = when (type) {
+                TileType.IntersectionX, is TileType.IntersectionT -> buildIntersectionPhases(pos, arms)
+                TileType.Roundabout -> listOf(SignalPhase("${pos.col}_${pos.row}_ring", internalPaths))
+                else -> emptyList()
+            }
+
             intersections[iid] = TopologyIntersection(
                 id = iid,
                 inputs = inputs,
                 outputs = outputs,
                 internalPaths = internalPaths,
-                phases = listOf(SignalPhase("${pos.col}_${pos.row}_p0", internalPaths, 70)),
+                phases = phases,
                 cellConflicts = cellConflicts,
-                signalTier = SignalTier.ManualControl,
-                automations = emptySet(),
             )
         }
 
@@ -291,6 +303,27 @@ internal class TopologyBuilder(
             entranceMap = entranceMap,
             buildingEntrancesMap = buildingEntrancesMap,
         )
+    }
+
+    // Input-priority phase construction for IntersectionX and IntersectionT.
+    // One phase per present arm: all own paths from that arm are green, plus the right-turn
+    // bonus from the CCW-previous arm (the arm "on the left" of the prioritized traffic) if
+    // that arm is present. Phase id suffix is _p${armCCW[prioritizedArm]}.
+    private fun buildIntersectionPhases(pos: TilePos, presentArms: Set<CardinalDir>): List<SignalPhase> {
+        val prefix = "${pos.col}_${pos.row}"
+        fun e(from: CardinalDir, to: CardinalDir) = EdgeId("${pos.col}_${pos.row}_${from.name}_${to.name}")
+        return presentArms
+            .sortedBy { armCCW[it]!! }
+            .map { prioritizedArm ->
+                val ownPaths = (presentArms - prioritizedArm).map { exitArm -> e(prioritizedArm, exitArm) }.toSet()
+                val leftArm = ccwPrevOf[prioritizedArm]!!
+                val bonus = when {
+                    leftArm in presentArms -> setOf(e(leftArm, prioritizedArm))
+                    prioritizedArm.opposite() in presentArms -> setOf(e(prioritizedArm.opposite(), prioritizedArm))
+                    else -> emptySet()
+                }
+                SignalPhase("${prefix}_p${armCCW[prioritizedArm]}", ownPaths + bonus)
+            }
     }
 
     private fun internalPathCells(fromArm: CardinalDir, toArm: CardinalDir): Int = when (toArm) {

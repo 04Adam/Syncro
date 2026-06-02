@@ -146,7 +146,7 @@ data class TopologyEdge(
 
 ### Intersection Record
 
-**What**: Holds the structural and signal-control state of one intersection tile. Phase sets are hard-coded from tile type at construction and never change. Signal tier and automation fields describe how the active phase is selected and modified at runtime. **Why**: Separating intersection structure (phases, `cellConflicts`) from signal automation tier means the set of possible vehicle paths and their physical collision constraints never change — only which subset is currently green.
+**What**: Holds the purely structural data for one intersection tile — port maps, the set of possible vehicle paths, the hard-coded phase set, and the cell-level conflict map. All fields are derived from the tile type at `City.create()` and never change. **Why**: All signal runtime state (`signalTier`, `automations`, `currentPhaseIndex`, `phaseElapsedTicks`) has been promoted into `SessionState` maps (`intersectionControl`, `signalOutput`, `phaseSchedulerState`). `TopologyIntersection` is now immutable after construction and can be shared freely across snapshot boundaries.
 
 ```kotlin
 data class TopologyIntersection(
@@ -156,10 +156,6 @@ data class TopologyIntersection(
     val internalPaths: Set<EdgeId>,
     val phases: List<SignalPhase>,                        // hard-coded by tile type; never changes
     val cellConflicts: Map<CellPos, List<CellPos>>,       // cell-level conflict map; built at construction; never changes
-    val signalTier: SignalTier,
-    val automations: Set<IntersectionAutomation>,
-    val currentPhaseIndex: Int = 0,
-    val phaseElapsedTicks: Int = 0,
 )
 ```
 
@@ -317,64 +313,170 @@ Moving(vel=0, stationaryTicks ≥ gridlockVehicleThresholdTicks) → counted tow
 
 ## Signal Control
 
-**What**: The three-layer signal control model. `SignalTier` controls *how* the active phase is selected (manually by the player, or automatically). `SignalPhase` describes *which* internal paths have right-of-way at any given moment. `IntersectionAutomation` adds optional modifier behaviours on top of any automated tier. **Why**: Phase sets are structural — they are determined by tile type and hard-coded at construction. Separating tier (selection mechanism) from phases (the fixed set of possible signal states) means player upgrades change the automation behaviour without ever changing which vehicle paths exist.
+**What**: The signal control model — three structural types fixed at construction, three runtime maps in `SessionState`, and two domain components (`SplitProvider`, `PhaseScheduler`) plus a shared approach-queue utility. **Why**: Phase sets are structural — determined by tile type and hard-coded at construction. All runtime signal state (which tier is active, current phase, cycle position) is separated into `SessionState` maps so `TopologyIntersection` stays immutable and the scheduling components are independently testable pure functions.
 
-> **Deep dive**: `specs/components/signal-control.md` — tier upgrade sequence, phase selection logic per tier (FixedTime cycling, InductiveLoop skip, TrafficCamera adaptive), conflict matrix enforcement, PhaseSkip and PriorityMode modifier semantics, greenway phase offset coordination.
+> **Deep dive**: `specs/components/signal-control.md` — tier upgrade sequence, phase selection logic per tier, cycle-position model, fair-share attribution formula, go-on-red rule, minimum green invariant, greenway phase offset coordination.
+
+### Structural types (defined at construction; never change)
 
 ```kotlin
 sealed interface SignalTier {
-    // Player directly selects the active phase index via PlayerAction.
-    data object ManualControl : SignalTier
-    // Simulation cycles through phases automatically on configured tick durations.
-    data class FixedTime(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
-    // Fixed-time cycling, but phases with no queued vehicles are automatically skipped.
-    data class InductiveLoop(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
-    // Adaptive timing: green time extended proportionally to measured queue length per approach.
-    data class TrafficCamera(val phaseDurationOverrides: Map<String, Int> = emptyMap()) : SignalTier
+    // Player directly selects the active phase index via PlayerAction.SetActivePhase.
+    data class ManualControl(val activePhaseIndex: Int = 0) : SignalTier
+    // Automatic cycling. split derived from playerSplit (empty = equal split).
+    data class FixedTime(val playerSplit: List<Float> = emptyList()) : SignalTier
+    // Automatic; split derived from binary demand (any vehicle on approach = 1; none = 0).
+    data object InductiveLoop : SignalTier
+    // Automatic; split derived from measured vehicle counts per approach road.
+    data object TrafficCamera : SignalTier
 }
 
 // Used in PlayerAction to name a target upgrade tier (excludes ManualControl — the start state).
 enum class SignalTierType { FIXED_TIME, INDUCTIVE_LOOP, CAMERA }
 
 // One state in an intersection's hard-coded phase set. Grants right-of-way to a path subset.
+// Phases are NOT a strict partition: a path may appear in multiple phases and is green whenever
+// any of those phases is active. Every internal path must appear in at least one phase.
 data class SignalPhase(
     val id: String,
     val greenPaths: Set<EdgeId>,   // internal edges that may accept new vehicles in this phase
-    val greenDurationTicks: Int,
-    val phaseOffset: Int = 0,      // tick offset into shared cycle; written by greenway algorithm
 )
+
+// Phase sets per tile type, all built by TopologyBuilder.buildIntersectionPhases():
+//   IntersectionX  — 4 phases; one per input arm (N/W/S/E); input-priority scheme plus one bonus right-turn.
+//   IntersectionT  — 3 phases; one per present arm; same input-priority scheme adapted for 3 arms.
+//   Roundabout     — 1 phase; all ring paths always green; PhaseScheduler never advances this intersection.
 
 sealed interface IntersectionAutomation {
     data object PhaseSkip : IntersectionAutomation       // skip phases with zero queued vehicles
     data object PriorityMode : IntersectionAutomation    // preempt normal cycle for emergency vehicles
-    data class GreenwayNode(val greenwayId: GreenwayId, val phaseOffset: Int) : IntersectionAutomation
+    // travelTicksFromRoot: cumulative road travel time from the greenway root to this intersection;
+    // used by the app layer to recompute cyclePhase offsets when Greenway.cycleLength changes.
+    data class GreenwayNode(val greenwayId: GreenwayId, val travelTicksFromRoot: Int) : IntersectionAutomation
 }
 ```
 
-Phase sets are **hard-coded by tile type** at graph construction time and never change regardless of upgrade tier. Roundabouts have exactly one phase with all internal paths in `greenPaths`.
+### Runtime state (lives in SessionState; keyed by IntersectionId)
+
+```kotlin
+// Player-configurable control record for one intersection. Holds all mutable signal config
+// that was previously embedded in TopologyIntersection.
+data class IntersectionControl(
+    val signalTier: SignalTier,
+    val automations: Set<IntersectionAutomation>,
+    val cycleLength: Int,   // player-configured cycle length; greenway members must equal Greenway.cycleLength
+)
+
+// VME-facing signal output for one intersection. Produced by PhaseScheduler each tick.
+data class SignalOutput(
+    val currentPhase: SignalPhase,   // direct reference to TopologyIntersection.phases[i]; stable for City lifetime
+    val nextPhase: SignalPhase?,     // hint only; VME MUST NOT use for admission decisions
+    val nextPhaseIn: Int,            // hint only; approximate ticks until current phase ends
+)
+
+// Internal scheduler state for one intersection. Written by PhaseScheduler each tick.
+data class PhaseSchedulerState(
+    val cyclePhase: Float,                                              // normalised position in [0.0, 1.0)
+    val currentPhaseIdx: Int = 0,
+    val ticksInCurrentPhase: Int = 0,
+    val cameraState: CameraObservationState = CameraObservationState(),
+    val inductiveLoopState: InductiveLoopCacheState = InductiveLoopCacheState(),
+)
+
+// TrafficCamera demand cache. Refreshed every trafficCameraUpdateIntervalTicks ticks; stale otherwise.
+data class CameraObservationState(
+    val cachedPhaseDemand: List<Float> = emptyList(),
+    val ticksSinceUpdate: Int = 0,
+)
+
+// InductiveLoop split history for rolling average. Newest raw split appended each tick; oldest
+// dropped when size exceeds inductiveLoopHistorySize. SplitProvider passes the element-wise mean to PhaseScheduler.
+data class InductiveLoopCacheState(
+    val splitHistory: List<List<Float>> = emptyList(),
+)
+```
+
+### Domain components
+
+**`PhaseScheduler`** — pure function advancing the cycle-position model for one intersection per tick.
+
+```kotlin
+interface PhaseScheduler {
+    // Pure: same inputs → same output.
+    fun tick(
+        intersection: TopologyIntersection,
+        cycleLength: Int,
+        split: List<Float>,          // one entry per phase; split.sum() == 1.0
+        state: PhaseSchedulerState,
+    ): Pair<PhaseSchedulerState, SignalOutput>
+}
+```
+
+Cycle-position model: `cyclePhase ∈ [0.0, 1.0)` advances by `1/cycleLength` per tick. Phase boundaries are cumulative split sums; `cyclePhase` is scale-independent so changing `cycleLength` or `split` mid-cycle requires no remapping. Minimum green invariant: no phase switch until `ticksInCurrentPhase ≥ round(minGreenFraction × cycleLength)`, unless `split[currentPhaseIdx] == 0f` (zero-split bypass; phase has no allocated time).
+
+---
+
+**`SplitProvider`** — derives `(cycleLength, split)` per intersection from `IntersectionControl` and live vehicle queues. Manages `CameraObservationState` for `TrafficCamera` intersections and `InductiveLoopCacheState` for `InductiveLoop` intersections.
+
+```kotlin
+interface SplitProvider {
+    fun compute(
+        state: SessionState,
+        topology: TopologyGraph,
+        approachQueues: Map<NodeId, List<QueueEntry>>,
+    ): Map<IntersectionId, Triple<Int, List<Float>, CameraObservationState>>
+}
+```
+
+Uses the fair-share attribution formula to convert per-path demand into per-phase split: `phaseDemand[i] = Σ_{p ∈ phases[i].greenPaths} demand(p) / |I(p)|`, where `|I(p)|` is the number of phases that serve path `p`. For `InductiveLoop`, the raw split is pushed onto the rolling history in `inductiveLoopState` and the element-wise mean of up to `inductiveLoopHistorySize` entries is returned to prevent boundary teleportation from binary demand flips.
+
+---
+
+**`QueueComputation`** — shared utility for approach-queue snapshots. Called once per tick by `SimulationEngineImpl` before `SplitProvider.compute()`; the same snapshot feeds the future `MetricsCollector`.
+
+```kotlin
+data class QueueEntry(
+    val vehicle: Vehicle,
+    val intendedInternalPath: EdgeId,   // remainingRoute[1]; the intersection path the vehicle will take
+)
+
+// Returns the ordered approach queue (front-to-back) for every intersection input node.
+fun computeApproachQueues(
+    topology: TopologyGraph,
+    vehicles: List<Vehicle>,
+): Map<NodeId, List<QueueEntry>>
+```
+
+Queue definition: a connected run of slow vehicles (velocity ≤ 1) at the front of the approach edge, with at most 1 empty cell between consecutive members. A vehicle with velocity ≥ 2 breaks the queue.
 
 ---
 
 ## Greenways
 
-**What**: A greenway is a set of signal-coordination implications: "when path A gets green, path B gets green N ticks later." A collection of such implications forms a coordinated green-wave corridor across multiple intersections. **Why**: Rather than storing a monolithic greenway state on individual intersections, greenways are first-class domain objects. This makes conflict detection (two greenways sharing an intersection) and deletion (revert all implications at once) straightforward operations on the `Greenway` list in `SessionState`.
+**What**: A greenway is an undirected acyclic tree of intersections whose signal cycles are coordinated for a green wave. Each tree edge encodes the two internal paths (one per direction of travel) and the road travel time between adjacent member intersections. **Why**: The tree structure makes topology validation, conflict detection (shared intersection), and offset recomputation (on `cycleLength` change) straightforward operations. Rooting the tree at one intersection and baking `cyclePhase` offsets for all others — derived from cumulative road travel time — ensures vehicles traveling at design speed find green at each member.
 
-> **Deep dive**: `specs/components/greenways.md` — implication graph structure, phase offset computation, conflict detection between overlapping greenways, deletion protocol, constraint that all intersections on a greenway must be FixedTime or higher.
+> **Deep dive**: `specs/components/greenways.md` — offset derivation formula, root selection, conflict detection (v1: crossing greenways rejected as `GreenwayConflict`), deletion protocol, constraint that all members must be FixedTime or higher.
 
 ```kotlin
-// When triggerPath receives green, consequentPath should receive green tickOffset ticks later.
-data class GreenwayImplication(
-    val triggerPath: EdgeId,
-    val consequentPath: EdgeId,
-    val tickOffset: Int,
+// One undirected edge in the greenway tree. Both directions are described because topology edges
+// are directed; each direction has its own internal path at its respective intersection.
+data class GreenwayEdge(
+    val from: IntersectionId,
+    val to: IntersectionId,          // unordered pair: {from, to} == {to, from} as a set
+    val fromThroughPath: EdgeId,     // internal edge at `from` for traffic flowing from→to
+    val toThroughPath: EdgeId,       // internal edge at `to` for traffic flowing to→from
+    val travelTicks: Int,            // average of both-direction road travel times, rounded to nearest Int
 )
 
 data class Greenway(
     val id: GreenwayId,
-    val implications: List<GreenwayImplication>,
-    val cycleLength: Int,
+    val edges: Set<GreenwayEdge>,    // forms an undirected acyclic tree; validated at creation
+    val root: IntersectionId,        // cyclePhase of root is never changed by greenway application
+    val cycleLength: Int,            // authoritative cycle length for all member intersections
 )
 ```
+
+`Greenway.cycleLength` is the single authoritative source for the cycle length of all member intersections; `intersectionControl[id].cycleLength == greenway.cycleLength` must hold at all times. `DrawGreenway` resets all members to `defaultCycleLengthTicks` and bakes `cyclePhase` offsets using `travelTicksFromRoot`. Crossing greenways (two previously separate greenways sharing an intersection) are rejected as `UserFeedback.GreenwayConflict` in v1.
 
 ---
 
@@ -521,6 +623,9 @@ data class SessionState(
     val randomSeed: Long,
     val totalPenaltyTicks: Int,
     val savedAt: Long,
+    val intersectionControl: Map<IntersectionId, IntersectionControl>,
+    val signalOutput: Map<IntersectionId, SignalOutput>,
+    val phaseSchedulerState: Map<IntersectionId, PhaseSchedulerState>,
 )
 
 data class GameState(
@@ -652,7 +757,7 @@ interface VehicleMovementEngine {
 **Constraints**:
 - All vehicles' tick-N positions MUST be computed from tick-(N-1) state. No vehicle's final position may depend on another vehicle's tick-N movement (fully atomic pass).
 - Intersection cell-conflict admission is implemented: before advancing into any cell of an internal path, the engine checks `TopologyIntersection.cellConflicts` for that `CellPos` and blocks the vehicle if any conflicting cell is currently occupied. The check applies to every cell of an internal path, not only cell 0.
-- Signal-phase gating and greenway conflict-matrix checks are NOT yet implemented; the code MUST retain clearly marked TODOs at those decision points inside `computeGap`.
+- Signal-phase gating is implemented: at `cell == 0` of an internal path, if the path is not in `state.signalOutput[intersectionId].currentPhase.greenPaths`, the vehicle stops unless committed (`velocity − gap_to_stop_line ≥ goOnRedVelocityThreshold`). Greenway conflict-matrix checks are NOT yet implemented; the code MUST retain a clearly marked TODO at that point inside `computeGap`.
 - Per-edge velocity cap: when the vehicle's route crosses into an edge with `maxVelocity < effectiveVMax`, `computeGap` returns `gap + newEdge.maxVelocity` early so the NS braking step decelerates the vehicle to the new limit before entry. The conflict check MUST run before this early return to prevent it from being bypassed.
 - When two vehicles from different internal paths target the same downstream cell in the same tick, exactly one proceeds (selected by deterministic round-robin on `VehicleId`); the other remains with velocity 0.
 - `stationaryTicks` MUST increment by 1 when a vehicle does not advance; MUST reset to 0 when a vehicle advances at least one cell.
@@ -1101,6 +1206,13 @@ data class BalanceConfig(
     // Timing: one in-game day = ticksPerInGameDay NS ticks (480 ticks ÷ 2 ticks/sec = 240 real seconds = 4 minutes)
     val ticksPerInGameDay: Int = 480,
 
+    // Signal timing
+    val defaultCycleLengthTicks: Int = 60,
+    val goOnRedVelocityThreshold: Int = 2,         // vehicle enters on red if velocity − gap ≥ this
+    val trafficCameraUpdateIntervalTicks: Int = 5,  // how often TrafficCamera refreshes demand cache
+    val minGreenFraction: Float = 0.10f,            // fraction of cycleLength; minimum phase hold before any switch
+    val inductiveLoopHistorySize: Int = 5,          // rolling-average window depth for InductiveLoop split
+
     // NS physics globals; per-edge overrides applied at cell-transition time via TopologyEdge.maxVelocity.
     val vMax: Float = 5f,
     val dawdlingProbability: Float = 0.1f,
@@ -1175,6 +1287,12 @@ data class BalanceConfig(
 | No vehicle appears or disappears instantaneously; every spawn/despawn has an animation | ui |
 | All `TopologyGraph` query methods are thread-safe by immutability | domain |
 | Simulation determinism: same `SessionState` + same `Random` seed → same output | domain |
+| `TopologyIntersection` is purely structural after `City.create()`; all signal runtime state lives in `SessionState` maps | domain |
+| `cyclePhase ∈ [0.0, 1.0)` is scale-independent: changing `cycleLength` or `split` mid-cycle requires no position remapping | domain |
+| Every intersection internal path appears in at least one `SignalPhase`; phases are NOT a strict partition | domain |
+| No phase switch until `ticksInCurrentPhase ≥ round(minGreenFraction × cycleLength)`, unless `split[currentIdx] == 0f` | domain |
+| Greenway `cyclePhase` invariant: `cyclePhaseₖ = (cyclePhase₀ + Bₖ[pₖ] − B₀[p₀] − Tₖ/C) mod 1` holds after any cycleLength change | domain |
+| `computeApproachQueues()` is called once per tick before `SplitProvider.compute()`; same snapshot is available to `MetricsCollector` | app |
 
 ---
 
@@ -1188,8 +1306,8 @@ Each file in `specs/components/` is the organ to this skeleton. Component files 
 | `specs/components/city.md` | Why city and topology are always co-derived; the nightly growth model; `GaussianSpatialMap` purpose and spatial weighting rationale |
 | `specs/components/buildings.md` | The entrance-tile vs. entrance-cell distinction; why exit and entrance cells are separate; the no-release-without-parked-vehicle rule and its game-feel motivation |
 | `specs/components/vehicles.md` | The Nagel–Schreckenberg model four steps and what each does to traffic flow; gap computation across edge boundaries; how gridlock emerges and is detected; the departure pipeline decision flow |
-| `specs/components/signal-control.md` | What signal tiers mean for the player's agency; how phase selection logic changes across upgrade tiers; conflict matrix semantics; how greenway offsets interact with phase cycling |
-| `specs/components/greenways.md` | The green-wave coordination idea; how implication graphs encode phase offsets; why conflict detection is necessary and what it prevents |
+| `specs/components/signal-control.md` | What signal tiers mean for the player's agency; the cycle-position model and why it is robust to mid-cycle parameter changes; fair-share attribution formula; minimum green invariant; go-on-red rule; how greenway offsets interact with phase cycling |
+| `specs/components/greenways.md` | The green-wave coordination idea; the undirected tree structure and why it supersedes the implication list; cyclePhase offset derivation formula; root selection; why crossing greenways are rejected in v1 |
 | `specs/components/day-cycle.md` | How time-of-day shapes spawn pressure and destination choices; the midnight force-park rationale; the `GameTourPhase` state machine and why simulation ticks are suspended at night |
 | `specs/components/simulation-engine.md` | Tick ordering and why it matters; determinism model; how the NS pass, departure pipeline, and orchestrator fit together within one tick budget |
 | `specs/components/rendering.md` | Why snapshot interpolation decouples render rate from tick rate; why 2D per-edge Hermite fails and how 1D arc-length Hermite fixes it structurally; `VehicleRenderedPath`/`VehiclePathCache` design; `wholeRoute` vs `remainingRoute` distinction and the stutter bug it prevents; roundabout three-segment geometry; building arc animation; Fritsch–Carlson monotone clamp; timing calibration rationale |

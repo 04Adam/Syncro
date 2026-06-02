@@ -23,6 +23,10 @@ import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.ScoreSummary
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.UpgradeInventory
+import syncro.domain.traffic.IntersectionControl
+import syncro.domain.traffic.PhaseSchedulerState
+import syncro.domain.traffic.SignalOutput
+import syncro.domain.traffic.SignalTier
 
 class GameViewModel(
     private val engine: SimulationEngine,
@@ -108,8 +112,10 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         hourOfDay = 8f,
         phase = DayPhase.MORNING_RUSH,
     )
+    val city = cityGenerator.generate()
+    val intersections = city.topology.intersections
     return SessionState(
-        city = cityGenerator.generate(),
+        city = city,
         vehicles = emptyList(),
         greenways = emptyList(),
         activeEvents = emptyList(),
@@ -126,5 +132,22 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         randomSeed = 42L,
         totalPenaltyTicks = 0,
         savedAt = 0L,
+        intersectionControl = intersections.mapValues {
+            IntersectionControl(
+                signalTier = SignalTier.TrafficCamera,
+                automations = emptySet(),
+                cycleLength = config.defaultCycleLengthTicks,
+            )
+        },
+        signalOutput = intersections.mapValues { (_, intersection) ->
+            SignalOutput(
+                currentPhase = intersection.phases[0],
+                nextPhase = intersection.phases.getOrNull(1),
+                nextPhaseIn = Int.MAX_VALUE,
+            )
+        },
+        phaseSchedulerState = intersections.mapValues {
+            PhaseSchedulerState(cyclePhase = 0f)
+        },
     )
 }

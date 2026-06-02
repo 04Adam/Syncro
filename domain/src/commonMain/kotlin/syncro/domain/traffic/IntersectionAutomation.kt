@@ -7,7 +7,7 @@ sealed interface IntersectionAutomation {
     data object PriorityMode : IntersectionAutomation
     data class GreenwayNode(
         val greenwayId: GreenwayId,
-        val phaseOffset: Int,  // tick offset assigned by greenway coordinator
+        val travelTicksFromRoot: Int,  // cumulative road travel time from greenway root to this intersection in ticks; immutable after creation
     ) : IntersectionAutomation
 }
 

@@ -27,6 +27,9 @@ import syncro.domain.events.TrafficEvent
 import syncro.domain.greenway.Greenway
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
+import syncro.domain.traffic.IntersectionControl
+import syncro.domain.traffic.PhaseSchedulerState
+import syncro.domain.traffic.SignalOutput
 import syncro.domain.traffic.SignalPhase
 import syncro.domain.traffic.SignalTier
 import syncro.domain.vehicle.Vehicle
@@ -543,6 +546,138 @@ class VehicleMovementEngineTest {
         assertEquals(0, v1After.position.cell, "V1 must enter at cell 0")
     }
 
+    // ── T-VM-010..013: signal-phase gate + go-on-red ─────────────────────────
+
+    /** T-VM-010: a vehicle at the stop line on a red phase must stop (velocity = 0). */
+    @Test
+    fun vehicleStopsAtRedLight() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = singleInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        val iid = fix.graph.intersections.keys.single()
+        val redPhase = SignalPhase("red", emptySet())  // internal path not in greenPaths → red
+
+        val v = movingVehicle("v", CellPos(fix.approachId, 4), velocity = 1,
+            route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        val state = sessionWith(listOf(v), config).copy(
+            signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
+        )
+
+        val result = engine.tick(state, fix.graph, Random(0))
+
+        val after = result.vehicles.single().state as VehicleState.Moving
+        assertEquals(0, after.velocity, "Vehicle should stop at red light")
+        assertEquals(CellPos(fix.approachId, 4), after.position, "Vehicle must not cross the stop line on red")
+    }
+
+    /** T-VM-011: a vehicle on a green phase must enter the intersection. */
+    @Test
+    fun vehicleProceedsOnGreen() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = singleInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        val iid = fix.graph.intersections.keys.single()
+        val greenPhase = SignalPhase("green", setOf(fix.internalId))
+
+        val v = movingVehicle("v", CellPos(fix.approachId, 4), velocity = 1,
+            route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        val state = sessionWith(listOf(v), config).copy(
+            signalOutput = mapOf(iid to SignalOutput(greenPhase, null, Int.MAX_VALUE))
+        )
+
+        val result = engine.tick(state, fix.graph, Random(0))
+
+        val after = result.vehicles.single().state as VehicleState.Moving
+        assertEquals(fix.internalId, after.position.edgeId, "Vehicle must enter intersection on green")
+    }
+
+    /**
+     * T-VM-012a: a vehicle with velocity=3 and gap=0 to the stop line is committed
+     * (velocity - gap = 3 >= threshold 2) and enters the intersection on red.
+     */
+    @Test
+    fun goOnRedCommittedVehicleEntersOnRed() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f, goOnRedVelocityThreshold = 2)
+        val fix = singleInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        val iid = fix.graph.intersections.keys.single()
+        val redPhase = SignalPhase("red", emptySet())
+
+        // Vehicle at last approach cell (cell 4): gap=0 when signal gate fires. velocity=3 → 3-0=3>=2.
+        val v = movingVehicle("v", CellPos(fix.approachId, 4), velocity = 3,
+            route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        val state = sessionWith(listOf(v), config).copy(
+            signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
+        )
+
+        val result = engine.tick(state, fix.graph, Random(0))
+
+        val after = result.vehicles.single().state as VehicleState.Moving
+        assertNotEquals(fix.approachId, after.position.edgeId,
+            "Committed vehicle (velocity-gap >= threshold) must enter intersection on red")
+    }
+
+    /**
+     * T-VM-012b: a vehicle with velocity=2 and gap=1 to the stop line is not committed
+     * (velocity - gap = 1 < threshold 2) and must stop before the intersection.
+     */
+    @Test
+    fun goOnRedNonCommittedVehicleStops() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f, goOnRedVelocityThreshold = 2)
+        val fix = singleInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        val iid = fix.graph.intersections.keys.single()
+        val redPhase = SignalPhase("red", emptySet())
+
+        // Vehicle at approach cell 3: one free cell (cell 4) before the stop line → gap=1 when gate fires.
+        // velocity=2 → 2-1=1 < 2 → stops.
+        val v = movingVehicle("v", CellPos(fix.approachId, 3), velocity = 2,
+            route = listOf(fix.approachId, fix.internalId, fix.exitId))
+        val state = sessionWith(listOf(v), config).copy(
+            signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
+        )
+
+        val result = engine.tick(state, fix.graph, Random(0))
+
+        val after = result.vehicles.single().state as VehicleState.Moving
+        assertEquals(fix.approachId, after.position.edgeId,
+            "Non-committed vehicle (velocity-gap < threshold) must not cross the stop line")
+        assertEquals(CellPos(fix.approachId, 4), after.position,
+            "Vehicle must stop at the last approach cell (one before the stop line)")
+    }
+
+    /**
+     * T-VM-013: a vehicle already inside the intersection (cell > 0) must not be re-gated
+     * when the phase changes to red mid-transit.
+     */
+    @Test
+    fun vehicleAlreadyInsideIntersectionNotReGated() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val fix = singleInternalPathTopology()
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+
+        val iid = fix.graph.intersections.keys.single()
+        val redPhase = SignalPhase("red", emptySet())
+
+        // Vehicle already at internal cell 1 — past cell 0, so the signal gate never fires.
+        val v = movingVehicle("v", CellPos(fix.internalId, 1), velocity = 1,
+            route = listOf(fix.internalId, fix.exitId))
+        val state = sessionWith(listOf(v), config).copy(
+            signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
+        )
+
+        val result = engine.tick(state, fix.graph, Random(0))
+
+        val after = result.vehicles.single().state as VehicleState.Moving
+        assertNotEquals(CellPos(fix.internalId, 1), after.position,
+            "Vehicle already inside intersection must advance even when phase is red")
+        assertTrue(after.velocity > 0, "Vehicle inside intersection must not be stopped by signal gate")
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private data class IntersectionTopologyFixture(
@@ -573,10 +708,8 @@ class VehicleMovementEngineTest {
             inputs = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(internalId),
-            phases = listOf(SignalPhase("p0", setOf(internalId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(internalId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return IntersectionTopologyFixture(
             TopologyGraph(
@@ -619,10 +752,8 @@ class VehicleMovementEngineTest {
             inputs = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(int1Id, int2Id),
-            phases = listOf(SignalPhase("p0", setOf(int1Id, int2Id), 70)),
+            phases = listOf(SignalPhase("p0", setOf(int1Id, int2Id))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return DualApproachFixture(
             TopologyGraph(
@@ -669,10 +800,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(ringId),
-            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return RoundaboutApproachFixture(
             TopologyGraph(
@@ -703,10 +832,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(ringId),
-            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return RoundaboutFixture(
             TopologyGraph(
@@ -765,10 +892,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.E to intInE.id),
             outputs = mapOf(CardinalDir.N to intOutN.id, CardinalDir.S to intOutS.id),
             internalPaths = setOf(ringAId, ringBId),
-            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -839,10 +964,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
             outputs = mapOf(CardinalDir.E to intOutE.id, CardinalDir.S to intOutS.id),
             internalPaths = setOf(pathWId, pathNId),
-            phases = listOf(SignalPhase("p0", setOf(pathWId, pathNId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(pathWId, pathNId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -906,10 +1029,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.N to intInN.id),
             outputs = mapOf(CardinalDir.S to intOutS.id, CardinalDir.W to intOutW.id),
             internalPaths = setOf(ringAId, ringBId),
-            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -965,10 +1086,8 @@ class VehicleMovementEngineTest {
             inputs  = mapOf(CardinalDir.W to intInW.id, CardinalDir.E to intInE.id),
             outputs = mapOf(CardinalDir.N to intOutN.id, CardinalDir.S to intOutS.id),
             internalPaths = setOf(ringAId, ringBId),
-            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringAId, ringBId))),
             cellConflicts = cellConflicts,
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         val graph = TopologyGraph(
             nodes = mapOf(
@@ -1000,10 +1119,8 @@ class VehicleMovementEngineTest {
             inputs = mapOf(CardinalDir.W to intInW.id),
             outputs = mapOf(CardinalDir.E to intOutE.id),
             internalPaths = setOf(ringId),
-            phases = listOf(SignalPhase("p0", setOf(ringId), 70)),
+            phases = listOf(SignalPhase("p0", setOf(ringId))),
             cellConflicts = emptyMap(),
-            signalTier = SignalTier.ManualControl,
-            automations = emptySet(),
         )
         return RoundaboutFixture(
             TopologyGraph(
@@ -1057,10 +1174,8 @@ class VehicleMovementEngineTest {
         inputs = inputs,
         outputs = outputs,
         internalPaths = emptySet(),
-        phases = listOf(SignalPhase("${id.tilePos.col}_${id.tilePos.row}_p0", emptySet(), 70)),
+        phases = listOf(SignalPhase("${id.tilePos.col}_${id.tilePos.row}_p0", emptySet())),
         cellConflicts = emptyMap(),
-        signalTier = SignalTier.ManualControl,
-        automations = emptySet(),
     )
 
     private fun movingVehicle(
@@ -1103,8 +1218,9 @@ class VehicleMovementEngineTest {
     private fun sessionWith(vehicles: List<Vehicle>, config: BalanceConfig): SessionState =
         sessionWithCity(vehicles, config, City.create(emptyMap(), emptyMap(), day = 1, config = config))
 
-    private fun sessionWithCity(vehicles: List<Vehicle>, config: BalanceConfig, city: City): SessionState =
-        SessionState(
+    private fun sessionWithCity(vehicles: List<Vehicle>, config: BalanceConfig, city: City): SessionState {
+        val intersections = city.topology.intersections
+        return SessionState(
             city = city,
             vehicles = vehicles,
             greenways = emptyList<Greenway>(),
@@ -1122,7 +1238,21 @@ class VehicleMovementEngineTest {
             randomSeed = 0L,
             totalPenaltyTicks = 0,
             savedAt = 0L,
+            intersectionControl = intersections.mapValues {
+                IntersectionControl(SignalTier.ManualControl(), emptySet(), config.defaultCycleLengthTicks)
+            },
+            // All internal paths green: matches the pre-gate effective state for VME-isolated tests.
+            // Tests that exercise signal gating set signalOutput explicitly via .copy().
+            signalOutput = intersections.mapValues { (_, intersection) ->
+                val allGreen = SignalPhase(
+                    id = "${intersection.id.tilePos.col}_${intersection.id.tilePos.row}_all",
+                    greenPaths = intersection.internalPaths,
+                )
+                SignalOutput(allGreen, null, Int.MAX_VALUE)
+            },
+            phaseSchedulerState = intersections.mapValues { PhaseSchedulerState(0f) },
         )
+    }
 
     // ── Single-vehicle guaranteed arrival (regression for applyDepartures destination mismatch) ──
 
