@@ -64,7 +64,7 @@ data class BalanceConfig(
 
     // Signal timing
     val defaultCycleLengthTicks: Int = 60,
-    val goOnRedVelocityThreshold: Int = 2,
+    val goOnRedVelocityThreshold: Int = 7,  // TODO: bring it down to 2 when we implement vehicle lookahead slowdown
     val trafficCameraUpdateIntervalTicks: Int = 5,
     val minGreenFraction: Float = 0.10f,
     val inductiveLoopHistorySize: Int = 5,
