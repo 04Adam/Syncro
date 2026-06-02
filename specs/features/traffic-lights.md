@@ -25,6 +25,7 @@ gating in VME. Touches `domain/` (primary) and `app/` (`SimulationEngineImpl`).
 | 5 | `VehicleMovementEngine` — read `SignalOutput`; signal-phase gate + go-on-red | ✅ Implemented |
 | 6 | `SimulationEngineImpl` wiring — insert `SplitProvider` → `PhaseScheduler` into tick pipeline | ✅ Implemented |
 | 7 | `QueueComputation` — queue-based, route-aware demand; shared queue snapshot for metrics | ✅ Implemented |
+| 8 | Phase stability — split averaging for demand tiers + universal minimum green time | 🔲 Planned |
 
 **Merge ordering**: §1 + §2 together (structural, no behavioural impact). §3 + §4 as a single PR
 (`domain/` only, two new components in one module). §6 merged before §5 — phases must advance
@@ -768,6 +769,185 @@ Pass `approachQueues` to `splitProvider.compute()`. Store it as a local variable
 
 ---
 
+### § 8 — Phase stability: split averaging for demand tiers + universal minimum green time
+
+**Files**: `domain/.../simulation/BalanceConfig.kt`,
+`domain/.../traffic/PhaseSchedulerState.kt`,
+`domain/.../traffic/PhaseSchedulerImpl.kt`,
+`domain/.../traffic/SplitProviderImpl.kt`
+
+#### Problem
+
+`PhaseScheduler` as specified in §3 has no concept of a minimum phase hold time. The cycle-position
+model's stated property ("continuous split changes produce smooth, non-oscillating phase selection")
+holds only when split changes are *gradual*. Two situations break this:
+
+**Demand-driven tiers (`InductiveLoop`, `TrafficCamera`)**: `InductiveLoop` produces binary demand
+(`0` or `1`) that can flip entirely between two phases in a single tick. The split boundaries
+teleport — e.g. from `[1,0,0,0]` to `[0,1,0,0]` — causing `indexOfPhaseAt` to return a different
+phase index on every call even though `cyclePhase` advanced by only `1/cycleLength`. The result is
+a phase change almost every tick. `TrafficCamera` is less acute because its cache refreshes every 5
+ticks, but it can still produce abrupt split changes at each refresh that shift the dominant phase
+faster than intended.
+
+**All signal tiers**: even without pathological demand patterns, the absence of a minimum green time
+means any split change — however gradual — can in principle cause a phase switch the very next tick.
+Real traffic signals always enforce a minimum green window regardless of tier, both to prevent
+mechanical wear and to give drivers and pedestrians a reliable minimum crossing window. The game
+should reflect this. Minimum green is a `PhaseScheduler`-level invariant, not an `InductiveLoop`-
+specific workaround.
+
+#### Solution: two complementary mechanisms
+
+**Mechanism 1 — 5-tick rolling average (in `SplitProvider`, demand tiers only)**
+
+This is a tier-specific fix for `InductiveLoop` (and optionally `TrafficCamera` in future). For
+`InductiveLoop` intersections, instead of passing the raw per-tick split to `PhaseScheduler`,
+maintain a ring buffer of the last 5 raw split vectors and pass the element-wise mean instead.
+
+The maximum boundary drift per tick is `1/5 = 0.2` (one tick of new data enters the 5-entry
+window). This prevents boundary teleportation: even if demand flips entirely, it takes at least 3
+ticks for the dominant phase to lose its majority split. `cyclePhase` advancing at `1/cycleLength`
+per tick will cross most boundaries in far fewer ticks than that, so the phase stays stable during
+brief demand fluctuations.
+
+The split history is stored in `PhaseSchedulerState` as a new `InductiveLoopCacheState`, analogous
+to the existing `CameraObservationState` pattern for `TrafficCamera`:
+
+```kotlin
+data class InductiveLoopCacheState(
+    val splitHistory: List<List<Float>> = emptyList(),  // ring buffer, newest last; max 5 entries
+)
+
+data class PhaseSchedulerState(
+    val cyclePhase: Float,
+    val currentPhaseIdx: Int = 0,
+    val ticksInCurrentPhase: Int = 0,
+    val cameraState: CameraObservationState = CameraObservationState(),
+    val inductiveLoopState: InductiveLoopCacheState = InductiveLoopCacheState(),
+)
+```
+
+`SplitProviderImpl` pushes the raw split onto `splitHistory` each tick (dropping the oldest entry
+when size exceeds 5) and passes the element-wise mean to the returned `Triple`. The history is
+stored in `PhaseSchedulerState` (not `IntersectionControl`) because it is runtime-mutable
+simulation state, not player configuration — consistent with the existing placement of
+`cameraState`.
+
+**Mechanism 2 — normalised minimum green time (in `PhaseScheduler`, all tiers)**
+
+`PhaseScheduler` enforces a minimum hold time for every phase, regardless of which tier produced
+the split. This is a universal invariant: no phase switch can occur until the current phase has been
+active for at least `minGreenTicks`. The unit is a **fraction of `cycleLength`**, not a tick
+count:
+
+```kotlin
+val minGreenTicks = (config.minGreenFraction * cycleLength).roundToInt()
+```
+
+A fixed tick count would create inconsistent behaviour across player-configured cycle lengths:
+halving `cycleLength` would double the minimum green as a proportion of the cycle. The fractional
+unit scales automatically — the minimum green is always the same *proportion* of the cycle
+regardless of what the player sets.
+
+**Phase skipping is fully preserved.** The minimum green check is bypassed whenever the current
+phase's split is exactly zero:
+
+```kotlin
+val currentSplitIsZero = split[state.currentPhaseIdx] == 0f
+val canSwitch = state.ticksInCurrentPhase >= minGreenTicks || currentSplitIsZero
+val actualIdx = if (canSwitch || wantedIdx == state.currentPhaseIdx) wantedIdx
+                else state.currentPhaseIdx
+```
+
+When `split[currentPhaseIdx] == 0f`, the current phase has been explicitly zeroed out. The
+zero-split bypass applies uniformly across all tiers:
+
+- `ManualControl` produces exactly `[0,…,1,…,0]` — all non-selected phases are zero, so switching
+  away from any phase is immediate. Player selection is always instantaneously respected.
+- `FixedTime` with an explicit zero in `playerSplit` skips that phase immediately, consistent with
+  the player's stated intent.
+- `InductiveLoop`: a phase reaches `split==0` only after all 5 history entries record zero demand
+  for it. This is the correct threshold — the phase is genuinely empty, not just transiently idle.
+- `TrafficCamera`: same as `InductiveLoop`; zero demand cached across the update interval produces
+  a zero split entry.
+
+The zero-split rule is not an exception to minimum green — it is part of the universal invariant.
+"Minimum green" means "hold a phase that has allocated time"; a phase with `split==0` has no
+allocated time and was never started in any meaningful sense.
+
+**No `cycleLength` floor needed.** Very short cycle lengths (e.g. 15 ticks) give a small
+`minGreenTicks` (e.g. 2 ticks at `minGreenFraction=0.10`), which is correct — the player chose a
+short cycle deliberately and minimum green scales proportionally. The 5-tick averaging is
+independent of `cycleLength` and provides its own smoothing at any cycle length.
+
+#### `BalanceConfig` additions
+
+```kotlin
+val minGreenFraction: Float = 0.10f,       // fraction of cycleLength; minimum phase hold before a switch
+val inductiveLoopHistorySize: Int = 5,     // rolling-average window depth for InductiveLoop split
+```
+
+#### `PhaseSchedulerImpl` changes
+
+`PhaseSchedulerImpl` is constructed with `BalanceConfig` injected (same pattern as
+`VehicleMovementEngineImpl`). The `PhaseScheduler.tick()` interface signature is **unchanged** —
+the minimum green fraction is an internal implementation concern, not a per-call parameter.
+
+Updated tick algorithm (additions in bold):
+
+```
+newCyclePhase = (state.cyclePhase + 1f / cycleLength) % 1f
+boundaries    = cumulativeBoundaries(split)
+wantedIdx     = indexOfPhaseAt(newCyclePhase, boundaries)
+
+currentSplitIsZero = split[state.currentPhaseIdx] == 0f
+minGreenTicks      = round(minGreenFraction × cycleLength)
+canSwitch          = state.ticksInCurrentPhase >= minGreenTicks || currentSplitIsZero
+
+actualIdx = if (canSwitch || wantedIdx == state.currentPhaseIdx) wantedIdx
+            else state.currentPhaseIdx
+
+newTicksInPhase = if (actualIdx != state.currentPhaseIdx) 0
+                 else state.ticksInCurrentPhase + 1
+
+newState = state.copy(
+    cyclePhase          = newCyclePhase,
+    currentPhaseIdx     = actualIdx,
+    ticksInCurrentPhase = newTicksInPhase,
+    // cameraState / inductiveLoopState passed through unchanged
+)
+output = SignalOutput(phases[actualIdx], phases[nextIdx], nextPhaseIn)
+```
+
+`nextIdx` and `nextPhaseIn` are computed from `actualIdx` (the held or switched index), not
+`wantedIdx`, so hints remain consistent with the actual active phase.
+
+#### Why these two mechanisms are complementary
+
+The two mechanisms operate at different layers and address different failure modes:
+
+- **Averaging (SplitProvider, demand tiers)** prevents *boundary teleportation* — the large
+  discrete jumps that occur when binary `InductiveLoop` demand flips entirely in one tick. It is
+  not applied to `ManualControl` or `FixedTime`, which produce deliberate, player-authored splits
+  that should not be smoothed.
+- **Minimum green (PhaseScheduler, all tiers)** is the universal *backstop*: even for tiers that
+  never teleport boundaries (e.g. `FixedTime`), no phase can be abandoned before it has had a
+  meaningful hold time. This applies regardless of how the split arrived.
+
+Combined behaviour for `InductiveLoop`:
+
+- Brief fluctuation (1–2 ticks): averaged split barely moves; minimum green not even reached.
+- Moderate fluctuation (3–4 ticks): averaged split shifts the dominant boundary; minimum green
+  prevents the switch until the minimum hold has elapsed.
+- Sustained demand shift (5+ ticks): averaged split fully reflects the new dominant phase;
+  `ticksInCurrentPhase` will have exceeded `minGreenTicks` by then; switch occurs cleanly.
+
+The resulting visual behaviour: phases hold for a perceptible window across all tiers, transitions
+are smooth and proportional to demand, and there is no per-tick flickering.
+
+---
+
 ## Research
 
 ### Phase set validity proofs
@@ -1040,6 +1220,67 @@ set `remainingRoute = listOf(edgeId, intendedPath)`.
 // Vehicle B at cell 2, velocity=2 (moving freely). B is excluded; queue = [A] only.
 ```
 
+### `PhaseSchedulerTest.kt` additions (§8)
+
+**T-PS-009: Minimum green time prevents early switch**
+```kotlin
+// 4-phase intersection, cycleLength=60, minGreenFraction=0.10 → minGreenTicks=6.
+// split=[1,0,0,0] for 3 ticks, then split=[0,1,0,0].
+// On ticks 4–8: currentPhase still == phases[0] (ticksInCurrentPhase < 6).
+// On tick 9: currentPhase == phases[1].
+```
+
+**T-PS-010: Zero-split current phase bypasses minimum green immediately**
+```kotlin
+// split=[0,1,0,0] from tick 1 (phase 1 active). On tick 2: split=[0,0,1,0].
+// split[1] == 0f → switch happens on tick 2 regardless of ticksInCurrentPhase.
+// currentPhase == phases[2] on tick 2.
+```
+
+**T-PS-011: ManualControl phase change is instantaneous**
+```kotlin
+// split=[0,1,0,0] (ManualControl activePhaseIndex=1). After minGreenTicks-1 ticks,
+// split changes to [0,0,1,0] (player selects phase 2).
+// split[1] == 0f → immediate switch. currentPhase == phases[2] on the very next tick.
+```
+
+**T-PS-012: ticksInCurrentPhase resets to 0 on phase switch**
+```kotlin
+// Phase switches from 0 to 1. On the tick of the switch: ticksInCurrentPhase == 0.
+// On the following tick (still phase 1): ticksInCurrentPhase == 1.
+```
+
+**T-PS-013: minGreenTicks scales with cycleLength**
+```kotlin
+// minGreenFraction=0.10. cycleLength=30 → minGreenTicks=3. cycleLength=120 → minGreenTicks=12.
+// In both cases the phase holds for exactly round(0.10 × cycleLength) ticks before switching.
+```
+
+### `SplitProviderTest.kt` additions (§8)
+
+**T-SP-009: InductiveLoop averages split over 5-tick history**
+```kotlin
+// Ticks 1–3: demand on N approach only → raw split=[1,0,0,0].
+// Tick 4: demand shifts to W approach only → raw split=[0,1,0,0].
+// Tick 4 averaged split: [3/4, 1/4, 0, 0] (3 N-ticks + 1 W-tick in window of 4).
+// Tick 8: averaged split == [0,1,0,0] (window fully filled with W-demand).
+```
+
+**T-SP-010: InductiveLoop history drains to zero → split[i] becomes exactly 0**
+```kotlin
+// 5 ticks of demand on N approach (split=[1,0,0,0] raw).
+// Then 5 ticks of zero demand on all approaches (equal-split fallback from SplitProvider).
+// After 5 zero-demand ticks: averaged split == [0.25, 0.25, 0.25, 0.25] (equal-split average).
+// split[0] is not exactly 0 — equal-split means all phases share equally, no phase is zeroed.
+// Note: split[i] == 0f only when playerSplit or ManualControl explicitly sets it to zero.
+```
+
+**T-SP-011: InductiveLoop history limited to 5 entries; oldest dropped**
+```kotlin
+// After 10 ticks of alternating demand [1,0,0,0] / [0,1,0,0]:
+// splitHistory.size == 5 (not growing unboundedly).
+```
+
 ### `VehicleMovementEngineTest.kt` additions (§5)
 
 **T-VM-010: Vehicle stops at red**
@@ -1076,6 +1317,10 @@ set `remainingRoute = listOf(edgeId, intendedPath)`.
 - **Rounding in split × cycleLength**: `round(split[i] * cycleLength)` may not sum exactly to `cycleLength`. `PhaseScheduler` uses the exact float boundaries `[0, s₀, s₀+s₁, …, 1.0]` for phase determination, never integer-rounded boundaries. `nextPhaseIn` uses `round(fractional × cycleLength)` for the int hint; the hint is approximate by design.
 - **Single-path phase after floor**: if `split[i]` after flooring is `minPhaseFractionFloor = 0.05f` and `cycleLength = 60`, phase `i` gets 3 ticks per cycle. This is the minimum visible green window.
 - **Expansion adds intersection mid-session**: new `IntersectionControl` and `PhaseSchedulerState` entries are created with defaults. `cyclePhase = 0f` places the new intersection at the start of its cycle.
+- **Very short cycleLength**: `minGreenTicks = round(minGreenFraction × cycleLength)` may be 1 or 2 ticks for very short cycles. This is correct — the player chose a short cycle. The 5-tick averaging provides its own smoothing independently.
+- **InductiveLoop history shorter than 5 entries** (early ticks): average is taken over however many entries exist. The window fills as ticks accumulate; no special-casing needed.
+- **Phase switch exactly at minGreenTicks boundary**: on the tick when `ticksInCurrentPhase` first reaches `minGreenTicks`, the switch occurs if `wantedIdx != currentPhaseIdx`. The counter resets to 0 on that tick.
+- **Equal-split fallback from all-zero demand does not zero any phase**: equal split `[0.25, 0.25, 0.25, 0.25]` means no phase has `split==0`, so minimum green always applies. This is correct — there is no explicit signal to skip any phase.
 
 ---
 
@@ -1112,22 +1357,22 @@ set `remainingRoute = listOf(edgeId, intendedPath)`.
 | `domain/.../traffic/SignalPhase.kt` | Remove `greenDurationTicks`, `phaseOffset` (§1) |
 | `domain/.../traffic/SignalTier.kt` | `ManualControl` → data class with `activePhaseIndex`; `FixedTime` → `playerSplit: List<Float>`; `InductiveLoop`/`TrafficCamera` → data objects (§2) |
 | `domain/.../city/TopologyBuilder.kt` | Replace stub with 4/3/1-phase construction per tile type (§1); replace with unified input-priority `buildIntersectionPhases` (§1a) |
-| `domain/.../simulation/BalanceConfig.kt` | Add 4 signal-timing constants (§1) |
+| `domain/.../simulation/BalanceConfig.kt` | Add 4 signal-timing constants (§1); add `minGreenFraction`, `inductiveLoopHistorySize` (§8) |
 | `domain/.../traffic/IntersectionControl.kt` | New data class (§2) |
 | `domain/.../traffic/SignalOutput.kt` | New data class (§2) |
-| `domain/.../traffic/PhaseSchedulerState.kt` | New data class + `CameraObservationState` (§2) |
+| `domain/.../traffic/PhaseSchedulerState.kt` | New data class + `CameraObservationState` (§2); add `currentPhaseIdx`, `ticksInCurrentPhase`, `InductiveLoopCacheState` (§8) |
 | `domain/.../simulation/SessionState.kt` | Add 3 new map fields (§2) |
-| `domain/.../traffic/PhaseScheduler.kt` | New interface (§3) |
-| `domain/.../traffic/PhaseSchedulerImpl.kt` | New implementation — cycle-position model (§3) |
+| `domain/.../traffic/PhaseScheduler.kt` | New interface (§3); interface unchanged in §8 |
+| `domain/.../traffic/PhaseSchedulerImpl.kt` | New implementation — cycle-position model (§3); inject `BalanceConfig`; add minimum green check (§8) |
 | `domain/.../traffic/SplitProvider.kt` | New interface (§4) |
-| `domain/.../traffic/SplitProviderImpl.kt` | New implementation — fair-share attribution (§4) |
+| `domain/.../traffic/SplitProviderImpl.kt` | New implementation — fair-share attribution (§4); add 5-tick rolling average for `InductiveLoop` (§8) |
 | `domain/.../simulation/VehicleMovementEngineImpl.kt` | Fill signal-phase TODO; add go-on-red (§5) ✅ |
 | `app/.../game/SimulationEngineImpl.kt` | Inject `SplitProvider` + `PhaseScheduler`; insert before VME (§6) ✅; call `computeApproachQueues` before `SplitProvider.compute` (§7) |
 | `domain/.../traffic/QueueComputation.kt` | New file: `QueueEntry` + `computeApproachQueues()` (§7) |
 | `domain/.../traffic/SplitProvider.kt` | Add `approachQueues` parameter to `compute()` (§7) |
 | `domain/.../traffic/SplitProviderImpl.kt` | Replace demand computation with queue-based, route-aware version (§7) |
 | `domain/.../city/TopologyGraphTest.kt` | Add T-TB-015 to T-TB-020 (§1); update T-TB-016 and T-TB-018 for input-priority scheme (§1a) |
-| `domain/.../traffic/PhaseSchedulerTest.kt` | New file: T-PS-001 to T-PS-008 (§3) |
-| `domain/.../traffic/SplitProviderTest.kt` | New file: T-SP-001 to T-SP-008 (§4 + §7); update T-SP-001 and T-SP-002 for input-priority phase indices (§1a) |
+| `domain/.../traffic/PhaseSchedulerTest.kt` | New file: T-PS-001 to T-PS-008 (§3); add T-PS-009 to T-PS-013 (§8) |
+| `domain/.../traffic/SplitProviderTest.kt` | New file: T-SP-001 to T-SP-008 (§4 + §7); update T-SP-001 and T-SP-002 for input-priority phase indices (§1a); add T-SP-009 to T-SP-011 (§8) |
 | `domain/.../simulation/VehicleMovementEngineTest.kt` | Add T-VM-010 to T-VM-013 (§5) |
 | `specs/core_architecture.md` | Update 8 sections as listed above (§1 + §2) |
