@@ -49,7 +49,7 @@ fun main() {
             random = random,
         ),
         splitProvider = SplitProviderImpl(),
-        phaseScheduler = PhaseSchedulerImpl(),
+        phaseScheduler = PhaseSchedulerImpl(config),
     )
     val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope)
     val gameLoop = GameLoop(engine = engine, viewModel = viewModel)

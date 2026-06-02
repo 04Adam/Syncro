@@ -71,7 +71,7 @@ class SplitProviderTest {
         )
     }
 
-    private fun compute(state: SessionState): Map<IntersectionId, Triple<Int, List<Float>, CameraObservationState>> {
+    private fun compute(state: SessionState): Map<IntersectionId, SplitOutput> {
         val approachQueues = computeApproachQueues(topology, state.vehicles)
         return provider.compute(state, topology, approachQueues)
     }
@@ -242,12 +242,12 @@ class SplitProviderTest {
                     state.phaseSchedulerState.getValue(xIid).copy(cameraState = cameraState)),
             )
             val r = compute(state)
-            cameraState = r.getValue(xIid).third
+            cameraState = r.getValue(xIid).cameraState
         }
         val finalSplit = compute(state.copy(
             phaseSchedulerState = state.phaseSchedulerState + (xIid to
                 state.phaseSchedulerState.getValue(xIid).copy(cameraState = cameraState)),
-        )).getValue(xIid).second
+        )).getValue(xIid).split
 
         val expected = 1f / xIntersection.phases.size
         for (s in finalSplit) {

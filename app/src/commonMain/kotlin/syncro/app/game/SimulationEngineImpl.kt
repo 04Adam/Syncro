@@ -119,13 +119,16 @@ class SimulationEngineImpl(
         val newSchedulerStates = HashMap(state.phaseSchedulerState)
 
         for ((id, intersection) in intersections) {
-            val (cycleLength, split, newCameraState) = splitResults[id] ?: continue
+            val splitOut = splitResults[id] ?: continue
             val schedulerState = state.phaseSchedulerState[id] ?: PhaseSchedulerState(cyclePhase = 0f)
             val (newSchedulerState, signalOutput) = phaseScheduler.tick(
                 intersection,
-                cycleLength,
-                split,
-                schedulerState.copy(cameraState = newCameraState),
+                splitOut.cycleLength,
+                splitOut.split,
+                schedulerState.copy(
+                    cameraState = splitOut.cameraState,
+                    inductiveLoopState = splitOut.inductiveLoopState,
+                ),
             )
             newSignalOutputs[id] = signalOutput
             newSchedulerStates[id] = newSchedulerState

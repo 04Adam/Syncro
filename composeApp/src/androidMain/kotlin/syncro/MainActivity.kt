@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
                 random = random,
             ),
             splitProvider = SplitProviderImpl(),
-            phaseScheduler = PhaseSchedulerImpl(),
+            phaseScheduler = PhaseSchedulerImpl(config),
         )
         viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope)
         gameLoop = GameLoop(engine = engine, viewModel = viewModel)

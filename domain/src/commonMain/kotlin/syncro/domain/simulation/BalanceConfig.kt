@@ -66,6 +66,8 @@ data class BalanceConfig(
     val defaultCycleLengthTicks: Int = 60,
     val goOnRedVelocityThreshold: Int = 2,
     val trafficCameraUpdateIntervalTicks: Int = 5,
+    val minGreenFraction: Float = 0.10f,
+    val inductiveLoopHistorySize: Int = 5,
 
     // Upgrade costs (in currency units)
     val costFixedTimeSignal: Int = 50,

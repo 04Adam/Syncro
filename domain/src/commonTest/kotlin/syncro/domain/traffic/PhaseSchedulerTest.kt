@@ -6,13 +6,14 @@ import syncro.domain.city.IntersectionId
 import syncro.domain.city.NodeId
 import syncro.domain.city.TilePos
 import syncro.domain.city.TopologyIntersection
+import syncro.domain.simulation.BalanceConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class PhaseSchedulerTest {
 
-    private val scheduler: PhaseScheduler = PhaseSchedulerImpl()
+    private val scheduler: PhaseScheduler = PhaseSchedulerImpl(BalanceConfig())
 
     // Builds a minimal intersection with [count] phases, each owning one unique EdgeId.
     private fun fakeIntersection(count: Int): TopologyIntersection {

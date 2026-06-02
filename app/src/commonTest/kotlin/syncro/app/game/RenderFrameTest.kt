@@ -33,7 +33,7 @@ class RenderFrameTest {
                 random = Random(0),
             ),
             splitProvider = SplitProviderImpl(),
-            phaseScheduler = PhaseSchedulerImpl(),
+            phaseScheduler = PhaseSchedulerImpl(config),
         )
     }
 
