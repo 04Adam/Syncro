@@ -162,6 +162,8 @@ fun GameScreen(viewModel: GameViewModel) {
                 geometry = geometry,
             )
         }
+
+        VignetteLayer()
     }
 }
 
