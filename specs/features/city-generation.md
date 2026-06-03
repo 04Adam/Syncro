@@ -1,0 +1,604 @@
+# feat/city-generation — Feature Spec
+
+> Living document for branch `feat/city-generation`. Describes only what is *changing* from the
+> current codebase and `core_architecture.md`. Read `core_architecture.md` first.
+
+---
+
+## Goal
+
+Add `ProceduralCityGenerator` — a deterministic, seeded city generator that becomes the default
+at the injection site. `HardCodedCityGenerator` is **retained** in the codebase as a test
+fixture and is not removed. The new generator:
+1. Produces the starting city for a session from a seed.
+2. Evolves the city each night via additive growth, tile promotions, and occasional regional
+   reconstruction.
+
+Layer scope: `domain/` for all generator logic; `app/DayCycleOrchestrator` for vehicle
+redistribution on building removal.
+
+---
+
+## Research Questions — All Resolved
+
+All four algorithm questions have been researched and decided. Findings are in §Decisions below.
+
+| # | Question | Decision |
+|---|---|---|
+| R1 | Initial layout algorithm | Enhanced R1: arterial pre-sketch + frontier extension |
+| R2 | Nightly expansion attachment | Frontier extension + pre-baked attachment arms (Strategy A) |
+| R3 | Reconstruction interior patterns | Arterial consolidation |
+| R4 | CityExpansion rename/structure | Unified `CityEvolution` type (additive + modify + remove) |
+| R5 | Building type distribution ratios | See §Decisions → R5 |
+
+---
+
+## Decisions
+
+### R1 — Initial layout: arterial pre-sketch + frontier extension
+
+Generation runs in two passes. The pre-sketch establishes a hierarchical skeleton; the
+frontier-extension pass fills in the local street network branching from it.
+
+**Pass 1 — Arterial pre-sketch**
+
+Lay 1–2 straight arterial corridors through the city centre before any frontier-extension
+begins:
+
+1. Choose the city's target bounding box from `BalanceConfig` (or derive it from the minimum
+   intersection count × average segment length).
+2. Lay one horizontal arterial corridor and one vertical arterial corridor, both passing
+   through or near the bounding-box centre. Each corridor is a straight run of `StraightH` /
+   `StraightV` tiles; the crossing tile becomes `IntersectionX`.
+3. Place `IntersectionX` tiles at each end of each corridor arm (the four boundary points). Tag
+   all open arms of these corner intersections as growth hooks for Pass 2.
+
+The crossing `IntersectionX` at the city centre is guaranteed to exist after Pass 1. This
+anchor intersection is the primary greenway target — the player will upgrade it first.
+
+**Pass 2 — Frontier extension**
+
+Maintain a `frontier` set of `IntersectionX`/`IntersectionT` tiles that have at least one open
+arm. Seed the frontier from the arterial endpoint intersections produced in Pass 1. Each
+iteration:
+
+1. Pick a frontier tile, weighted toward quadrants of the bounding box that are
+   under-populated (fewest existing intersections in that quadrant) to keep growth isotropic.
+2. Pick one open arm direction from that tile.
+3. Extend a segment of 2–4 road tiles in that direction, place a new `IntersectionT` or
+   `IntersectionX` at the terminal position, register its open arms in the frontier.
+4. Continue until `initialMinIntersections` (and `initialMinXIntersections`) are satisfied.
+
+Every tile type along each segment is assigned from the neighbourhood lookup table in
+`specs/components/city.md`. Dead ends cannot arise because the rule "never extend a segment
+unless both endpoints are intersections" is enforced structurally.
+
+**Result**: 2–3 `IntersectionX` tiles cluster in the centre (short segments, high interaction,
+obvious first upgrade target); periphery intersections are naturally `IntersectionT` with longer
+free-flow segments. The centre/periphery gradient emerges without L-system complexity or
+grid-snapping logic.
+
+If the post-generation BFS connectivity check fails, restart with a salted seed
+(`seed + retryCount`) — never patch a disconnected layout.
+
+### R2 — Nightly expansion: frontier extension + pre-baked attachment arms
+
+Strategy A from `specs/components/city.md` is the attachment mechanism. At city generation time,
+any `IntersectionX` tile on the city boundary with one arm facing empty space is tagged as a
+**growth hook** (stored in generator state, not in `City`). Each nightly expansion call:
+1. Picks one or more growth hooks from the frontier.
+2. Extends a 2–4 tile road segment from the hook's open arm.
+3. Terminates the segment at a new `IntersectionT` or `IntersectionX`.
+4. Registers any new open arms on the terminal intersection as additional growth hooks.
+
+The hook intersection's open arm is already declared in the current tile (`IntersectionX`);
+after `City.applyEvolution()` rebuilds topology, that arm now traces to a real intersection
+automatically — no `modifiedTiles` entry needed for the hook tile itself.
+
+Tile promotions (`modifiedTiles`) are still needed when a *road tile* or `IntersectionT` gains
+a new neighbour that adds connectivity — see §Nightly Evolution for the promotion table.
+
+### R3 — Reconstruction: arterial consolidation
+
+The cleared region is regenerated as a network of `StraightH`/`StraightV` corridors connecting
+all boundary entry points (intersection arms that faced inward before clearing):
+
+1. Collect required boundary entry points (intersection arms that pointed into the cleared region).
+2. Route one horizontal corridor through every N/S boundary entry point; one vertical corridor
+   through every E/W entry point. Every H-V crossing becomes an `IntersectionX`.
+3. Boundary entry points not on a natural corridor alignment are connected by a short
+   straight + turn stub to the nearest corridor.
+4. Verify BFS connectivity of the new interior to the surviving network. If any boundary
+   intersection remains unreachable, add a direct stub and retry.
+
+**Building type shift**: at least one block inside the cleared region is converted toward
+commercial use. The block closest to the Gaussian centre → `Office`; mid-distance blocks →
+`ShoppingMall`. One conversion per reconstruction. This creates a detectable morning-rush shift
+at the newly placed arterial intersections, giving the player a reason to upgrade them quickly.
+
+### R5 — Building type distribution
+
+**Initial city targets** (≥ 8–12 buildings total):
+
+| Type | Initial count |
+|---|---|
+| Residential | 4 |
+| Office | 2 |
+| ShoppingMall | 1 |
+| MultiLevelGarage | 1 |
+| CarDealership | 1 |
+
+A 2:1 residential-to-office ratio produces a concentrated but non-trivial morning rush. One
+dealership is permanent (adding a second before day 5 would double vehicle introduction rate
+faster than the difficulty curve intends).
+
+**Per-night growth** — represented as an integer count (added every night) or a probability
+(Bernoulli trial per night for types added less often):
+
+| Type | BalanceConfig field | Default |
+|---|---|---|
+| Residential | `newResidentialPerNight: Int = 1` | 1 |
+| Office | `newOfficeProbabilityPerNight: Float` | `0.5f` (≈ every 2 nights) |
+| ShoppingMall | `newShoppingMallProbabilityPerNight: Float` | `0.33f` (≈ every 3 nights) |
+| MultiLevelGarage | `newGarageProbabilityPerNight: Float` | `0.25f` (≈ every 4 nights) |
+| CarDealership | (none) | 0 (one permanent) |
+
+Probabilities are evaluated as Bernoulli trials using the session `Random` each night. This is
+consistent with the existing departure-probability pattern in `VehicleDepartureScheduler`.
+
+**Placement rule**: Within each generation or nightly growth round, `Office` and `ShoppingMall`
+are placed in the blocks closest to the city centre *among the tiles being placed in that
+round* (smallest `dx² + dy²` from bounding box centre within the round's candidate blocks).
+`Residential` buildings are placed at the periphery of the same round's new tiles.
+
+Scoping the bias to each round's tiles — rather than sorting globally — ensures commercial
+buildings spread outward with the city over time. This prevents the city boundary from ending
+up with only road tiles (or nothing), while still keeping commercial closer to the inner edge
+of each new growth band where `GaussianSpatialMap` values are higher.
+
+---
+
+## Interface Changes
+
+### 1. Seed Threading (cross-cutting, scoped to this branch)
+
+`SessionState.randomSeed: Long` exists but is not yet threaded consistently into every domain
+component that uses randomness. For full session replay (serialize → rerun → same result), all
+random decisions must trace back to this seed reproducibly.
+
+**Threading model**: the app layer creates a single `kotlin.random.Random(randomSeed)` at
+session start and advances it sequentially through every operation that consumes randomness
+within a tick. This means replay requires re-running from tick 0, not seeking to a tick — which
+is sufficient for the goal of debuggable determinism.
+
+**For `CityGenerator` specifically**: the generator receives a `kotlin.random.Random` for each
+call. The constraint in `core_architecture.md` ("MUST NOT call Random") changes to:
+
+> MUST use only the injected `Random`. MUST NOT instantiate its own `Random` or call
+> `kotlin.random.Random.Default`.
+
+The exact threading choice — method parameter (`generate(random)`) vs. constructor injection
+(`ProceduralCityGenerator(random)`) — does not affect the semantics described in this spec and
+will be resolved during implementation.
+
+### 2. CityEvolution (replaces CityExpansion)
+
+`CityExpansion` is renamed `CityEvolution` and gains modification and removal fields to support
+tile promotions and reconstruction. `City.revealExpansion()` is renamed `City.applyEvolution()`.
+
+> **Draft contract**
+>
+> ```kotlin
+> data class CityEvolution(
+>     val id: String,
+>     val newTiles: Map<TilePos, TileType>,
+>     val newBuildings: List<Building>,
+>     val modifiedTiles: Map<TilePos, TileType>,     // positions already in City.tiles; promote T→X, Turn→Intersection, etc.
+>     val removedTiles: Set<TilePos>,                // cleared by reconstruction; applied before newTiles
+>     val removedBuildings: Set<BuildingId>,         // buildings cleared by reconstruction
+>     val removedIntersections: Set<IntersectionId>, // reserved for economy-branch refund hook; always populated even before that branch
+> ) {
+>     companion object {
+>         fun empty(id: String = "") = CityEvolution(
+>             id, emptyMap(), emptyList(), emptyMap(), emptySet(), emptySet(), emptySet()
+>         )
+>     }
+> }
+> ```
+>
+> Apply order inside `City.applyEvolution()`:
+> 1. Remove `removedTiles` keys from current tile map.
+> 2. Overwrite with `modifiedTiles` (promotions on surviving tiles).
+> 3. Merge in `newTiles` (additive growth; positions not in current map).
+> 4. Remove `removedBuildings` from building map; add `newBuildings`.
+> 5. Call `City.create()` — topology rebuilt unconditionally.
+>
+> **Constraint**: `newTiles` keys MUST NOT overlap with current `City.tiles` keys (excluding
+> anything in `removedTiles`). `modifiedTiles` keys MUST all be present in current `City.tiles`
+> (after step 1). Violations are programmer errors; assert at apply time.
+
+### 3. Updated CityGenerator Interface
+
+> **Draft contract**
+>
+> **Layer boundary**: `domain` (defines interface and all implementations)
+> **Module**: `domain/src/commonMain/kotlin/syncro/domain/city/`
+>
+> **What**: Produces a `City` for session start and a `CityEvolution` for each nightly
+> evolution. **Why**: Decouples the generation strategy from all callers; any implementation
+> (hard-coded, procedural, test fixture) is substitutable at the injection site.
+>
+> ```kotlin
+> interface CityGenerator {
+>     fun generate(random: Random): City
+>     fun generateEvolution(current: City, random: Random): CityEvolution =
+>         CityEvolution.empty()
+> }
+> ```
+>
+> **Constraints** (updated from core_architecture.md):
+> - `generate()` MUST be deterministic: same `Random` state → equivalent City.
+> - `generate()` MUST use only the injected `Random`; MUST NOT call `System.*Time*` or network.
+> - The returned `City` MUST have a fully derived `TopologyGraph`, non-empty `buildings`, and
+>   all road tiles BFS-connected.
+> - Every `Building.occupiedTiles` entry MUST correspond to a `BuildingPart` tile.
+> - Every `Building.entrances` entry MUST be a road tile directly adjacent to the building footprint.
+> - `generateEvolution()` MUST NOT mutate `current`.
+> - `generateEvolution()` MUST produce a `CityEvolution` that, after `City.applyEvolution()`,
+>   satisfies the connectivity invariant (see §Connectivity Invariant).
+
+`HardCodedCityGenerator` keeps its existing layout and ignores `random` — it is deterministic
+by construction. It gains the new method signatures only.
+
+### 4. BalanceConfig Additions
+
+> **Draft: new fields**
+>
+> ```kotlin
+> // Initial city minimums
+> val initialMinIntersections: Int = 3,
+> val initialMinXIntersections: Int = 1,
+> val initialMinResidential: Int = 3,
+> val initialMinDealerships: Int = 1,
+> val initialMinFunctional: Int = 2,              // Office + ShoppingMall combined
+>
+> // Nightly additive growth
+> // Int fields: added every night; Float fields: Bernoulli trial probability per night
+> val newIntersectionsPerNight: Int = 1,
+> val newResidentialPerNight: Int = 1,
+> val newOfficeProbabilityPerNight: Float = 0.5f,     // ≈ every 2 nights
+> val newShoppingMallProbabilityPerNight: Float = 0.33f, // ≈ every 3 nights
+> val newGarageProbabilityPerNight: Float = 0.25f,    // ≈ every 4 nights
+>
+> // Reconstruction
+> val reconstructionProbabilityPerNight: Float = 0.1f,
+> ```
+>
+> `newTilesPerNight: Int` is **removed**. All call-sites updated in this branch.
+>
+> Float probability fields are Bernoulli trials evaluated with the session `Random` each night —
+> consistent with `VehicleDepartureScheduler.schedule()`. CarDealership is never added after
+> initial generation (one permanent).
+
+---
+
+## Initial City Generation
+
+### Contract
+
+The generator MUST produce a city satisfying every row of this table before calling
+`City.create()`:
+
+| Constraint | Source |
+|---|---|
+| ≥ `initialMinIntersections` intersections total | BalanceConfig |
+| ≥ `initialMinXIntersections` of type `IntersectionX` | BalanceConfig |
+| ≥ `initialMinResidential` Residential buildings | BalanceConfig |
+| ≥ `initialMinDealerships` CarDealership buildings | BalanceConfig |
+| ≥ `initialMinFunctional` Office + ShoppingMall buildings | BalanceConfig |
+| All road tiles BFS-reachable from any road tile | structural |
+| No intersection has a declared arm that traces to nothing | structural |
+| All `Building.entrances` are road tiles adjacent to the building footprint | structural |
+| Entrance-cell capacity: ≤ (cellsInTile − 1) buildings per entrance tile | structural |
+
+### Generation pipeline
+
+```
+1a. Arterial pre-sketch — lay H and V corridors through city centre; place IntersectionX
+    at the crossing and at each corridor endpoint; tag endpoint open arms as growth hooks.
+1b. Frontier extension — branch from growth hooks until initialMinIntersections satisfied.
+2.  Assign TileType to each road position from its connected arm set (neighbourhood table).
+3.  Verify arm consistency: every declared arm traces to another intersection.
+4.  Fill enclosed blocks with BuildingPart tiles.
+5.  Place Building records (commercial near centre, Residential at periphery); assign
+    entrance tiles; verify entrance-cell capacity.
+6.  City.create() — topology derived automatically.
+```
+
+Steps 3 and 5 are validation gates that MUST pass before step 6. If either fails, the
+generator MUST retry with a different Random draw (not silently ignore the violation).
+
+---
+
+## Nightly Evolution
+
+### Additive growth
+
+Each night the generator selects one **growth hook** — an `IntersectionX` tile on the city
+boundary whose open arm faces empty space (tagged at generation time and maintained across
+nights). It extends a 2–4 tile road segment from the hook's open arm, places a new intersection
+at the end, and registers the new intersection's own open arms as additional growth hooks for
+future nights.
+
+The hook tile is already declared as `IntersectionX` in the current city, so after
+`City.applyEvolution()` rebuilds topology the hook's arm automatically traces to the new
+intersection — no `modifiedTiles` entry required for the hook tile itself.
+
+Per-type building counts are evaluated after road layout is complete: `Residential` buildings
+are placed at the periphery of the newly added tiles; `Office` and `ShoppingMall` buildings
+are placed at the inner edge of the newly added tiles (smallest `dx² + dy²` *within the new
+tile set*, not globally), where the `GaussianSpatialMap` weight is highest among the new
+blocks. Scoping to the new tile set prevents commercial buildings from always converging on
+the same central positions night after night.
+
+Every newly added intersection starts with no prior `IntersectionControl` entry. `DayCycleOrchestrator`
+inserts `ManualControl(activePhaseIndex = 0)` for each new `IntersectionId` after applying the
+evolution.
+
+### Tile promotions
+
+Some existing tiles gain connectivity as new roads attach and must be promoted. Promotions
+travel in `modifiedTiles` (existing position, new type).
+
+| Original tile | Condition for promotion | New tile |
+|---|---|---|
+| `TurnNE` / `TurnNW` / `TurnSE` / `TurnSW` | A road added in a direction the turn does not connect | `IntersectionT(missingArm = D)` or `IntersectionX` |
+| `IntersectionT(missingArm = D)` | A road added in direction D | `IntersectionX` |
+
+**Signal tier preservation on T→X promotion**: `IntersectionId` is keyed by `TilePos`
+(`IntersectionId(tilePos)`). Because the tile position does not change, the existing
+`SessionState.intersectionControl[id]` entry is automatically retained after topology rebuild —
+no app-layer migration needed.
+
+**New-intersection promotions** (road tile → intersection): no prior `IntersectionControl`
+exists. `DayCycleOrchestrator` treats these the same as new intersections from additive growth.
+
+### Reconstruction
+
+Each night, after computing additive growth and promotions, the generator draws a Bernoulli
+trial with probability `reconstructionProbabilityPerNight`.
+
+When triggered:
+
+1. **Region selection**: select a contiguous rectangular tile region biased toward the city
+   centre (weighted by `GaussianSpatialMap` values). The region MUST NOT cover all `Residential`
+   buildings — at least one Residential building outside the region must survive. If no valid
+   region exists (city is too small), skip reconstruction for this night.
+2. **Clearing**: all tiles and buildings in the region go into `removedTiles`, `removedBuildings`,
+   `removedIntersections`. All `IntersectionId` values of removed intersections are recorded in
+   `removedIntersections` even before the economy branch exists.
+3. **Boundary entry points**: collect every intersection arm that previously pointed inward to
+   the cleared region. These are mandatory connection points the regenerated interior must reach.
+4. **Arterial regeneration**: lay horizontal corridors through N/S boundary entry points and
+   vertical corridors through E/W entry points. Place `IntersectionX` at every H-V crossing.
+   Connect any off-grid boundary entry point with a short straight + turn stub to the nearest
+   corridor. All new tiles go into `newTiles`.
+5. **Building type shift**: one block inside the regenerated region is designated for commercial
+   use. The block closest to the Gaussian centre → `Office`; mid-distance → `ShoppingMall`.
+   This produces a detectable morning-rush intensity increase at the new arterial intersections.
+6. **Connectivity verification**: run BFS from any surviving road tile. If any boundary
+   intersection is unreachable, add a direct stub road to connect it and retry verification.
+
+---
+
+## Connectivity Invariant
+
+After `City.applyEvolution()` rebuilds `TopologyGraph`, the following MUST hold:
+
+1. All road tiles are BFS-reachable from any road tile (same as current invariant).
+2. No intersection has a declared arm (per `connectedArms()`) that fails to trace to another
+   intersection via `TopologyBuilder.traceEdge()`.
+
+Invariant 2 is stricter than the current "arm silently dropped" tolerance. The generator is
+responsible for guaranteeing it before calling `City.applyEvolution()`. The simplest
+enforcement strategy: run the arm-consistency check (pipeline step 3) against the evolved tile
+map and retry or repair if any arm is dangling.
+
+---
+
+## Vehicle Redistribution (app layer — DayCycleOrchestrator)
+
+After applying a `CityEvolution` with non-empty `removedBuildings`, `DayCycleOrchestrator`:
+
+1. Collects all `Vehicle` records whose `homeBuilding ∈ removedBuildings`.
+2. Collects surviving `Residential` buildings from the new `City`.
+3. For each displaced vehicle, assigns a new `homeBuilding` chosen uniformly at random from
+   the survivors (using the session `Random`).
+4. Sets `vehicle.state = Parked(buildingId = newHome, dwellRemainingTicks = 0)`.
+
+Since all vehicles are force-parked at midnight before evolution runs, no vehicle is mid-route
+during redistribution. The vehicle *count* never changes; only `homeBuilding` and `state` are
+updated.
+
+---
+
+## TODOs for Future Branches
+
+```kotlin
+// TODO(economy-branch): When reconstruction removes intersections, the player should
+// receive a refund proportional to the cumulative upgrade cost of each removed
+// intersection's SignalTier and installed IntersectionUpgrades.
+// CityEvolution.removedIntersections carries the IntersectionId set needed to compute
+// this. Refund logic belongs in DayCycleOrchestrator, after the economy module exists.
+// CityEvolution.removedIntersections MUST be populated correctly by the generator now
+// so the economy branch can consume it without changing the generator.
+```
+
+---
+
+## Implementation Stages
+
+Each stage is one PR. PRs are ordered by dependency; later stages must not begin until the
+previous stage is merged. TDD applies: tests for each stage are committed before the
+implementation in the same PR.
+
+---
+
+### Stage 1 — Foundation: CityEvolution + interface rename `[domain, app, composeApp]`
+
+*Constitution Check*: three modules because the `CityGenerator` interface signature change is a
+pure mechanical rename with no logic change; all three affected sites are trivial call-site
+updates. No domain logic crosses a layer boundary.
+
+**Delivers:**
+- `CityExpansion` → `CityEvolution` with new fields: `modifiedTiles`, `removedTiles`,
+  `removedBuildings`, `removedIntersections`. All existing fields retained.
+- `City.revealExpansion()` → `City.applyEvolution()` with the new remove → modify → add merge
+  order.
+- `CityGenerator` interface: `generate(random: Random)` and `generateEvolution(current, random)`
+  (replaces `generateExpansion`). Default implementation returns `CityEvolution.empty()`.
+- `HardCodedCityGenerator` and `NoOpCityExpansionGenerator` updated to new signatures; both
+  ignore `random` (deterministic by construction).
+- `DayCycleOrchestrator` and `Main.kt` / `MainActivity.kt` call sites renamed mechanically.
+- New `BalanceConfig` fields added (`initialMin*`, `newIntersectionsPerNight`,
+  `newResidentialPerNight`, `new*ProbabilityPerNight`, `reconstructionProbabilityPerNight`).
+  `newTilesPerNight` removed; every previous reference updated.
+- Arm-consistency utility: `fun verifyArmConsistency(tiles: Map<TilePos, TileType>): List<TilePos>`
+  returns positions with dangling arms. Used as a validation gate in the generation pipeline.
+
+**Acceptance**: `./gradlew check` green. `CityEvolution.empty()` round-trip test passes.
+Arm-consistency utility returns empty list for `HardCodedCityGenerator` output.
+
+---
+
+### Stage 2 — ProceduralCityGenerator: initial generation `[domain]`
+
+**Delivers:**
+- `ProceduralCityGenerator : CityGenerator` in `domain/src/commonMain/kotlin/syncro/domain/city/`.
+- `generate(random)` — full two-pass implementation:
+  - Pass 1: arterial pre-sketch (H + V corridors, crossing `IntersectionX`, endpoint growth hooks).
+  - Pass 2: frontier extension until `initialMinIntersections` satisfied, quadrant-weighted pick.
+  - Building placement: commercial blocks near centre, `Residential` at periphery.
+  - Validation gates 3 and 5 (arm consistency + entrance capacity); retry with salted seed on failure.
+- `generateEvolution()` returns `CityEvolution.empty()` (nightly growth is Stage 3).
+
+**Acceptance**: all tests in §Test Specification → *ProceduralCityGenerator.generate()* pass.
+`HardCodedCityGenerator` still used in `Main.kt` (wiring is Stage 5).
+
+---
+
+### Stage 3 — Nightly evolution: additive growth + tile promotions `[domain]`
+
+**Delivers:**
+- `generateEvolution(current, random)` — additive growth path:
+  - Growth hook set maintained as generator-internal state across calls (not in `City`).
+  - Selects one hook per night, extends 2–4 tile segment, registers new hooks.
+  - Bernoulli trials for `Office`, `ShoppingMall`, `Garage` per `BalanceConfig` probabilities.
+  - Tile promotion detection: identifies tiles adjacent to new roads that require a `TileType`
+    upgrade; populates `modifiedTiles`.
+- No reconstruction yet (`reconstructionProbabilityPerNight` effectively 0 in this stage).
+
+**Acceptance**: all tests in §Test Specification → *ProceduralCityGenerator.generateEvolution()*
+(additive subset) pass. `reconstructionProbabilityPerNight = 0.0f` in test config throughout.
+After 10 simulated nights, city BFS-connected and no dangling arms at each step.
+
+---
+
+### Stage 4 — Nightly evolution: reconstruction + vehicle redistribution `[domain, app]`
+
+**Delivers:**
+- Reconstruction path in `generateEvolution()`:
+  - Bernoulli trial against `reconstructionProbabilityPerNight`.
+  - Centre-biased rectangular region selection; Residential survival check.
+  - Tile clearing into `removedTiles` / `removedBuildings` / `removedIntersections`.
+  - Arterial consolidation regeneration: H/V corridors connecting boundary entry points,
+    `IntersectionX` at crossings, stubs for off-grid boundary points.
+  - Building type shift: one block → `Office` (closest to centre) or `ShoppingMall`.
+  - BFS connectivity verification; stub-and-retry if any boundary intersection unreachable.
+- `DayCycleOrchestrator`: vehicle redistribution when `removedBuildings` is non-empty.
+  Displaced vehicles reassigned to surviving `Residential` buildings using session `Random`.
+- TODO comment for economy-branch refund added at the redistribution site.
+
+**Acceptance**: all tests in §Test Specification — reconstruction subset and vehicle
+redistribution — pass. `reconstructionProbabilityPerNight = 1.0f` forces reconstruction every
+call in tests. At least one `Residential` building survives every reconstruction. Vehicle count
+unchanged after redistribution.
+
+---
+
+### Stage 5 — Wire up ProceduralCityGenerator `[composeApp]`
+
+**Delivers:**
+- `Main.kt` and `MainActivity.kt`: replace `HardCodedCityGenerator()` with
+  `ProceduralCityGenerator()` (seeded from `SessionState.randomSeed`).
+- `randomSeed` threaded from `initialSessionState()` to the generator for session-start
+  generation; nightly evolution draws from the same session `Random` instance managed by
+  `DayCycleOrchestrator`.
+- `HardCodedCityGenerator` retained in codebase as a test fixture (used by unit tests in
+  Stages 1–4); not exposed at the injection site.
+
+**Acceptance**: `./gradlew :composeApp:run` launches; a procedural city is visible. Manual
+smoke check: restart with the same `randomSeed` produces the same starting city layout.
+
+---
+
+### ProceduralCityGenerator.generate()
+
+```kotlin
+// Determinism: same random state → identical City structure
+val rng = Random(42)
+val c1 = gen.generate(Random(42))
+val c2 = gen.generate(Random(42))
+assert(c1.tiles == c2.tiles && c1.buildings.keys == c2.buildings.keys)
+
+// Minimum constraints satisfied (parameterised over BalanceConfig variants)
+assert(city.topology.intersections.count { it.value... } >= config.initialMinIntersections)
+assert(city.topology.intersections.count { tileAt(it.key.tilePos) is IntersectionX } >= config.initialMinXIntersections)
+assert(city.buildings.values.count { it.type == Residential } >= config.initialMinResidential)
+assert(city.buildings.values.count { it.type == CarDealership } >= config.initialMinDealerships)
+assert(
+    city.buildings.values.count { it.type == Office || it.type == ShoppingMall }
+        >= config.initialMinFunctional
+)
+
+// BFS connectivity: all road tiles reachable from any road tile
+// Every declared intersection arm traces successfully (no silent drops)
+// Every Building.occupiedTiles ⊆ tiles where type == BuildingPart
+// Every Building.entrances is a road tile adjacent to at least one occupiedTile
+```
+
+### ProceduralCityGenerator.generateEvolution()
+
+```kotlin
+// newTiles keys are absent from current.tiles (no silent overwrites)
+// modifiedTiles keys are all present in current.tiles
+// removedTiles keys are all present in current.tiles
+// After applyEvolution(), the resulting City satisfies connectivity invariant
+// reconstructionProbabilityPerNight = 0.0 → removedTiles and removedBuildings always empty
+// reconstructionProbabilityPerNight = 1.0 → reconstruction fires on every call
+// At least one Residential building survives after any reconstruction
+```
+
+### Signal tier preservation on T→X promotion
+
+```kotlin
+// Given an IntersectionT at pos P with an existing IntersectionControl entry:
+// after an evolution that promotes P to IntersectionX,
+// SessionState.intersectionControl[IntersectionId(P)] == original entry
+```
+
+### DayCycleOrchestrator vehicle redistribution
+
+```kotlin
+// After applying evolution with removedBuildings = {B}:
+// - every Vehicle whose homeBuilding == B now has homeBuilding in survivors (Residential only)
+// - vehicle count is unchanged
+// - all displaced vehicles are Parked (not Moving)
+```
+
+### CityEvolution.empty() regression
+
+```kotlin
+// City.applyEvolution(CityEvolution.empty()) returns a City equal to the original
+// (tiles, buildings, day unchanged; topology rebuilt but structurally identical)
+```
