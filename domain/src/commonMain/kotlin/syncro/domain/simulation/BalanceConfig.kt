@@ -37,8 +37,24 @@ data class BalanceConfig(
     val vehicleDwellTimeTicks: Int = 300,
     val rerouteThresholdTicks: Int = 150,
 
+    // Initial city minimums
+    val initialMinIntersections: Int = 3,
+    val initialMinXIntersections: Int = 1,
+    val initialMinResidential: Int = 3,
+    val initialMinDealerships: Int = 1,
+    val initialMinFunctional: Int = 2,
+
+    // Nightly additive growth
+    val newIntersectionsPerNight: Int = 1,
+    val newResidentialPerNight: Int = 1,
+    val newOfficeProbabilityPerNight: Float = 0.5f,
+    val newShoppingMallProbabilityPerNight: Float = 0.33f,
+    val newGarageProbabilityPerNight: Float = 0.25f,
+
+    // Reconstruction
+    val reconstructionProbabilityPerNight: Float = 0.1f,
+
     // City & vehicle growth (both unbounded; vehicle density must increase over time)
-    val newTilesPerNight: Int = 2,
     val vehicleCountBase: Float = 500f,
     val vehicleCountGrowthPerDay: Float = 5f,
     val vehicleCountRngVariance: Float = 0.15f,
