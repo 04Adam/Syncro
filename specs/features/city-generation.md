@@ -446,6 +446,8 @@ implementation in the same PR.
 
 ### Stage 1 — Foundation: CityEvolution + interface rename `[domain, app, composeApp]`
 
+> **Status**: Implemented (2026-06-03)
+
 *Constitution Check*: three modules because the `CityGenerator` interface signature change is a
 pure mechanical rename with no logic change; all three affected sites are trivial call-site
 updates. No domain logic crosses a layer boundary.
@@ -457,17 +459,17 @@ updates. No domain logic crosses a layer boundary.
   order.
 - `CityGenerator` interface: `generate(random: Random)` and `generateEvolution(current, random)`
   (replaces `generateExpansion`). Default implementation returns `CityEvolution.empty()`.
-- `HardCodedCityGenerator` and `NoOpCityExpansionGenerator` updated to new signatures; both
+- `HardCodedCityGenerator` and `NoOpCityEvolutionGenerator` updated to new signatures; both
   ignore `random` (deterministic by construction).
-- `DayCycleOrchestrator` and `Main.kt` / `MainActivity.kt` call sites renamed mechanically.
+- `DayCycleOrchestrator` and `GameViewModel.initialSessionState` call sites updated.
 - New `BalanceConfig` fields added (`initialMin*`, `newIntersectionsPerNight`,
   `newResidentialPerNight`, `new*ProbabilityPerNight`, `reconstructionProbabilityPerNight`).
   `newTilesPerNight` removed; every previous reference updated.
 - Arm-consistency utility: `fun verifyArmConsistency(tiles: Map<TilePos, TileType>): List<TilePos>`
-  returns positions with dangling arms. Used as a validation gate in the generation pipeline.
+  in `domain/.../city/ArmConsistency.kt` — returns positions with dangling arms.
 
-**Acceptance**: `./gradlew check` green. `CityEvolution.empty()` round-trip test passes.
-Arm-consistency utility returns empty list for `HardCodedCityGenerator` output.
+**Acceptance**: `./gradlew :domain:check` and `./gradlew :app:check` green. `CityEvolution.empty()`
+round-trip test passes. Arm-consistency utility returns empty list for `HardCodedCityGenerator` output.
 
 ---
 
