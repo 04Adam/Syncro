@@ -1,5 +1,11 @@
 package syncro.ui.hud
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -116,6 +123,20 @@ private fun AnalogClock(
     phase: DayPhase,
     modifier: Modifier = Modifier,
 ) {
+    val activeWindow = RUSH_WINDOWS.firstOrNull { hourOfDay in it }
+
+    // Looping 0..1 clock that animates the flames while a rush window is active.
+    val transition = rememberInfiniteTransition(label = "rush-fire")
+    val flicker by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "flicker",
+    )
+
     Canvas(modifier = modifier) {
         val radius = size.minDimension / 2f
         val center = Offset(size.width / 2f, size.height / 2f)
@@ -131,9 +152,12 @@ private fun AnalogClock(
 
         // Rush-hour arcs: a continuous orange line along the rim connecting the
         // notches that span each rush window; the active window is brighter.
-        val activeWindow = RUSH_WINDOWS.firstOrNull { hourOfDay in it }
+        // On a 12h dial the AM and PM windows land on the same positions, so we
+        // only draw the half matching the current AM/PM — the stripes swap at noon.
+        val isPm = hourOfDay >= 12f
         val arcRadius = radius * 0.86f
         for (window in RUSH_WINDOWS) {
+            if ((window.start >= 12f) != isPm) continue
             val arcColor =
                 if (window == activeWindow) Color(0xFFF26A21) else Color(0xFFE08A3C)
             val startDeg = (-90.0 + (window.start % 12f) / 12f * 360.0).toFloat()
@@ -174,6 +198,58 @@ private fun AnalogClock(
             cap = StrokeCap.Round,
         )
         drawCircle(color = Color(0xFF14181C), radius = radius * 0.09f, center = center)
+
+        // Flickering flames over the active rush window.
+        if (activeWindow != null) {
+            drawRushFire(center, radius, activeWindow, flicker)
+        }
+    }
+}
+
+// Flame palette, from the hot base to the bright tip.
+private val FLAME_COLORS: List<Color> = listOf(
+    Color(0xFFB22500),
+    Color(0xFFE85400),
+    Color(0xFFFF8C1A),
+    Color(0xFFFFD24A),
+)
+
+/**
+ * Draws animated flames hugging the rim along [window]. Each emitter is a short
+ * column of overlapping circles that shrink and brighten toward the tip; [t]
+ * (a looping 0..1 value) drives per-emitter height and sideways sway so the fire
+ * flickers.
+ */
+private fun DrawScope.drawRushFire(
+    center: Offset,
+    radius: Float,
+    window: ClosedFloatingPointRange<Float>,
+    t: Float,
+) {
+    val span = window.endInclusive - window.start
+    val emitters = (span * 3f).toInt().coerceAtLeast(4)
+    val baseR = radius * 0.84f
+    val twoPi = (2.0 * PI).toFloat()
+    val layers = FLAME_COLORS.size
+    for (i in 0..emitters) {
+        val hour = window.start + span * (i / emitters.toFloat())
+        val a = hourAngle(hour)
+        val outward = Offset(cos(a), sin(a))
+        val tangent = Offset(-outward.y, outward.x)
+        val phaseOff = i * 1.3f
+        val wob = sin(t * twoPi + phaseOff)
+        val sway = sin(t * twoPi * 1.6f + phaseOff)
+        val flameH = radius * (0.16f + 0.12f * (0.5f + 0.5f * wob))
+        val base = center + outward * baseR
+        for (j in 0 until layers) {
+            val f = j / (layers - 1f)
+            val pos = base + outward * (flameH * f) + tangent * (sway * radius * 0.05f * f)
+            drawCircle(
+                color = FLAME_COLORS[j].copy(alpha = 1f - 0.1f * f),
+                radius = radius * (0.095f - 0.06f * f),
+                center = pos,
+            )
+        }
     }
 }
 
