@@ -46,11 +46,12 @@ private val RUSH_WINDOWS: List<ClosedFloatingPointRange<Float>> =
 // Widest phase label, used as an invisible sizer so the phase row reserves a
 // fixed width and does not reflow as the phase name changes length.
 private val LONGEST_PHASE_NAME: String =
-    DayPhase.entries.maxByOrNull { it.displayName().length }!!.displayName().lowercase()
+    DayPhase.entries.maxByOrNull { it.displayName().length }!!.displayName()
 
 // Dark halo behind the glyphs so the text stays legible on top of the city
 // (light buildings, roads, grass) without an opaque background box.
-private val TEXT_HALO = Shadow(color = Color(0xE6000000), offset = Offset.Zero, blurRadius = 6f)
+private val TEXT_HALO =
+    Shadow(color = Color(red = 40, green = 40, blue = 40, alpha = 50), offset = Offset.Zero, blurRadius = 5f)
 
 /**
  * HUD clock widget. Subscribes to the game state and renders an analog clock face
@@ -68,44 +69,45 @@ fun Clock(viewModel: GameViewModel, modifier: Modifier = Modifier) {
 /** Stateless rendering of the clock for a given [GameTime]. */
 @Composable
 fun Clock(time: GameTime, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .background(Color.Transparent, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        AnalogClock(
-            hourOfDay = time.hourOfDay,
-            phase = time.phase,
-            modifier = Modifier.size(58.dp),
-        )
-        Column(modifier = Modifier.padding(start = 10.dp)) {
-            Text(
-                text = "Day ${time.day}",
-                color = Color(0xFFC9651A), // dark orange
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelLarge.copy(shadow = TEXT_HALO),
+    MaterialTheme(typography = rememberHudTypography()) {
+        Row(
+            modifier = modifier
+                .background(Color.Transparent, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            AnalogClock(
+                hourOfDay = time.hourOfDay,
+                phase = time.phase,
+                modifier = Modifier.size(42.dp),
             )
-            Box {
-                // Invisible sizer: reserves the width of the widest phase name.
+            Column(modifier = Modifier.padding(start = 12.dp, top = 2.dp)) {
+                Box {
+                    // Invisible sizer: reserves the width of the widest phase name.
+                    Text(
+                        text = LONGEST_PHASE_NAME,
+                        color = Color.Transparent,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = time.phase.displayName(),
+                        color = if (time.phase.isRushPhase()) {
+                            HudPalette.AccentFg
+                        } else {
+                            HudPalette.DefaultFg
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(shadow = TEXT_HALO),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
                 Text(
-                    text = LONGEST_PHASE_NAME,
-                    color = Color.Transparent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    text = time.phase.displayName().lowercase(),
-                    color = Color(0xFFF0A451), // lighter orange
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "Day ${time.day}",
+                    color = HudPalette.DiminishedFg,
+                    fontWeight = FontWeight.Normal,
                     style = MaterialTheme.typography.labelSmall.copy(shadow = TEXT_HALO),
-                    maxLines = 1,
-                    softWrap = false,
                 )
             }
         }
@@ -264,11 +266,16 @@ private fun polar(angle: Float, r: Float): Offset = Offset(cos(angle) * r, sin(a
 
 private fun DayPhase.displayName(): String = when (this) {
     DayPhase.EARLY_MORNING -> "Early Morning"
-    DayPhase.MORNING_RUSH -> "Morning Rush"
+    DayPhase.MORNING_RUSH -> "● Morning Rush"
     DayPhase.MIDDAY -> "Midday"
-    DayPhase.MIDDAY_RUSH -> "Midday Rush"
+    DayPhase.MIDDAY_RUSH -> "● Midday Rush"
     DayPhase.AFTERNOON -> "Afternoon"
-    DayPhase.EVENING_RUSH -> "Evening Rush"
+    DayPhase.EVENING_RUSH -> "● Evening Rush"
     DayPhase.LATE_EVENING -> "Late Evening"
     DayPhase.NIGHT -> "Night"
 }
+
+private fun DayPhase.isRushPhase(): Boolean =
+    this == DayPhase.MORNING_RUSH ||
+    this == DayPhase.MIDDAY_RUSH ||
+    this == DayPhase.EVENING_RUSH

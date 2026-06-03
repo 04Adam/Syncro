@@ -22,7 +22,6 @@ fun HUDLayer (
         val paddingMultiplier = 0.02f
         val widthPadding = minOf(maxWidth * paddingMultiplier, 12.dp)
         val heightPadding = minOf(maxHeight * paddingMultiplier, 6.dp)
-        val statsWidth = maxWidth / 4
 
         // Clock — top-left.
         Column(
