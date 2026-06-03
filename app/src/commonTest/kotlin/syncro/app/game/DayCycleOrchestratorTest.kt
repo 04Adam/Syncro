@@ -175,7 +175,7 @@ class DayCycleOrchestratorTest {
         val orch = orchestrator(this)
         val result = orch.onTick(timeAt(6), emptyList())
 
-        val city = HardCodedCityGenerator().generate()
+        val city = HardCodedCityGenerator().generate(Random(0L))
         val dealerships = city.buildings.values.filter { it.type == BuildingType.CarDealership }
 
         val n = config.vehicleCountBase.roundToInt()   // 20
@@ -323,15 +323,15 @@ private class CapturingLogger : GameLogger {
 
 private class SpyCityGenerator(private val delegate: CityGenerator) : CityGenerator by delegate {
     var expansionCallCount = 0
-    override fun generateExpansion(current: City): CityExpansion {
+    override fun generateExpansion(current: City, random: Random): CityExpansion {
         expansionCallCount++
         return CityExpansion.empty()
     }
 }
 
-/** A city with one CarDealership and no Residential buildings. */
+/** A city with Residential buildings but no CarDealership. */
 private class NoDealershipGenerator : CityGenerator {
-    override fun generate(): City {
+    override fun generate(random: Random): City {
         val tiles = mapOf(TilePos(0, 0) to TileType.StraightH)
         val buildings = mapOf(
             BuildingId("res1") to Building(
@@ -345,9 +345,9 @@ private class NoDealershipGenerator : CityGenerator {
     }
 }
 
-/** A city with one CarDealership and no Residential buildings. */
+/** A city with a CarDealership but no Residential buildings. */
 private class NoResidentialGenerator : CityGenerator {
-    override fun generate(): City {
+    override fun generate(random: Random): City {
         val tiles = mapOf(TilePos(0, 0) to TileType.StraightH)
         val buildings = mapOf(
             BuildingId("dealer1") to Building(

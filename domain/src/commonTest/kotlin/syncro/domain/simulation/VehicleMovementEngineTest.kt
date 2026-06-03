@@ -1263,7 +1263,7 @@ class VehicleMovementEngineTest {
     @Test
     fun singleVehicleGuaranteedArrivalAcrossMultipleSourceDestinationPairs() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
-        val city = HardCodedCityGenerator().generate()
+        val city = HardCodedCityGenerator().generate(Random(0))
         val topology = city.topology
         val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
         val random = Random(0)

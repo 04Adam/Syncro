@@ -14,7 +14,7 @@ import kotlin.time.measureTime
 
 class TopologyGraphTest {
 
-    private val city by lazy { HardCodedCityGenerator().generate() }
+    private val city by lazy { HardCodedCityGenerator().generate(kotlin.random.Random.Default) }
     private val topology get() = city.topology
 
     // FR-001: TopologyGraph is a field on City, constructed at city-creation time

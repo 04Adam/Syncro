@@ -1,5 +1,6 @@
 package syncro.domain.city
 
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,7 +13,7 @@ class CityExpansionTest {
     // TilePos(5,2) is a StraightH tile on the perimeter road, not already used by any building
     // entrance, so a new building there will appear cleanly in buildingEntrancesMap.
 
-    private val base          = HardCodedCityGenerator().generate()
+    private val base          = HardCodedCityGenerator().generate(Random.Default)
     private val newBuildingId = BuildingId("new-office")
     private val newTilePos    = TilePos(0, 0)
     private val entranceTile  = TilePos(5, 2)    // StraightH on the perimeter road at row 2
@@ -80,7 +81,7 @@ class CityExpansionTest {
     @Test
     fun `NoOpCityExpansionGenerator generateExpansion returns empty CityExpansion`() {
         val generator  = NoOpCityExpansionGenerator(HardCodedCityGenerator())
-        val expansion  = generator.generateExpansion(base)
+        val expansion = generator.generateExpansion(base, Random.Default)
         assertTrue(expansion.newTiles.isEmpty(),    "Expected empty newTiles")
         assertTrue(expansion.newBuildings.isEmpty(), "Expected empty newBuildings")
     }
@@ -88,7 +89,7 @@ class CityExpansionTest {
     @Test
     fun `NoOpCityExpansionGenerator delegates generate to wrapped generator`() {
         val generator = NoOpCityExpansionGenerator(HardCodedCityGenerator())
-        val city      = generator.generate()
+        val city      = generator.generate(Random.Default)
         assertEquals(base.buildings.size, city.buildings.size, "Should produce same building count as delegate")
     }
 

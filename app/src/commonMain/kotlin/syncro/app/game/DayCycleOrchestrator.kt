@@ -36,7 +36,7 @@ class DayCycleOrchestrator(
 
     private var currentPhase: DayPhase = DayPhase.EARLY_MORNING
     private var vehicleCounter: Int = 0
-    private var currentCity: City = cityGenerator.generate()
+    private var currentCity: City = cityGenerator.generate(random)
     private var currentDay: Int = 1
     private var _pendingExpansion: CityExpansion? = null
     private var pendingMorningVehicles: List<Vehicle> =
@@ -60,7 +60,7 @@ class DayCycleOrchestrator(
             newPhase == DayPhase.NIGHT && currentPhase != DayPhase.NIGHT -> {
                 // Midnight crossing: force-park all in-transit vehicles, generate expansion.
                 val vehiclesToPark = vehicles.filter { it.state is VehicleState.Moving }.map { it.id }
-                _pendingExpansion = cityGenerator.generateExpansion(currentCity)
+                _pendingExpansion = cityGenerator.generateExpansion(currentCity, random)
                 currentPhase = DayPhase.NIGHT
                 val upgraded = GameTourPhase.NightUpgrade
                 _tourPhase.value = upgraded

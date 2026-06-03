@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.random.Random
 import syncro.domain.city.CityGenerator
 import syncro.domain.city.isControllableIntersection
 import syncro.domain.persistence.SessionState
@@ -141,7 +142,8 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         hourOfDay = 8f,
         phase = DayPhase.MORNING_RUSH,
     )
-    val city = cityGenerator.generate()
+    val randomSeed = 42L
+    val city = cityGenerator.generate(Random(randomSeed))
     // Dead-end intersections have no phases and no signal control concepts.
     // Exclude them from all three signal maps so the phase scheduler never tries
     // to advance a zero-phase intersection.
@@ -161,7 +163,7 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         ),
         performanceHistory = emptyList(),
         config = config,
-        randomSeed = 42L,
+        randomSeed = randomSeed,
         totalPenaltyTicks = 0,
         savedAt = 0L,
         intersectionControl = signalledIntersections.mapValues {
