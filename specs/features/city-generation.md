@@ -487,6 +487,83 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 **Acceptance**: all tests in §Test Specification → *ProceduralCityGenerator.generate()* pass.
 `HardCodedCityGenerator` still used in `Main.kt` (wiring is Stage 5).
 
+**Implementation tasks** (ordered by dependency; each is a self-contained commit):
+
+- **S2-1 — `inferTileType` helper**
+  Pure function `fun inferTileType(connectedArms: Set<CardinalDir>): TileType` (package-private in
+  `domain/.../city/`).  Maps each non-empty arm set to the correct tile type:
+  `{E,W}` → `StraightH`; `{N,S}` → `StraightV`; any 2-arm adjacent pair → the matching `Turn*`;
+  any 3-arm set → `IntersectionT(missingArm = the absent direction)`;
+  `{N,S,E,W}` → `IntersectionX`. Throw `IllegalArgumentException` for size < 2 or size > 4
+  (dead ends and five-arm tiles are structurally forbidden). Used by both Pass 1 and Pass 2.
+
+- **S2-2 — Pass 1: arterial pre-sketch**
+  In `tryGenerate()`, remove the existing 4×4 grid block and replace with:
+  1. Draw segment length `segLen ∈ [2, 4]` from `random`.
+  2. Derive half-lengths: `hHalf` and `vHalf` so that the bounding box contains at least
+     `config.initialMinIntersections` candidate intersection positions (use two arms of length
+     `segLen + 1` in each direction from centre as a lower bound).
+  3. Pick `centre: TilePos` (e.g. `TilePos(0, 0)` — coordinates are relative, chosen once per
+     attempt).
+  4. Lay H arterial: fill positions `centre + col*E` for `col ∈ [-hHalf*step .. hHalf*step]` with
+     `StraightH`; overwrite the two endpoints with `IntersectionX`; overwrite `centre` with
+     `IntersectionX`.
+  5. Lay V arterial: fill positions `centre + row*S` for `row ∈ [-vHalf*step .. vHalf*step]` with
+     `StraightV`; overwrite the two endpoints with `IntersectionX`; keep `centre` as `IntersectionX`
+     (already set).
+  6. Collect 4 `GrowthHook`s — one per endpoint, open arm facing away from centre.
+
+- **S2-3 — `GrowthHook` and frontier helpers**
+  Declare `private data class GrowthHook(val pos: TilePos, val dir: CardinalDir)` inside
+  `ProceduralCityGenerator` (not a file-level type — used only here).
+  Add `fun TilePos.quadrant(centre: TilePos): Int` (0 = NW, 1 = NE, 2 = SW, 3 = SE) and a
+  helper that counts current intersections per quadrant from a `Map<TilePos, TileType>`.
+
+- **S2-4 — Pass 2: frontier extension loop**
+  In `tryGenerate()`, after Pass 1, loop until
+  `tiles.values.count { it.isIntersectionTile() } >= config.initialMinIntersections`:
+  1. Count intersections per quadrant; collect hooks whose quadrant matches the minimum count
+     (ties broken by picking randomly via `random`).
+  2. Pick one hook `h` from that subset; remove it from the frontier.
+  3. Draw `L = 2 + random.nextInt(3)`.
+  4. Compute `terminal = h.pos.step(h.dir, L + 1)`. If `terminal` is already in `tiles`, skip
+     (discard hook, continue loop).
+  5. Place `L` straight tiles between `h.pos` and `terminal` using `inferTileType({h.dir.opposite,
+     h.dir})` — yields `StraightH` or `StraightV`.
+  6. Compute terminal's connected arms: start with `{h.dir.opposite}`, then add any adjacent
+     occupied road position's direction. Call `inferTileType(arms)`; place result at `terminal`.
+  7. Register all open arms of `terminal` (directions not in `arms`) as new `GrowthHook`s.
+  If the frontier empties before the target is met, return `null` (triggers retry).
+
+- **S2-5 — Enclosed-block detection**
+  Replace the hardcoded block enumeration with `fun findBlocks(tiles: Map<TilePos, TileType>,
+  bbox: TileRect): List<Set<TilePos>>`:
+  1. Flood-fill from every position just outside `bbox` (4 border strips, 1 tile wide), treating
+     road tiles and `BuildingPart` as barriers, to mark all exterior empty positions.
+  2. Collect all positions inside `bbox` that are neither road, `BuildingPart`, nor exterior.
+  3. Return each 4-connected component of those positions as one block.
+  `TileRect` can be an inline data class `(minCol, minRow, maxCol, maxRow)` local to this file.
+
+- **S2-6 — Building assignment**
+  Replace `placeBuildings(tiles, nCols, nRows, ipos)` with `placeBuildings(tiles: MutableMap<TilePos,
+  TileType>, blocks: List<Set<TilePos>>, centre: TilePos): List<Building>?`:
+  1. Compute each block's centroid distance² from `centre`; sort ascending.
+  2. Assign types in order per R5 table (Office × 2, ShoppingMall × 1, Residential × 4,
+     MultiLevelGarage × 1, CarDealership × 1; any extra blocks → Residential).
+  3. For each block: mark all positions as `BuildingPart`; pick entrance tiles (road tiles adjacent
+     to the block perimeter, one per reachable cardinal boundary); verify each entrance tile hosts
+     ≤ `cellsInTile − 1` buildings so far; return `null` on violation.
+
+- **S2-7 — Wire and validate**
+  In `tryGenerate()`, after Pass 2, call:
+  1. `verifyArmConsistency(tiles)` — return `null` if non-empty (validation gate 3).
+  2. `findBlocks(tiles, bbox)` — compute blocks; return `null` if fewer blocks than
+     `config.initialMinResidential + config.initialMinDealerships + config.initialMinFunctional`.
+  3. `placeBuildings(tiles, blocks, centre)` — return `null` if it returns `null` (validation gate 5).
+  4. Check minimum building-type counts; return `null` if any unmet.
+  5. `bfsConnected(tiles)` — return `null` if false.
+  6. Return `City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)`.
+
 ---
 
 ### Stage 3 — Nightly evolution: additive growth + tile promotions `[domain]`
