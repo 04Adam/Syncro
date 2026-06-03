@@ -19,7 +19,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
@@ -38,6 +40,10 @@ private val RUSH_WINDOWS: List<ClosedFloatingPointRange<Float>> =
 // fixed width and does not reflow as the phase name changes length.
 private val LONGEST_PHASE_NAME: String =
     DayPhase.entries.maxByOrNull { it.displayName().length }!!.displayName().lowercase()
+
+// Dark halo behind the glyphs so the text stays legible on top of the city
+// (light buildings, roads, grass) without an opaque background box.
+private val TEXT_HALO = Shadow(color = Color(0xE6000000), offset = Offset.Zero, blurRadius = 6f)
 
 /**
  * HUD clock widget. Subscribes to the game state and renders an analog clock face
@@ -69,25 +75,28 @@ fun Clock(time: GameTime, modifier: Modifier = Modifier) {
         Column(modifier = Modifier.padding(start = 10.dp)) {
             Text(
                 text = "Day ${time.day}",
-                color = Color(0xFFB5611A), // dark orange
-                fontSize = 14.sp,
-                style = MaterialTheme.typography.labelLarge,
+                color = Color(0xFFC9651A), // dark orange
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelLarge.copy(shadow = TEXT_HALO),
             )
             Box {
                 // Invisible sizer: reserves the width of the widest phase name.
                 Text(
                     text = LONGEST_PHASE_NAME,
                     color = Color.Transparent,
-                    fontSize = 11.sp,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     softWrap = false,
                 )
                 Text(
                     text = time.phase.displayName().lowercase(),
-                    color = Color(0xFFE39B4D), // lighter orange
-                    fontSize = 11.sp,
-                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFF0A451), // lighter orange
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = TEXT_HALO),
                     maxLines = 1,
                     softWrap = false,
                 )
