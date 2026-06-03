@@ -2,6 +2,6 @@ package syncro.domain.city
 
 import kotlin.random.Random
 
-class NoOpCityExpansionGenerator(private val delegate: CityGenerator) : CityGenerator by delegate {
-    override fun generateExpansion(current: City, random: Random): CityExpansion = CityExpansion.empty()
+class NoOpCityEvolutionGenerator(private val delegate: CityGenerator) : CityGenerator by delegate {
+    override fun generateEvolution(current: City, random: Random): CityEvolution = CityEvolution.empty()
 }

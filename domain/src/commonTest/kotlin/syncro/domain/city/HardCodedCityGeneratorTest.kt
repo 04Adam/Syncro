@@ -201,4 +201,13 @@ class HardCodedCityGeneratorTest {
             }
         }
     }
+
+    @Test
+    fun armConsistencyReturnsEmptyListForHardCodedCity() {
+        val dangling = verifyArmConsistency(city.tiles)
+        assertTrue(
+            dangling.isEmpty(),
+            "Expected no dangling arms in HardCodedCityGenerator output, found at: $dangling",
+        )
+    }
 }
