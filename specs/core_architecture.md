@@ -1355,7 +1355,7 @@ Each file in `specs/components/` is the organ to this skeleton. Component files 
 | File | What it explains |
 |---|---|
 | `specs/components/topology-graph.md` | Why the tile grid is the wrong structure for simulation; how cells/edges/nodes map to road geometry; the spawn/arrival contract; multi-target Dijkstra logic; cell-count design rationale |
-| `specs/components/city.md` | Why city and topology are always co-derived; the nightly growth model; `GaussianSpatialMap` purpose and spatial weighting rationale |
+| `specs/components/city.md` | Why city and topology are always co-derived; the tile grammar (road compatibility, intersection arm rules, segment length, turn tile constraints); building placement rules and entrance cell capacity; nightly growth model and expansion attachment strategies; `GaussianSpatialMap` purpose and spatial weighting rationale; procedural generator rules and failure modes |
 | `specs/components/buildings.md` | The entrance-tile vs. entrance-cell distinction; why exit and entrance cells are separate; the no-release-without-parked-vehicle rule and its game-feel motivation |
 | `specs/components/vehicles.md` | The Nagel–Schreckenberg model four steps and what each does to traffic flow; gap computation across edge boundaries; how gridlock emerges and is detected; the departure pipeline decision flow |
 | `specs/components/signal-control.md` | What signal tiers mean for the player's agency; the cycle-position model and why it is robust to mid-cycle parameter changes; fair-share attribution formula; minimum green invariant; go-on-red rule; how greenway offsets interact with phase cycling |
