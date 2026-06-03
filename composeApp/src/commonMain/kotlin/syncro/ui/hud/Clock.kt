@@ -1,10 +1,12 @@
 package syncro.ui.hud
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,22 +15,33 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import syncro.app.game.GameViewModel
 import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.GameTime
 
-// Phases during which the city is not running a live day (it's asleep / being
-// grown / managed). The clock hides HH and shows the phase name instead.
-// Add phases here as new "non-driving" phases are introduced (e.g. an upgrade
-// phase); everything else shows the HH clock.
-private val PHASES_WITHOUT_CLOCK: Set<DayPhase> = setOf(DayPhase.NIGHT)
+// Rush-hour windows as [start, end) hours on the 24h day. Used to mark where the
+// rush periods sit on the dial and to highlight the one currently in progress.
+private val RUSH_WINDOWS: List<ClosedFloatingPointRange<Float>> =
+    listOf(7f..9f, 14f..16f, 17f..21f)
+
+// Widest phase label, used as an invisible sizer so the phase row reserves a
+// fixed width and does not reflow as the phase name changes length.
+private val LONGEST_PHASE_NAME: String =
+    DayPhase.entries.maxByOrNull { it.displayName().length }!!.displayName().lowercase()
 
 /**
- * HUD clock widget. Subscribes to the game state and renders the current day,
- * a friendly phase emoji, and either the HH:MM time or the phase name.
+ * HUD clock widget. Subscribes to the game state and renders an analog clock face
+ * (single hour hand) on the left, with the day number and current phase name beside it.
  *
  * While the game is paused the simulation stops advancing `GameTime`, so this
  * widget naturally freezes on the last value with no extra handling required.
@@ -42,59 +55,127 @@ fun Clock(viewModel: GameViewModel, modifier: Modifier = Modifier) {
 /** Stateless rendering of the clock for a given [GameTime]. */
 @Composable
 fun Clock(time: GameTime, modifier: Modifier = Modifier) {
-    Column(
+    Row(
         modifier = modifier
-            .background(Color(0xCC101418), RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .background(Color.Transparent, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            text = "Day ${time.day}",
-            color = Color(0xFFB7C2CC),
-            fontSize = 12.sp,
-            style = MaterialTheme.typography.labelMedium,
+        AnalogClock(
+            hourOfDay = time.hourOfDay,
+            phase = time.phase,
+            modifier = Modifier.size(58.dp),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = time.phase.emoji(), fontSize = 22.sp)
+        Column(modifier = Modifier.padding(start = 10.dp)) {
             Text(
-                text = if (time.phase in PHASES_WITHOUT_CLOCK) {
-                    time.phase.displayName()
-                } else {
-                    formatClock(time.hourOfDay)
-                },
-                color = Color.White,
-                fontSize = 22.sp,
-                modifier = Modifier.padding(start = 6.dp),
+                text = "Day ${time.day}",
+                color = Color(0xFFB5611A), // dark orange
+                fontSize = 14.sp,
+                style = MaterialTheme.typography.labelLarge,
             )
+            Box {
+                // Invisible sizer: reserves the width of the widest phase name.
+                Text(
+                    text = LONGEST_PHASE_NAME,
+                    color = Color.Transparent,
+                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = time.phase.displayName().lowercase(),
+                    color = Color(0xFFE39B4D), // lighter orange
+                    fontSize = 11.sp,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
 
-/** Formats `hourOfDay` (0.0..24.0) as a "HH:MM" string, quantised to the step. */
-private fun formatClock(hourOfDay: Float): String {
-    val totalMinutes = (hourOfDay * 60f).toInt().coerceIn(0, 24 * 60 - 1)
-    var hh = totalMinutes / 60;
+/**
+ * Analog clock face with a single hour hand. The rim carries 12 black notches
+ * (longer/thicker at 12, 3, 6, 9; shorter in between) and small coloured stripes
+ * over the arcs where the rush hours fall — the active rush window is highlighted.
+ */
+@Composable
+private fun AnalogClock(
+    hourOfDay: Float,
+    phase: DayPhase,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val radius = size.minDimension / 2f
+        val center = Offset(size.width / 2f, size.height / 2f)
 
-    var mm = "AM";
-    if ( hh % 24 > 11 ){
-        mm = "PM";
+        // Light face so the black notches and hand read clearly on the dark HUD.
+        drawCircle(color = Color(0xFFE9EDF0), radius = radius, center = center)
+        drawCircle(
+            color = Color(0xFF2A2F36),
+            radius = radius,
+            center = center,
+            style = Stroke(width = radius * 0.05f),
+        )
+
+        // Rush-hour arcs: a continuous orange line along the rim connecting the
+        // notches that span each rush window; the active window is brighter.
+        val activeWindow = RUSH_WINDOWS.firstOrNull { hourOfDay in it }
+        val arcRadius = radius * 0.86f
+        for (window in RUSH_WINDOWS) {
+            val arcColor =
+                if (window == activeWindow) Color(0xFFF26A21) else Color(0xFFE08A3C)
+            val startDeg = (-90.0 + (window.start % 12f) / 12f * 360.0).toFloat()
+            val sweepDeg = (window.endInclusive - window.start) / 12f * 360f
+            drawArc(
+                color = arcColor,
+                startAngle = startDeg,
+                sweepAngle = sweepDeg,
+                useCenter = false,
+                topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
+                size = Size(arcRadius * 2f, arcRadius * 2f),
+                style = Stroke(width = radius * 0.09f, cap = StrokeCap.Round),
+            )
+        }
+
+        // Hour notches: 12, 3, 6, 9 are major; the rest minor.
+        for (i in 0 until 12) {
+            val major = i % 3 == 0
+            val a = hourAngle(i.toFloat())
+            val outer = radius * 0.86f
+            val inner = if (major) radius * 0.70f else radius * 0.78f
+            drawLine(
+                color = Color(0xFF14181C),
+                start = center + polar(a, inner),
+                end = center + polar(a, outer),
+                strokeWidth = if (major) radius * 0.055f else radius * 0.03f,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        // Single hour hand.
+        val handAngle = hourAngle(hourOfDay)
+        drawLine(
+            color = Color(0xFF14181C),
+            start = center,
+            end = center + polar(handAngle, radius * 0.55f),
+            strokeWidth = radius * 0.08f,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(color = Color(0xFF14181C), radius = radius * 0.09f, center = center)
     }
-
-    hh %= 12;
-    hh ++;
-
-    return "$hh $mm"
 }
-private fun DayPhase.emoji(): String = when (this) {
-    DayPhase.EARLY_MORNING -> "🌅"
-    DayPhase.MORNING_RUSH -> "\uD83D\uDE87"
-    DayPhase.MIDDAY -> "\uD83C\uDFD9\uFE0F"
-    DayPhase.MIDDAY_RUSH -> "🚗"
-    DayPhase.AFTERNOON -> "🌇"
-    DayPhase.EVENING_RUSH -> "🚙"
-    DayPhase.LATE_EVENING -> "🌆"
-    DayPhase.NIGHT -> "🌙"
+
+/** Angle (radians) for an hour position, 0 = 12 o'clock (top), increasing clockwise. */
+private fun hourAngle(hour: Float): Float {
+    val frac = (hour % 12f) / 12f
+    return (-PI / 2.0 + frac * 2.0 * PI).toFloat()
 }
+
+/** A vector of length [r] pointing at [angle] (radians), in canvas coordinates. */
+private fun polar(angle: Float, r: Float): Offset = Offset(cos(angle) * r, sin(angle) * r)
 
 private fun DayPhase.displayName(): String = when (this) {
     DayPhase.EARLY_MORNING -> "Early Morning"

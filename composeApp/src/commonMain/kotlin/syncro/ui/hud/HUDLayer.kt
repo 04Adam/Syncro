@@ -20,24 +20,20 @@ fun HUDLayer (
 
     BoxWithConstraints( modifier = modifier ) {
         val paddingMultiplier = 0.02f
-        val widthPadding = minOf( maxWidth * paddingMultiplier, 12.dp )
-        val heightPadding = minOf( maxHeight * paddingMultiplier, 6.dp )
+        val widthPadding = minOf(maxWidth * paddingMultiplier, 12.dp)
+        val heightPadding = minOf(maxHeight * paddingMultiplier, 6.dp)
+        val statsWidth = maxWidth / 4
 
-        // Column on the right
+        // Clock — top-left.
         Column(
-            modifier = Modifier.align( Alignment.TopEnd )
-            ){
-
-            Box {
-                Clock(
-                    viewModel = viewModel,
-                    modifier = Modifier
-                        .padding(horizontal = widthPadding, vertical = heightPadding),
-                )
-            }
-            
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(horizontal = widthPadding, vertical = heightPadding),
+        ) {
+            Clock(
+                viewModel = viewModel,
+                modifier = Modifier.padding(vertical = heightPadding),
+            )
         }
     }
-
-
 }
