@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import syncro.domain.city.CityGenerator
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
@@ -57,10 +58,9 @@ class GameViewModel(
 
     fun dispatch(action: PlayerAction) {
         // Apply eagerly to renderFrame so the UI responds before the next game-loop tick.
-        val current = _renderFrame.value.nextSnapshot
-        val updated = applyPlayerAction(action, current)
-        if (updated !== current) {
-            _renderFrame.value = _renderFrame.value.copy(nextSnapshot = updated)
+        _renderFrame.update { frame ->
+            val updated = applyPlayerAction(action, frame.nextSnapshot)
+            if (updated !== frame.nextSnapshot) frame.copy(nextSnapshot = updated) else frame
         }
         // Enqueue so the game loop also applies it to its authoritative session.
         actions.trySend(action)
