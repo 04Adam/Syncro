@@ -25,6 +25,8 @@ The tile grid is a *layout* — a 2D array of tile types suited for generation a
 
 **Intersection tiles** are the vertices of the network. Internal path counts follow from approach count: 4-way cross → 4 × 3 = 12 paths; T-junction → 3 × 2 = 6 paths. A roundabout has the same structure as a cross but with a single phase where all paths are simultaneously green.
 
+**Dead-end tiles** are classified as intersection tiles (`isIntersectionTile() == true`, `isRoadTile() == false`), so `traceEdge` terminates at them exactly as it does at any other intersection. The dead-end record has one input/output node pair for its single open arm and zero internal paths or phases. No vehicle ever occupies the dead-end tile itself; road-lane cells terminate at the input node.
+
 **Turn and straight road tiles** produce no nodes; they contribute cells to road-lane edges during tracing. A turn tile contributes more cells on its outer (longer) arc and fewer on its inner arc. All cell-count values live in `BalanceConfig`.
 
 ## Building Entry and Exit: The Spawn/Arrival Contract
@@ -35,6 +37,8 @@ Each directed lane through a building entrance tile produces two special cells:
 - **Entrance cell** — the first cell of the lane within that tile. A vehicle occupying it is considered arrived and leaves the simulation.
 
 These are stored in two disjoint precomputed maps: `exitMap` (building → spawn cells) and `entranceMap` (cell → building). Arrival detection is therefore an O(1) map lookup each tick. Disjointness is enforced at construction time — a cell on an entrance tile can be one or the other, never both, so a freshly spawned vehicle cannot immediately re-trigger its own arrival.
+
+**Dead-end exit-cell suppression**: on the *forward* road-lane edge of a dead-end spur (the edge travelling from the main intersection toward the dead-end), exit cells are suppressed entirely. Only the *backward* edge (dead-end → main intersection) carries exit cells. Rationale: exit cells on the forward edge point toward the dead-end's input node, which has no outgoing edges; `shortestPath` from any such cell returns null for every destination, making `DepartureDecision` unconditionally aborted. Entrance cells are populated on both edges normally — vehicles approaching on the forward edge may still park at spur buildings.
 
 ## Construction: Four Phases
 
@@ -69,6 +73,7 @@ Internal paths mirror road arcs: straight-through and right-turn get 3 cells; le
 | Topology derived by `City.create()`, never supplied externally | A generator could produce a graph inconsistent with its own tile grid |
 | Exit and entrance cells are disjoint | A spawning vehicle would immediately trigger its own arrival |
 | Each road corridor produces exactly two directed edges | A missing direction makes that road one-way; a duplicate creates phantom routing shortcuts |
+| Exit cells suppressed on forward edges that terminate at a dead-end tile | A vehicle spawning toward a dead-end has no valid route; departure would unconditionally abort |
 | `shortestPath` destination cell must be used verbatim by the caller | Re-deriving it may select a different entrance cell; the vehicle will never arrive |
 | `shortestPath` is deterministic | Non-determinism causes simulations to diverge from saved state |
 | Immutable after construction | Post-build mutation silently corrupts results for all concurrent callers |

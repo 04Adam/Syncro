@@ -99,9 +99,17 @@ sealed interface TileType {
     data object IntersectionX : TileType
     data class IntersectionT(val missingArm: CardinalDir) : TileType
     data object Roundabout : TileType
+    // Road terminus with one open arm. closedSide names the wall; open arm = closedSide.opposite().
+    // Classified as an intersection tile (isIntersectionTile() == true, isRoadTile() == false).
+    // Produces one input/output node pair; internalPaths = emptySet(); phases = emptyList().
+    data class DeadEnd(val closedSide: CardinalDir) : TileType
     data object BuildingPart : TileType  // visual only; contributes no topology
     data object Empty : TileType
 }
+
+// True for IntersectionX and IntersectionT only. DeadEnd and Roundabout produce a TopologyIntersection
+// but support no player signal control (no phases to configure, no tiers to upgrade).
+fun TileType.isControllableIntersection(): Boolean
 ```
 
 ---
@@ -124,7 +132,7 @@ data class CellPos(val edgeId: EdgeId, val cell: Int)
 
 ```kotlin
 // One directional port of an intersection tile.
-// Ports exist only for IntersectionX, IntersectionT, and Roundabout — not for road/turn tiles.
+// Ports exist for IntersectionX, IntersectionT, Roundabout, and DeadEnd — not for road/turn tiles.
 data class TopologyNode(
     val id: NodeId,
     val intersectionId: IntersectionId,
@@ -346,6 +354,7 @@ data class SignalPhase(
 //   IntersectionX  — 4 phases; one per input arm (N/W/S/E); input-priority scheme plus one bonus right-turn.
 //   IntersectionT  — 3 phases; one per present arm; same input-priority scheme adapted for 3 arms.
 //   Roundabout     — 1 phase; all ring paths always green; PhaseScheduler never advances this intersection.
+//   DeadEnd        — 0 phases (emptyList()); no internal paths; PhaseScheduler never touches this intersection.
 
 sealed interface IntersectionAutomation {
     data object PhaseSkip : IntersectionAutomation       // skip phases with zero queued vehicles
@@ -892,9 +901,10 @@ sealed interface PlayerAction {
 
 | Action | Precondition |
 |---|---|
-| `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current (`ManualControl → FixedTime → InductiveLoop → TrafficCamera`) |
-| `AddAutomation` | Intersection already has `FixedTime` or higher tier |
-| `DrawGreenway` | All listed intersections are `FixedTime` or higher; they form a connected path |
+| `UpgradeSignalTier` | Target tile `isControllableIntersection() == true`; `inventory.currency >= cost`; target tier is exactly one step above current (`ManualControl → FixedTime → InductiveLoop → TrafficCamera`) |
+| `AddAutomation` | Target tile `isControllableIntersection() == true`; intersection already has `FixedTime` or higher tier |
+| `SetPhaseDuration` | Target tile `isControllableIntersection() == true` |
+| `DrawGreenway` | All listed intersections have `isControllableIntersection() == true`; all are `FixedTime` or higher; they form a connected path |
 | `SkipToMorning` | Current `GameTourPhase` is `NightUpgrade` |
 | `PurchaseGlobalUpgrade` | Upgrade not already owned; `inventory.currency >= cost` |
 | `ActivateAccidentCleaning` | `GlobalUpgrade.AccidentCleaning` is owned |
