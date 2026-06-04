@@ -61,14 +61,14 @@ fun HUDLayer (
             }
         }
 
-        // Statistics graph — bottom-right, behind a minimal toggle so the default
+        // Statistics graph — bottom-left, behind a minimal toggle so the default
         // view stays uncluttered.
         var showStats by remember { mutableStateOf(false) }
         Column(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .align(Alignment.BottomStart)
                 .padding(horizontal = widthPadding, vertical = heightPadding),
-            horizontalAlignment = Alignment.End,
+            horizontalAlignment = Alignment.Start,
         ) {
             if (showStats) {
                 StatisticsGraph(
