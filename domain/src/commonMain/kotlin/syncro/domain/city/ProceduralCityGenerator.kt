@@ -22,12 +22,25 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         val centre = TilePos(0, 0)
 
         val initialHooks = pass1(random, tiles, centre)
-        val remainingHooks = pass2(random, tiles, centre, initialHooks) ?: return null
+        pass2(random, tiles, centre, initialHooks) ?: return null
 
-        // Block detection: TODO S2-5
-        // Building placement: TODO S2-6
-        // Validation and City.create(): TODO S2-7
-        return null
+        // Validation gate 3: arm consistency
+        if (verifyArmConsistency(tiles).isNotEmpty()) return null
+
+        val blocks = findBlocks(tiles)
+        val minBlocks = config.initialMinResidential + config.initialMinDealerships + config.initialMinFunctional
+        if (blocks.size < minBlocks) return null
+
+        val buildings = placeBuildings(tiles, blocks, centre) ?: return null
+
+        // Minimum building-type counts
+        if (buildings.count { it.type == BuildingType.Residential } < config.initialMinResidential) return null
+        if (buildings.count { it.type == BuildingType.CarDealership } < config.initialMinDealerships) return null
+        if (buildings.count { it.type == BuildingType.Office || it.type == BuildingType.ShoppingMall } < config.initialMinFunctional) return null
+
+        if (!bfsConnected(tiles)) return null
+
+        return City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)
     }
 
     // Lays one horizontal and one vertical arterial corridor through `centre`, places
@@ -137,6 +150,139 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         var p = pos
         repeat(n) { p = p.step(dir) }
         return p
+    }
+
+    // ── Enclosed-block detection ───────────────────────────────────────
+
+    // Returns each 4-connected interior region (non-road, non-exterior) as a Set<TilePos>.
+    private fun findBlocks(tiles: Map<TilePos, TileType>): List<Set<TilePos>> {
+        if (tiles.isEmpty()) return emptyList()
+        val minCol = tiles.keys.minOf { it.col }
+        val maxCol = tiles.keys.maxOf { it.col }
+        val minRow = tiles.keys.minOf { it.row }
+        val maxRow = tiles.keys.maxOf { it.row }
+
+        // Flood-fill from the one-tile border outside the bbox to mark all exterior positions
+        val exterior = mutableSetOf<TilePos>()
+        val queue = ArrayDeque<TilePos>()
+        fun enqueue(p: TilePos) { if (exterior.add(p)) queue += p }
+
+        for (col in (minCol - 1)..(maxCol + 1)) {
+            enqueue(TilePos(col, minRow - 1))
+            enqueue(TilePos(col, maxRow + 1))
+        }
+        for (row in (minRow - 1)..(maxRow + 1)) {
+            enqueue(TilePos(minCol - 1, row))
+            enqueue(TilePos(maxCol + 1, row))
+        }
+        while (queue.isNotEmpty()) {
+            val p = queue.removeFirst()
+            for (dir in CardinalDir.entries) {
+                val n = p.step(dir)
+                if (n.col < minCol - 1 || n.col > maxCol + 1 ||
+                    n.row < minRow - 1 || n.row > maxRow + 1) continue
+                if (n in exterior) continue
+                val t = tiles[n]
+                if (t == null || t == TileType.Empty) enqueue(n)
+                // road tiles and BuildingPart are barriers — don't flood through them
+            }
+        }
+
+        // Interior candidates: inside bbox, not a road tile, not exterior
+        val roadTypes = setOf<(TileType) -> Boolean>({ it != TileType.BuildingPart && it != TileType.Empty })
+        val interior = mutableSetOf<TilePos>()
+        for (col in minCol..maxCol) {
+            for (row in minRow..maxRow) {
+                val p = TilePos(col, row)
+                if (p in exterior) continue
+                val t = tiles[p]
+                if (t == null || t == TileType.Empty) interior += p
+            }
+        }
+
+        // Connected components of interior positions
+        val visited = mutableSetOf<TilePos>()
+        val blocks = mutableListOf<Set<TilePos>>()
+        for (seed in interior) {
+            if (seed in visited) continue
+            val component = mutableSetOf<TilePos>()
+            val bfsQ = ArrayDeque<TilePos>()
+            bfsQ += seed
+            while (bfsQ.isNotEmpty()) {
+                val p = bfsQ.removeFirst()
+                if (!component.add(p)) continue
+                for (dir in CardinalDir.entries) {
+                    val n = p.step(dir)
+                    if (n in interior && n !in component) bfsQ += n
+                }
+            }
+            visited += component
+            blocks += component
+        }
+        return blocks
+    }
+
+    // ── Building assignment ─────────────────────────────────────────────
+
+    private fun placeBuildings(
+        tiles: MutableMap<TilePos, TileType>,
+        blocks: List<Set<TilePos>>,
+        centre: TilePos,
+    ): List<Building>? {
+        fun dist2(block: Set<TilePos>): Double {
+            val cx = block.sumOf { it.col }.toDouble() / block.size
+            val cy = block.sumOf { it.row }.toDouble() / block.size
+            val dx = cx - centre.col
+            val dy = cy - centre.row
+            return dx * dx + dy * dy
+        }
+
+        val sorted = blocks.sortedBy { dist2(it) }
+
+        val typeSeq = listOf(
+            BuildingType.Office,
+            BuildingType.Office,
+            BuildingType.ShoppingMall,
+            BuildingType.Residential,
+            BuildingType.Residential,
+            BuildingType.Residential,
+            BuildingType.Residential,
+            BuildingType.MultiLevelGarage,
+            BuildingType.CarDealership,
+        )
+
+        val entranceCount = mutableMapOf<TilePos, Int>()
+        val maxPerEntrance = config.cellsRoadStraight - 1
+        val result = mutableListOf<Building>()
+        var idCounter = 0
+
+        for ((idx, block) in sorted.withIndex()) {
+            val type = typeSeq.getOrElse(idx) { BuildingType.Residential }
+
+            // Adjacent road tiles sorted for determinism (col then row)
+            val adjacentRoads = block
+                .flatMap { pos -> CardinalDir.entries.map { pos.step(it) } }
+                .filter { it !in block }
+                .filter { p -> tiles[p].let { it != null && it != TileType.BuildingPart && it != TileType.Empty } }
+                .toSortedSet(compareBy({ it.col }, { it.row }))
+
+            if (adjacentRoads.isEmpty()) continue  // block not adjacent to any road — skip
+
+            // Pick up to 2 entrance tiles that have capacity remaining
+            val entrances = adjacentRoads
+                .filter { (entranceCount[it] ?: 0) < maxPerEntrance }
+                .take(2)
+
+            if (entrances.isEmpty()) return null  // capacity violation
+
+            for (e in entrances) entranceCount[e] = (entranceCount[e] ?: 0) + 1
+
+            val occupied = block.toSet()
+            for (pos in occupied) tiles[pos] = TileType.BuildingPart
+            result += Building(BuildingId("b${++idCounter}"), type, entrances, occupied)
+        }
+
+        return result
     }
 
     private fun bfsConnected(tiles: Map<TilePos, TileType>): Boolean {
