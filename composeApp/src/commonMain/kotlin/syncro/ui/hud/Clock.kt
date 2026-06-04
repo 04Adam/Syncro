@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Shadow
@@ -51,7 +52,7 @@ private val LONGEST_PHASE_NAME: String =
 // Dark halo behind the glyphs so the text stays legible on top of the city
 // (light buildings, roads, grass) without an opaque background box.
 private val TEXT_HALO =
-    Shadow(color = Color(red = 40, green = 40, blue = 40, alpha = 50), offset = Offset.Zero, blurRadius = 5f)
+    Shadow(color = HudPalette.TextHalo, offset = Offset.Zero, blurRadius = 5f)
 
 /**
  * HUD clock widget. Subscribes to the game state and renders an analog clock face
@@ -144,9 +145,9 @@ private fun AnalogClock(
         val center = Offset(size.width / 2f, size.height / 2f)
 
         // Light face so the black notches and hand read clearly on the dark HUD.
-        drawCircle(color = Color(0xFFE9EDF0), radius = radius, center = center)
+        drawCircle(color = HudPalette.ClockFace, radius = radius, center = center)
         drawCircle(
-            color = Color(0xFF2A2F36),
+            color = HudPalette.ClockRim,
             radius = radius,
             center = center,
             style = Stroke(width = radius * 0.05f),
@@ -161,7 +162,7 @@ private fun AnalogClock(
         for (window in RUSH_WINDOWS) {
             if ((window.start >= 12f) != isPm) continue
             val arcColor =
-                if (window == activeWindow) Color(0xFFF26A21) else Color(0xFFE08A3C)
+                if (window == activeWindow) HudPalette.RushActive else HudPalette.RushIdle
             val startDeg = (-90.0 + (window.start % 12f) / 12f * 360.0).toFloat()
             val sweepDeg = (window.endInclusive - window.start) / 12f * 360f
             drawArc(
@@ -182,7 +183,7 @@ private fun AnalogClock(
             val outer = radius * 0.86f
             val inner = if (major) radius * 0.70f else radius * 0.78f
             drawLine(
-                color = Color(0xFF14181C),
+                color = HudPalette.ClockInk,
                 start = center + polar(a, inner),
                 end = center + polar(a, outer),
                 strokeWidth = if (major) radius * 0.055f else radius * 0.03f,
@@ -193,13 +194,13 @@ private fun AnalogClock(
         // Single hour hand.
         val handAngle = hourAngle(hourOfDay)
         drawLine(
-            color = Color(0xFF14181C),
+            color = HudPalette.ClockInk,
             start = center,
             end = center + polar(handAngle, radius * 0.55f),
             strokeWidth = radius * 0.08f,
             cap = StrokeCap.Round,
         )
-        drawCircle(color = Color(0xFF14181C), radius = radius * 0.09f, center = center)
+        drawCircle(color = HudPalette.ClockInk, radius = radius * 0.09f, center = center)
 
         // Flickering flames over the active rush window.
         if (activeWindow != null) {
@@ -207,14 +208,6 @@ private fun AnalogClock(
         }
     }
 }
-
-// Flame palette, from the hot base to the bright tip.
-private val FLAME_COLORS: List<Color> = listOf(
-    Color(0xFFB22500),
-    Color(0xFFE85400),
-    Color(0xFFFF8C1A),
-    Color(0xFFFFD24A),
-)
 
 /**
  * Draws animated flames hugging the rim along [window]. Each emitter is a short
@@ -229,10 +222,13 @@ private fun DrawScope.drawRushFire(
     t: Float,
 ) {
     val span = window.endInclusive - window.start
-    val emitters = (span * 3f).toInt().coerceAtLeast(4)
-    val baseR = radius * 0.84f
+    val emitters = (span * 9f).toInt().coerceAtLeast(10)
+    // Plant the roots out near the rim so the flames hide the rim while the
+    // notches (which end at 0.86) stay visible below the fire.
+    val baseR = radius * 0.76f
     val twoPi = (2.0 * PI).toFloat()
-    val layers = FLAME_COLORS.size
+
+    val layers = HudPalette.Fire.size
     for (i in 0..emitters) {
         val hour = window.start + span * (i / emitters.toFloat())
         val a = hourAngle(hour)
@@ -241,14 +237,32 @@ private fun DrawScope.drawRushFire(
         val phaseOff = i * 1.3f
         val wob = sin(t * twoPi + phaseOff)
         val sway = sin(t * twoPi * 1.6f + phaseOff)
-        val flameH = radius * (0.16f + 0.12f * (0.5f + 0.5f * wob))
+        // Long flames so they reach well past the rim and hide it.
+        val flameH = radius * (0.34f + 0.22f * (0.5f + 0.5f * wob))
         val base = center + outward * baseR
-        for (j in 0 until layers) {
-            val f = j / (layers - 1f)
-            val pos = base + outward * (flameH * f) + tangent * (sway * radius * 0.05f * f)
+
+        // Soft warm glow behind each flame, pushed slightly outward so it does
+        // not bleed down onto the notches.
+        drawCircle(
+            color = HudPalette.Fire[1].copy(alpha = 0.16f),
+            radius = radius * 0.16f,
+            center = base + outward * (radius * 0.06f),
+        )
+
+        // Many overlapping segments (more than colour stops) keep the longer
+        // flame a continuous column instead of spaced-out dots. Colour is
+        // interpolated along the gradient and fades out toward the tip.
+        val segments = 12
+        for (s in 0..segments) {
+            val f = s / segments.toFloat()
+            val pos = base + outward * (flameH * f) + tangent * (sway * radius * 0.06f * f)
+            val gradient = f * (layers - 1)
+            val lo = gradient.toInt().coerceIn(0, layers - 1)
+            val hi = (lo + 1).coerceAtMost(layers - 1)
+            val color = lerp(HudPalette.Fire[lo], HudPalette.Fire[hi], gradient - lo)
             drawCircle(
-                color = FLAME_COLORS[j].copy(alpha = 1f - 0.1f * f),
-                radius = radius * (0.095f - 0.06f * f),
+                color = color.copy(alpha = 1f - 0.45f * f),
+                radius = radius * (0.095f - 0.07f * f),
                 center = pos,
             )
         }
