@@ -7,14 +7,103 @@
 
 ---
 
-## Implementation Sections
+## Implementation Plan
 
-| § | Description | Status |
-|---|---|---|
-| 1 | `TileType.DeadEnd` — new variant + extension function updates | 🔲 Planned |
-| 2 | `TopologyBuilder` — intersection record, exit-cell suppression on forward edge | 🔲 Planned |
-| 3 | `LaneGeometryBuilder` — visual tile rendering for dead-end | 🔲 Planned |
-| 4 | `HardCodedCityGenerator` — NE cul-de-sac with 3 residential buildings | 🔲 Planned |
+Three sequential PRs. PR 1 is the load-bearing step; PRs 2 and 3 depend on it and can be done in either order.
+
+```
+PR 1 [domain]  ──► PR 2 [app]
+                └► PR 3 [ui]
+```
+
+### PR 1 — `[domain]` Tile type, topology, generator
+
+**Modules touched**: `domain/` only.
+
+**Files**:
+
+| File | Change |
+|---|---|
+| `domain/.../city/TileType.kt` | Add `DeadEnd` variant; update `isIntersectionTile()`, `connectedArms()`; add `isControllableIntersection()` |
+| `domain/.../city/TopologyBuilder.kt` | Exit-cell suppression for dead-end-facing edges (Phase 3+4) |
+| `domain/.../city/HardCodedCityGenerator.kt` | NE cul-de-sac: `IntersectionX` at `(18,6)`, spur + `DeadEnd(E)` at `(22,6)`, buildings `b_ne1`/`b_ne2`/`b_ne3`, remove `b05`; update layout comment |
+
+**Exact changes in `TileType.kt`**:
+
+1. Add to the `TileType` sealed interface:
+   ```kotlin
+   data class DeadEnd(val closedSide: CardinalDir) : TileType
+   ```
+
+2. In `isIntersectionTile()`: add `is TileType.DeadEnd -> true` (alongside `IntersectionX`, `IntersectionT`, `Roundabout`).
+
+3. In `connectedArms()`: add `is TileType.DeadEnd -> setOf(closedSide.opposite())`.
+
+4. New extension function (domain defines it; app consumes it in PR 2):
+   ```kotlin
+   fun TileType.isControllableIntersection(): Boolean = when (this) {
+       TileType.IntersectionX, is TileType.IntersectionT -> true
+       else -> false
+   }
+   ```
+
+**Exact changes in `TopologyBuilder.kt`** (inside `build()`, Phase 3+4, before the segment loop):
+
+```kotlin
+val isDeadEndEdge = tiles[trace.endPos] is TileType.DeadEnd
+```
+
+Then in the inner building-mapping loop, wrap the `exitMap` write:
+
+```kotlin
+if (!isDeadEndEdge) exitMap.getOrPut(bid) { mutableListOf() }.add(exitCell)
+```
+
+**Tests required before merge**: T1, T2, T3, T4, T7, T8, T9 (see Test Specifications section).
+
+---
+
+### PR 2 — `[app]` Validation guards for non-controllable intersections
+
+**Modules touched**: `app/` only. Depends on PR 1 (`isControllableIntersection()` must be merged).
+
+**Files**: the app-layer action handler (wherever `UpgradeSignalTier`, `AddAutomation`, `SetPhaseDuration`, and `DrawGreenway` preconditions are enforced).
+
+**Change**: for each of the four actions above, add an early-return guard before the existing tier/currency checks:
+
+```kotlin
+val tileType = state.city.tiles[intersectionId.tilePos]
+if (tileType?.isControllableIntersection() != true) {
+    emitFeedback(UserFeedback.ValidationError("..."))
+    return@handle
+}
+```
+
+Apply the same guard to `DrawGreenway` for every `IntersectionId` in the provided list.
+
+**Tests required before merge**: T5.
+
+---
+
+### PR 3 — `[ui]` Dead-end visual rendering
+
+**Modules touched**: `composeApp/` only. Depends on PR 1 (the new `TileType` variant must be on the classpath). Independent of PR 2.
+
+**Files**: `composeApp/.../ui/game/LaneGeometryBuilder.kt`.
+
+**Change**: in `tileLaneSegment()`, add a branch for `is TileType.DeadEnd` that delegates to the same `straightTileSegment()` path used for `StraightH`/`StraightV`, selecting the axis based on `closedSide`:
+
+```kotlin
+is TileType.DeadEnd -> straightTileSegment(
+    tilePos,
+    if (tile.closedSide == CardinalDir.N || tile.closedSide == CardinalDir.S) Axis.Vertical
+    else Axis.Horizontal
+)
+```
+
+(Adjust to match the actual `straightTileSegment` signature.)
+
+**Verification**: run `./gradlew :composeApp:run`, open the hardcoded city, and confirm that the NE cul-de-sac renders as a short horizontal road ending cleanly at `(22, 6)` with three residential buildings around it. No vehicle should appear on the dead-end tile itself.
 
 ---
 
