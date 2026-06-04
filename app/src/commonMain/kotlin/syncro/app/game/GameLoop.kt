@@ -6,9 +6,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import syncro.domain.city.IntersectionId
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.GamePhase
+import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
+import syncro.domain.traffic.SignalOutput
 
 class GameLoop(
     private val engine: SimulationEngine,
@@ -39,6 +42,10 @@ class GameLoop(
 
                 val tickStart = TimeSource.Monotonic.markNow()
                 session = engine.tick(session)
+                while (true) {
+                    val action = viewModel.tryReceiveAction() ?: break
+                    session = applyPlayerAction(action, session)
+                }
                 val currentTickNs = epoch.elapsedNow().inWholeNanoseconds
                 val tickIntervalNs = currentTickNs - prevTickNs
                 prevTickNs = currentTickNs
@@ -54,4 +61,33 @@ class GameLoop(
     private companion object {
         const val NORMAL_TICKS_PER_SEC = 2
     }
+}
+
+internal fun applyPlayerAction(action: PlayerAction, state: SessionState): SessionState = when (action) {
+    is PlayerAction.AdvancePhase -> applyAdvancePhase(action.intersectionId, state)
+    else -> state
+}
+
+private fun applyAdvancePhase(intersectionId: IntersectionId, state: SessionState): SessionState {
+    val intersection = state.city.topology.intersections[intersectionId] ?: return state
+    val phases = intersection.phases
+    if (phases.size <= 1) return state
+    val oldSched = state.phaseSchedulerState[intersectionId] ?: return state
+    val nextIdx = (oldSched.currentPhaseIdx + 1) % phases.size
+    val newSched = oldSched.copy(
+        currentPhaseIdx = nextIdx,
+        ticksInCurrentPhase = 0,
+        // Jump cyclePhase to the start of the new phase (uniform-split approximation).
+        // The PhaseScheduler self-corrects after minGreenTicks once it takes over.
+        cyclePhase = nextIdx.toFloat() / phases.size,
+    )
+    val newOutput = SignalOutput(
+        currentPhase = phases[nextIdx],
+        nextPhase = phases[(nextIdx + 1) % phases.size],
+        nextPhaseIn = Int.MAX_VALUE,
+    )
+    return state.copy(
+        signalOutput = state.signalOutput + (intersectionId to newOutput),
+        phaseSchedulerState = state.phaseSchedulerState + (intersectionId to newSched),
+    )
 }

@@ -56,4 +56,8 @@ sealed interface PlayerAction {
         val keepGreenwayId: GreenwayId,
         val pauseGreenwayId: GreenwayId,
     ) : PlayerAction
+
+    data class AdvancePhase(
+        val intersectionId: IntersectionId,
+    ) : PlayerAction
 }

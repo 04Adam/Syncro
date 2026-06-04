@@ -2,7 +2,6 @@ package syncro.app.game
 
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,7 +9,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import syncro.domain.city.CityGenerator
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
@@ -57,17 +55,18 @@ class GameViewModel(
 
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
 
-    init {
-        scope.launch(Dispatchers.Default) {
-            for (action in actions) {
-                // stub: action processing implemented in future branches
-            }
-        }
-    }
-
     fun dispatch(action: PlayerAction) {
+        // Apply eagerly to renderFrame so the UI responds before the next game-loop tick.
+        val current = _renderFrame.value.nextSnapshot
+        val updated = applyPlayerAction(action, current)
+        if (updated !== current) {
+            _renderFrame.value = _renderFrame.value.copy(nextSnapshot = updated)
+        }
+        // Enqueue so the game loop also applies it to its authoritative session.
         actions.trySend(action)
     }
+
+    internal fun tryReceiveAction(): PlayerAction? = actions.tryReceive().getOrNull()
 
     internal fun onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long) {
         val prev = _renderFrame.value.nextSnapshot

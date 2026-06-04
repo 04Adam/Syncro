@@ -46,9 +46,6 @@ class SimulationEngineImpl(
         // FR-012: schedule departures; decisions are applied at the start of the next tick.
         pendingDepartures = scheduleDepartures(state, result)
 
-        // Advance signal phases: SplitProvider → PhaseScheduler → updated SignalOutput
-        state = advanceSignals(state)
-
         // NS pass — reads updated SignalOutput; newly applied departures participate with velocity = 1 (FR-013)
         state = movementEngine.tick(state, topology, random)
 
