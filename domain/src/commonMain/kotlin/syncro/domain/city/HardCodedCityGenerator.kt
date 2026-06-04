@@ -12,9 +12,9 @@ import syncro.domain.city.CardinalDir.W
  *   Interior H roads at rows 10 and 17 (full width)
  *   Partial H road at row 6 (col 9→22) and row 21 (col 9→12)
  *   Interior V roads at cols 9, 12, 18 (full height)
- *   NE cul-de-sac: IntersectionX at (18,6), spur StraightH at cols 19–21 row 6, DeadEnd(E) at (22,6)
+ *   NE cul-de-sac: IntersectionX at (18,6), E spur StraightH cols 19–24, TurnSW (25,6), StraightV (25,7), DeadEnd(S) (25,8)
  *   L-spur: (18,17)→(18,21) TurnNE →(22,21) TurnNW →(22,17) T(N)
- *   Roundabout at (12,10); 16 buildings filling the blocks
+ *   Roundabout at (12,10); 18 buildings filling the blocks
  */
 class HardCodedCityGenerator : CityGenerator {
 
@@ -77,15 +77,17 @@ class HardCodedCityGenerator : CityGenerator {
         vRoad(t, 28, 3..23, skip = setOf(10, 17))
     }
 
-    // Partial horizontal road col 9→22 at row 6; creates mid-block branches on cols 9, 12, 18
-    // plus a cul-de-sac spur eastward from (18,6) ending at DeadEnd(E) at (22,6)
+    // Partial horizontal road col 9→24 at row 6; creates mid-block branches on cols 9, 12, 18
+    // plus an L-shaped cul-de-sac: east leg cols 19–24, turn south at (25,6), one tile south (25,7), DeadEnd(S) at (25,8)
     private fun addRowSix(t: MutableMap<TilePos, TileType>) {
         t[TilePos(9, 6)]   = TileType.IntersectionT(W)   // opens N/S/E
         t[TilePos(12, 6)]  = TileType.IntersectionX
-        t[TilePos(18, 6)]  = TileType.IntersectionX      // was IntersectionT(E); East arm opens into cul-de-sac
+        t[TilePos(18, 6)]  = TileType.IntersectionX
         hRoad(t, 6, 10..17, skip = setOf(12))
-        hRoad(t, 6, 19..21)                              // dead-end spur
-        t[TilePos(22, 6)]  = TileType.DeadEnd(E)
+        hRoad(t, 6, 19..24)                              // eastward leg of cul-de-sac
+        t[TilePos(25, 6)]  = TileType.TurnSW             // turn south (W↔S bidirectional)
+        t[TilePos(25, 7)]  = TileType.StraightV          // south leg
+        t[TilePos(25, 8)]  = TileType.DeadEnd(S)         // terminus
     }
 
     private fun addRowTen(t: MutableMap<TilePos, TileType>) {
@@ -170,15 +172,25 @@ class HardCodedCityGenerator : CityGenerator {
                 TilePos(12, 8),  // W: col-12 vertical road
             ),
 
-            // NE cul-de-sac: three residential buildings on the dead-end spur at row 6
-            block("b_ne1", BuildingType.Residential, 19..20, 3..5,
-                TilePos(19, 6),  // S: row-6 spur
+            // NE cul-de-sac: five buildings of mixed type around the L-shaped spur
+            block("b_ne1", BuildingType.Residential,   19..22, 3..5,
+                TilePos(21, 6),  // S: row-6 east leg
+                TilePos(20, 2),  // N: row-2 perimeter
             ),
-            block("b_ne2", BuildingType.Residential, 21..22, 3..5,
-                TilePos(21, 6),  // S: row-6 spur (entrance on road tile, not dead-end tile)
+            block("b_ne2", BuildingType.Office,        23..24, 3..5,
+                TilePos(23, 6),  // S: row-6 east leg
             ),
-            block("b_ne3", BuildingType.Residential, 19..21, 7..9,
-                TilePos(20, 6),  // N: row-6 spur
+            block("b_ne3", BuildingType.ShoppingMall,  26..27, 3..9,
+                TilePos(27, 2),  // N: row-2 perimeter
+                TilePos(28, 6),  // E: col-28 right perimeter
+            ),
+            block("b_ne4", BuildingType.CarDealership, 19..21, 7..9,
+                TilePos(19, 6),  // N: row-6 east leg
+                TilePos(20, 10), // S: row-10 road
+            ),
+            block("b_ne5", BuildingType.Residential,   22..24, 7..9,
+                TilePos(24, 6),  // N: row-6 east leg
+                TilePos(25, 7),  // E: south leg of cul-de-sac
             ),
 
             // Centre row (rows 11–16, between row 10 and row 17)
