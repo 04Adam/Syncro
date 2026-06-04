@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 object HudPalette {
     val DefaultFg = Color(0xFF4A443B)
     val DiminishedFg = Color(0xFF8B8478)
-    val AccentFg = Color(0xFFD98058)
+    val AccentFg = Color(0xFFC2410C)
 
     // Clock dial surfaces and ink.
     val ClockFace = Color(0xFFE9EDF0)

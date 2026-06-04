@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -70,9 +72,11 @@ fun Clock(viewModel: GameViewModel, modifier: Modifier = Modifier) {
 /** Stateless rendering of the clock for a given [GameTime]. */
 @Composable
 fun Clock(time: GameTime, modifier: Modifier = Modifier) {
+    val clockSize = 42.dp
     MaterialTheme(typography = rememberHudTypography()) {
         Row(
             modifier = modifier
+                .alpha(0.75f)
                 .background(Color.Transparent, RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Top,
@@ -80,36 +84,46 @@ fun Clock(time: GameTime, modifier: Modifier = Modifier) {
             AnalogClock(
                 hourOfDay = time.hourOfDay,
                 phase = time.phase,
-                modifier = Modifier.size(42.dp),
+                modifier = Modifier.size(clockSize),
             )
-            Column(modifier = Modifier.padding(start = 12.dp, top = 2.dp)) {
-                Box {
-                    // Invisible sizer: reserves the width of the widest phase name.
+            // Match the clock's height and centre the text within it, so the Phase
+            // + Day block is vertically centred against the clock regardless of how
+            // tall the two text lines are (the top padding is derived, not hardcoded).
+            Box(
+                modifier = Modifier
+                    .height(clockSize)
+                    .padding(start = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Column {
+                    Box {
+                        // Invisible sizer: reserves the width of the widest phase name.
+                        Text(
+                            text = LONGEST_PHASE_NAME,
+                            color = Color.Transparent,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = time.phase.displayName(),
+                            color = if (time.phase.isRushPhase()) {
+                                HudPalette.AccentFg
+                            } else {
+                                HudPalette.DefaultFg
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(shadow = TEXT_HALO),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                     Text(
-                        text = LONGEST_PHASE_NAME,
-                        color = Color.Transparent,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Text(
-                        text = time.phase.displayName(),
-                        color = if (time.phase.isRushPhase()) {
-                            HudPalette.AccentFg
-                        } else {
-                            HudPalette.DefaultFg
-                        },
-                        style = MaterialTheme.typography.labelLarge.copy(shadow = TEXT_HALO),
-                        maxLines = 1,
-                        softWrap = false,
+                        text = "Day ${time.day}",
+                        color = HudPalette.DiminishedFg,
+                        fontWeight = FontWeight.Normal,
+                        style = MaterialTheme.typography.labelSmall.copy(shadow = TEXT_HALO),
                     )
                 }
-                Text(
-                    text = "Day ${time.day}",
-                    color = HudPalette.DiminishedFg,
-                    fontWeight = FontWeight.Normal,
-                    style = MaterialTheme.typography.labelSmall.copy(shadow = TEXT_HALO),
-                )
             }
         }
     }
