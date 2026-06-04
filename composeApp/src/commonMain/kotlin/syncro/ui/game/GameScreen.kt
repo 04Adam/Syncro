@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -26,6 +28,7 @@ import syncro.app.util.GameLogger
 import syncro.domain.city.City
 import syncro.domain.city.TilePos
 import syncro.domain.city.TileType
+import syncro.ui.hud.HUDLayer
 
 private const val SCROLL_ZOOM_SPEED = 0.1f
 
@@ -164,6 +167,12 @@ fun GameScreen(viewModel: GameViewModel) {
         }
 
         VignetteLayer()
+
+        // HUD overlay
+        HUDLayer(
+            viewModel = viewModel,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 

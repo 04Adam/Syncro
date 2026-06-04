@@ -14,6 +14,7 @@ out/
 # IntelliJ / Android Studio
 .idea/
 *.iml
+.kotlin/
 
 # Kotlin
 *.class
