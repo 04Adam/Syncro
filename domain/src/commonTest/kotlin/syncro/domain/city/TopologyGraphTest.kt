@@ -222,19 +222,34 @@ class TopologyGraphTest {
     // ── US2 tests (FR-006, FR-007, SC-002, SC-005) ───────────────────────────
     // These tests are written first and must FAIL before T013–T017 are implemented.
 
-    // FR-006: exitMap has exactly 2 cells per entrance tile per building
+    // FR-006: exitMap has exactly 2 cells per entrance tile per building, except for entrance
+    // tiles on dead-end spurs where the forward-facing edge contributes no exit cell (suppressed
+    // so vehicles never depart toward an unreachable dead-end input node).
 
     @Test
     fun exitMapSizeIsTwiceEntranceTileCountPerBuilding() {
+        // Precompute tile → road-lane edge ids for O(1) lookup per entrance tile.
+        val edgesByTile = buildMap<TilePos, MutableSet<EdgeId>> {
+            for ((cellPos, loc) in topology.cellPosIndex) {
+                getOrPut(loc.tilePos) { mutableSetOf() }.add(cellPos.edgeId)
+            }
+        }
         for ((id, building) in city.buildings) {
             val exitCells = assertNotNull(
                 topology.exitMap[id],
                 "Building ${id.value} has no entry in exitMap",
             )
+            // Forward edges whose destination is a dead-end contribute no exit cell.
+            val expected = building.entrances.sumOf { entranceTile ->
+                edgesByTile[entranceTile]?.count { eid ->
+                    val edge = topology.edges[eid]!!
+                    city.tiles[topology.nodes[edge.to]!!.intersectionId.tilePos] !is TileType.DeadEnd
+                } ?: 0
+            }
             assertEquals(
-                2 * building.entrances.size,
+                expected,
                 exitCells.size,
-                "Building ${id.value}: exitMap must have 2×${building.entrances.size} cells",
+                "Building ${id.value}: exitMap size mismatch (expected $expected)",
             )
         }
     }

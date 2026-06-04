@@ -257,6 +257,10 @@ internal class TopologyBuilder(
                     isIntersectionPath = false,
                 )
 
+                // Exit cells toward a dead-end input node are suppressed: shortestPath from
+                // that node returns null for every cross-city destination (no outgoing edges).
+                val isDeadEndEdge = tiles[trace.endPos] is TileType.DeadEnd
+
                 // Populate cellPosIndex (T015) and building entrance/exit maps (T016)
                 var globalCell = 0
                 for ((tilePos, cellsInTile) in trace.segments) {
@@ -276,7 +280,7 @@ internal class TopologyBuilder(
                                 "Entrance and exit cells coincide for $bid at $tilePos on $eid (index=$index, cellsInTile=$cellsInTile)"
                             }
                             entranceMap[entranceCell] = bid
-                            exitMap.getOrPut(bid) { mutableListOf() }.add(exitCell)
+                            if (!isDeadEndEdge) exitMap.getOrPut(bid) { mutableListOf() }.add(exitCell)
                         }
                     }
                     globalCell += cellsInTile
