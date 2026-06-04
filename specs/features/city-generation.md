@@ -564,6 +564,112 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   5. `bfsConnected(tiles)` — return `null` if false.
   6. Return `City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)`.
 
+**Implementation notes — bugs found post-implementation**
+
+Three structural bugs cause `verifyArmConsistency` to reject every attempt across all 50 retries,
+producing the `IllegalStateException` at startup.
+
+---
+
+**Bug 1 — Pass 2 loop never executes (primary cause)**
+
+Pass 1 places 5 `IntersectionX` tiles: centre + the four corridor endpoints (hLeft, hRight,
+vTop, vBot). The Pass 2 loop condition is:
+
+```kotlin
+while (tiles.values.count { it.isIntersectionTile() } < config.initialMinIntersections)
+```
+
+With `initialMinIntersections = 3` (the default), this evaluates to `5 < 3 = false`
+immediately. Pass 2 never runs. The 4 growth hooks from Pass 1 are returned but never
+processed, so no arms are ever extended from the endpoints.
+
+---
+
+**Bug 2 — Endpoint tiles are IntersectionX with 3 dangling arms each (primary cause)**
+
+Each corridor endpoint (hLeft, hRight, vTop, vBot) is placed as `IntersectionX`. The
+`connectedArms()` rule for `IntersectionX` declares all four directions `{N, S, E, W}`.
+Structurally, however, each endpoint only has one connected arm — the one facing inward toward
+centre through the corridor.
+
+For example, `hLeft`:
+- E arm: connected via `StraightH` tiles to centre ✓
+- W arm: registered as a `GrowthHook` but never extended (Pass 2 skipped due to Bug 1) ✗
+- N arm: not even registered as a hook; traces to empty space ✗
+- S arm: not even registered as a hook; traces to empty space ✗
+
+This is 3 dangling arms on each of 4 endpoints = 12 dangling arms in total.
+`verifyArmConsistency` catches every one of them. `tryGenerate` returns `null` on every
+attempt, exhausting all 50 retries and crashing.
+
+---
+
+**Bug 3 — Pass 2 terminal augmentation creates trailing dangling arms (secondary; affects
+higher configs)**
+
+Even if `initialMinIntersections` were raised above 5 so Pass 2 runs, it would still fail.
+When Pass 2 places a terminal, it augments the declared arms to at least 3:
+
+```kotlin
+val terminalArms: Set<CardinalDir> = if (naturalArms.size >= 3) naturalArms
+    else CardinalDir.entries.toSet() - h.dir   // 3 arms: back + 2 perpendiculars
+```
+
+The two perpendicular arms become new `GrowthHook`s and are declared in the tile type (as
+`IntersectionT`). When the loop terminates as soon as the intersection count is met, the
+last-placed terminal always has 2 declared arms pointing at empty space. `verifyArmConsistency`
+catches those too.
+
+---
+
+**Root cause summary**
+
+The three bugs share one underlying assumption that turned out to be wrong: the algorithm
+treats `IntersectionX` as the *intent* (will eventually be extended in all four directions)
+rather than a statement of *current connectivity*. The validation gate (`verifyArmConsistency`)
+correctly enforces current connectivity, so the two are always in conflict unless every
+declared arm is backed by an actual road tile at placement time.
+
+---
+
+**Resolution direction — decided, pending rebase**
+
+Three approaches were considered (threshold bump + hook exhaustion; defer placement until
+connectivity exists; relax validation to accept frontier arms). All require either changing the
+validation contract or fundamentally restructuring when tiles are placed.
+
+The chosen direction avoids restructuring the two-pass algorithm by making open-ended
+road tiles a **first-class tile type**:
+
+1. **Introduce `DeadEndN/S/E/W` tile types** (or a single `DeadEnd(openDir)` variant) as
+   mainstream simulation tiles. A dead-end tile has exactly one open arm and two `TopologyNode`
+   instances at its open end. This makes it valid from the topology and simulation perspective —
+   vehicles can stop at dead ends and dead-end roads are traversable.
+
+   Dead ends serve two gameplay roles:
+   - Endings of small residential streets leading into housing estates.
+   - Arterial road tips that mark the directions in which the city will grow next night.
+
+2. **Add an arm-stripping pass** after Pass 2 completes. Before `verifyArmConsistency` runs, the
+   generator sweeps all tiles and demotes any intersection arm that doesn't trace to a road tile:
+   - `IntersectionX` with one unbacked arm → `IntersectionT`
+   - `IntersectionT` with one unbacked arm → `StraightH`/`StraightV` or a dead-end
+   - `StraightH`/`StraightV` with one unbacked arm → `DeadEnd`
+
+   After stripping, every declared arm that is not backed by a neighbour becomes a `DeadEnd`
+   tile, which is a valid tile — so `verifyArmConsistency` passes structurally.
+
+3. The generator **strongly prefers not to produce dead ends**: the arm-stripping pass is a
+   cleanup step, not a design goal. The quadrant-weighted frontier loop should still extend from
+   every hook when possible. Dead ends appear only where geometry forced an arm to remain open
+   (Pass 1 endpoints, last terminal of each growth iteration).
+
+This approach keeps the two-pass algorithm intact and keeps `verifyArmConsistency` strict (all
+declared arms must trace to a tile — dead-ends included). The branch will be rebased on top of
+the dead-end tile type addition before Stage 2 is re-implemented; the spec will be fully
+rewritten at that point.
+
 ---
 
 ### Stage 3 — Nightly evolution: additive growth + tile promotions `[domain]`
