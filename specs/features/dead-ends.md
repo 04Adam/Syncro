@@ -2,7 +2,7 @@
 
 **Branch**: `feat/dead-ends`
 **Created**: 2026-06-04
-**Status**: In progress
+**Status**: Complete — all PRs implemented, pending graduation to `core_architecture.md`
 **Scope**: New `TileType` variant + topology integration + rendering wire-up + one cul-de-sac example in `HardCodedCityGenerator`. Touches `domain/` (primary) and `composeApp/` (rendering).
 
 ---
@@ -20,7 +20,7 @@ PR 1 [domain]  ──► PR 2 [app]
 |---|---|---|---|
 | PR 1 | `[domain]` | Tile type, topology, generator | ✅ Implemented |
 | PR 2 | `[app]` | Validation guards for non-controllable intersections | ✅ Implemented |
-| PR 3 | `[ui]` | Dead-end visual rendering | ⬜ Pending |
+| PR 3 | `[ui]` | Dead-end visual rendering | ✅ Implemented |
 
 ### PR 1 — `[domain]` Tile type, topology, generator
 
