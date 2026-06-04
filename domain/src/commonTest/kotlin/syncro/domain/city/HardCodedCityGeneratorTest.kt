@@ -171,6 +171,16 @@ class HardCodedCityGeneratorTest {
         assertEquals(50, innerArcEdge.cellCount, "Inner-arc turn edge must have 50 cells (9×3 + 2 + 7×3)")
     }
 
+    // T9 — generate() is deterministic across calls
+
+    @Test
+    fun generateIsDeterministic() {
+        val c1 = HardCodedCityGenerator().generate()
+        val c2 = HardCodedCityGenerator().generate()
+        assertEquals(c1.tiles, c2.tiles, "tiles must be identical across calls")
+        assertEquals(c1.buildings, c2.buildings, "buildings must be identical across calls")
+    }
+
     @Test
     fun everyBuildingHasNonEmptyOccupiedTiles() {
         for ((id, building) in city.buildings) {

@@ -299,9 +299,15 @@ All tests run via `./gradlew :domain:check` unless noted.
 
 ```kotlin
 // Given a city with a single dead-end tile DeadEnd(closedSide = E) at (5, 5),
-// with a StraightH road at (4, 5) connecting to an IntersectionT(E) at (3, 5):
+// with a StraightH road at (4, 5) connecting to an IntersectionX at (3, 5):
+//
+// Note: the intersection at (3,5) must have an E arm to trace east to the dead-end.
+// IntersectionT(W) (opens N/S/E) also works as a minimal variant.
 val city = City.create(tiles = mapOf(
-    TilePos(3, 5) to TileType.IntersectionT(CardinalDir.E),   // opens N/S/W
+    TilePos(0, 5) to TileType.IntersectionT(CardinalDir.W),   // opens N/S/E; far anchor for T4
+    TilePos(1, 5) to TileType.StraightH,
+    TilePos(2, 5) to TileType.StraightH,
+    TilePos(3, 5) to TileType.IntersectionX,                  // main intersection
     TilePos(4, 5) to TileType.StraightH,
     TilePos(5, 5) to TileType.DeadEnd(CardinalDir.E),
 ), buildings = emptyMap(), day = 1)
@@ -323,7 +329,7 @@ val building = Building(BuildingId("b_test"), BuildingType.Residential,
     entrances = listOf(TilePos(4, 5)), occupiedTiles = setOf(TilePos(4, 4)))
 val city = City.create(tiles = ..., buildings = mapOf(BuildingId("b_test") to building), day = 1)
 
-// The forward edge runs from IntersectionT(3,5) → DeadEnd(5,5).
+// The forward edge runs from IntersectionX(3,5) → DeadEnd(5,5).
 // No exit cells for b_test on this edge.
 val forwardEdge = city.topology.edges.values.single { edge ->
     !edge.isIntersectionPath &&
@@ -332,7 +338,7 @@ val forwardEdge = city.topology.edges.values.single { edge ->
 val exitCells = city.topology.exitMap[BuildingId("b_test")] ?: emptyList()
 assert(exitCells.none { it.edgeId == forwardEdge.id })
 
-// The backward edge runs from DeadEnd(5,5) → IntersectionT(3,5).
+// The backward edge runs from DeadEnd(5,5) → IntersectionX(3,5).
 // Exit cells for b_test DO exist on this edge.
 val backwardEdge = city.topology.edges.values.single { edge ->
     !edge.isIntersectionPath &&
@@ -353,8 +359,12 @@ assert(entranceCells.any { it.edgeId == backwardEdge.id })
 ### T4 — shortestPath from backward-edge exit cell succeeds
 
 ```kotlin
-// A second building far across the city provides a reachable destination.
-// shortestPath from the backward-edge exit cell must return a non-null result.
+// Using the same city as T2 plus a second building on the westward road.
+// b_far has its entrance at TilePos(1, 5), reachable via IntersectionX(3,5) → westward road.
+val bFar = Building(BuildingId("b_far"), BuildingType.Residential,
+    entrances = listOf(TilePos(1, 5)), occupiedTiles = setOf(TilePos(1, 4)))
+// (city constructed with both b_test and b_far in the buildings map)
+
 val exitCell = exitCells.first { it.edgeId == backwardEdge.id }
 val destinations = city.topology.buildingEntrancesMap[BuildingId("b_far")] ?: emptyList()
 assert(city.topology.shortestPath(exitCell, destinations) != null)
