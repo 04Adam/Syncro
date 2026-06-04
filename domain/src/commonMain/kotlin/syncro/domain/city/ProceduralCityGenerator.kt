@@ -21,9 +21,9 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         val tiles = mutableMapOf<TilePos, TileType>()
         val centre = TilePos(0, 0)
 
-        val hooks = pass1(random, tiles, centre)
+        val initialHooks = pass1(random, tiles, centre)
+        val remainingHooks = pass2(random, tiles, centre, initialHooks) ?: return null
 
-        // Pass 2 (frontier extension): TODO S2-4
         // Block detection: TODO S2-5
         // Building placement: TODO S2-6
         // Validation and City.create(): TODO S2-7
@@ -63,6 +63,80 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             GrowthHook(vTop,   CardinalDir.N),
             GrowthHook(vBot,   CardinalDir.S),
         )
+    }
+
+    // Extends the city from growth hooks until initialMinIntersections is reached.
+    // Returns remaining hooks for Stage 3, or null if frontier exhausts before the target.
+    private fun pass2(
+        random: Random,
+        tiles: MutableMap<TilePos, TileType>,
+        centre: TilePos,
+        initialHooks: List<GrowthHook>,
+    ): List<GrowthHook>? {
+        val frontier = initialHooks.toMutableList()
+
+        while (tiles.values.count { it.isIntersectionTile() } < config.initialMinIntersections) {
+            if (frontier.isEmpty()) return null
+
+            // Pick a hook from the least-populated quadrant (random tiebreak)
+            val counts = intersectionsPerQuadrant(tiles, centre)
+            val minCount = counts.min()
+            val candidates = frontier.filter { counts[quadrant(it.pos, centre)] == minCount }
+            val h = candidates[random.nextInt(candidates.size)]
+            frontier.remove(h)
+
+            val L = 2 + random.nextInt(3)
+            val terminal = stepN(h.pos, h.dir, L + 1)
+
+            // Skip if terminal or any intermediate tile is already occupied
+            if (terminal in tiles) continue
+            if ((1..L).any { stepN(h.pos, h.dir, it) in tiles }) continue
+
+            // Place L straight tiles between h.pos and terminal
+            val segType = inferTileType(setOf(h.dir.opposite(), h.dir))
+            for (i in 1..L) tiles[stepN(h.pos, h.dir, i)] = segType
+
+            // Determine terminal's connected arms from existing neighbours
+            val naturalArms = mutableSetOf(h.dir.opposite())
+            for (d in CardinalDir.entries) {
+                if (d != h.dir.opposite() && terminal.step(d) in tiles) naturalArms += d
+            }
+            // Augment to at least 3 arms (IntersectionT minimum); missing arm is the growth dir
+            val terminalArms: Set<CardinalDir> = if (naturalArms.size >= 3) naturalArms
+                else CardinalDir.entries.toSet() - h.dir
+
+            tiles[terminal] = inferTileType(terminalArms)
+
+            // Arms declared by the intersection but not yet road-connected become new hooks
+            val openArms = terminalArms - naturalArms
+            frontier += openArms.map { GrowthHook(terminal, it) }
+        }
+
+        return frontier
+    }
+
+    // ── Quadrant helpers ───────────────────────────────────────────────
+
+    // 0=NW, 1=NE, 2=SW, 3=SE relative to centre
+    private fun quadrant(pos: TilePos, centre: TilePos): Int = when {
+        pos.col <= centre.col && pos.row <= centre.row -> 0
+        pos.col > centre.col  && pos.row <= centre.row -> 1
+        pos.col <= centre.col                          -> 2
+        else                                           -> 3
+    }
+
+    private fun intersectionsPerQuadrant(tiles: Map<TilePos, TileType>, centre: TilePos): IntArray {
+        val counts = IntArray(4)
+        for ((pos, type) in tiles) {
+            if (type.isIntersectionTile()) counts[quadrant(pos, centre)]++
+        }
+        return counts
+    }
+
+    private fun stepN(pos: TilePos, dir: CardinalDir, n: Int): TilePos {
+        var p = pos
+        repeat(n) { p = p.step(dir) }
+        return p
     }
 
     private fun bfsConnected(tiles: Map<TilePos, TileType>): Boolean {
