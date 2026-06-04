@@ -14,6 +14,8 @@ sealed interface TileType {
     data object IntersectionX : TileType
     data class IntersectionT(val missingArm: CardinalDir) : TileType
     data object Roundabout : TileType
+    // closedSide names the direction of the closed wall; open arm = closedSide.opposite()
+    data class DeadEnd(val closedSide: CardinalDir) : TileType
     data object BuildingPart : TileType  // visual only; no topology contribution
     data object Empty : TileType
     // TODO: river and other non-road blocked tiles
@@ -43,7 +45,8 @@ fun CardinalDir.rotate90CCW(): CardinalDir = when (this) {
 fun TileType.isIntersectionTile(): Boolean = when (this) {
     is TileType.IntersectionT,
     TileType.IntersectionX,
-    TileType.Roundabout -> true
+    TileType.Roundabout,
+    is TileType.DeadEnd -> true
     TileType.TurnNE,
     TileType.TurnNW,
     TileType.TurnSE,
@@ -64,6 +67,7 @@ fun TileType.isRoadTile(): Boolean = when (this) {
     is TileType.IntersectionT,
     TileType.IntersectionX,
     TileType.Roundabout,
+    is TileType.DeadEnd,
     TileType.BuildingPart,
     TileType.Empty -> false
 }
@@ -73,7 +77,13 @@ fun TileType.connectedArms(): Set<CardinalDir> = when (this) {
     is TileType.IntersectionT -> CardinalDir.entries.filter { it != missingArm }.toSet()
     TileType.IntersectionX,
     TileType.Roundabout -> setOf(CardinalDir.N, CardinalDir.S, CardinalDir.E, CardinalDir.W)
+    is TileType.DeadEnd -> setOf(closedSide.opposite())
     else -> emptySet()
+}
+
+fun TileType.isControllableIntersection(): Boolean = when (this) {
+    TileType.IntersectionX, is TileType.IntersectionT -> true
+    else -> false
 }
 
 // Exit direction for a road tile given the arm the vehicle entered from.

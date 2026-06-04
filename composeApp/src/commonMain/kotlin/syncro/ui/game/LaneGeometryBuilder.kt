@@ -108,6 +108,7 @@ object LaneGeometryBuilder {
         TileType.StraightH, TileType.StraightV -> straightTileSegment(tilePos, entryArm)
         TileType.TurnNE, TileType.TurnNW, TileType.TurnSE, TileType.TurnSW ->
             turnTileSegment(tilePos, tile, entryArm, cellsInTile)
+        is TileType.DeadEnd -> straightTileSegment(tilePos, entryArm)
         else -> error("tileLaneSegment requires a road tile, got $tile at $tilePos")
     }
 

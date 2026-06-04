@@ -26,6 +26,7 @@ fun DrawScope.drawTile(type: TileType, topLeft: Offset, tilePx: Float, alpha: Fl
         TileType.IntersectionX -> drawIntersectionX(topLeft, tilePx, alpha)
         is TileType.IntersectionT -> drawIntersectionT(topLeft, tilePx, type.missingArm, alpha)
         TileType.Roundabout -> drawRoundabout(topLeft, tilePx, alpha)
+        is TileType.DeadEnd -> drawDeadEnd(topLeft, tilePx, type.closedSide, alpha)
         TileType.BuildingPart, TileType.Empty -> Unit
     }
 }
@@ -52,6 +53,73 @@ fun DrawScope.drawStraightV(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PA
         size = Size(bandW, tilePx + 1f),
         alpha = alpha,
     )
+}
+
+fun DrawScope.drawDeadEnd(topLeft: Offset, tilePx: Float, closedSide: CardinalDir, alpha: Float) {
+    val cr = 14f   // corner radius on the closed edge only
+    val bandW = tilePx * 0.55f
+    val path = Path()
+    when (closedSide) {
+        CardinalDir.E -> {
+            // Horizontal band; right two corners rounded, left two sharp.
+            val left  = topLeft.x
+            val right = topLeft.x + tilePx
+            val top   = topLeft.y + (tilePx - bandW) / 2f
+            val bot   = top + bandW
+            path.moveTo(left, top)
+            path.lineTo(right - cr, top)
+            path.quadraticTo(right, top, right, top + cr)
+            path.lineTo(right, bot - cr)
+            path.quadraticTo(right, bot, right - cr, bot)
+            path.lineTo(left, bot)
+            path.close()
+        }
+        CardinalDir.W -> {
+            // Horizontal band; left two corners rounded, right two sharp.
+            val left  = topLeft.x
+            val right = topLeft.x + tilePx
+            val top   = topLeft.y + (tilePx - bandW) / 2f
+            val bot   = top + bandW
+            path.moveTo(left + cr, top)
+            path.lineTo(right, top)
+            path.lineTo(right, bot)
+            path.lineTo(left + cr, bot)
+            path.quadraticTo(left, bot, left, bot - cr)
+            path.lineTo(left, top + cr)
+            path.quadraticTo(left, top, left + cr, top)
+            path.close()
+        }
+        CardinalDir.S -> {
+            // Vertical band; bottom two corners rounded, top two sharp.
+            val left  = topLeft.x + (tilePx - bandW) / 2f
+            val right = left + bandW
+            val top   = topLeft.y
+            val bot   = topLeft.y + tilePx
+            path.moveTo(left, top)
+            path.lineTo(right, top)
+            path.lineTo(right, bot - cr)
+            path.quadraticTo(right, bot, right - cr, bot)
+            path.lineTo(left + cr, bot)
+            path.quadraticTo(left, bot, left, bot - cr)
+            path.lineTo(left, top)
+            path.close()
+        }
+        CardinalDir.N -> {
+            // Vertical band; top two corners rounded, bottom two sharp.
+            val left  = topLeft.x + (tilePx - bandW) / 2f
+            val right = left + bandW
+            val top   = topLeft.y
+            val bot   = topLeft.y + tilePx
+            path.moveTo(left, bot)
+            path.lineTo(left, top + cr)
+            path.quadraticTo(left, top, left + cr, top)
+            path.lineTo(right - cr, top)
+            path.quadraticTo(right, top, right, top + cr)
+            path.lineTo(right, bot)
+            path.close()
+        }
+    }
+    drawPath(path, CityPalette.RoadSurface, alpha = alpha)
 }
 
 fun DrawScope.drawTurnNE(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_PARAMETER") alpha: Float) {

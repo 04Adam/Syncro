@@ -89,9 +89,11 @@ class SplitProviderTest {
                 cycleLength = config.defaultCycleLengthTicks,
             )
         }
-        val signalOutput = intersections.mapValues { (_, inter) ->
-            SignalOutput(inter.phases[0], inter.phases.getOrNull(1), Int.MAX_VALUE)
-        }
+        val signalOutput = intersections
+            .filterValues { inter -> inter.phases.isNotEmpty() }
+            .mapValues { (_, inter) ->
+                SignalOutput(inter.phases[0], inter.phases.getOrNull(1), Int.MAX_VALUE)
+            }
         val phaseState = intersections.mapValues { (iid, _) ->
             phaseStateOverrides[iid] ?: PhaseSchedulerState(0f)
         }
