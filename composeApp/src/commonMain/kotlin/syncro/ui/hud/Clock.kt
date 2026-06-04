@@ -218,7 +218,7 @@ private fun AnalogClock(
 
         // Flickering flames over the active rush window.
         if (activeWindow != null) {
-            drawRushFire(center, radius, activeWindow, flicker)
+            drawRushFireSubtle(center, radius, activeWindow, flicker)
         }
     }
 }
@@ -277,6 +277,40 @@ private fun DrawScope.drawRushFire(
             drawCircle(
                 color = color.copy(alpha = 1f - 0.45f * f),
                 radius = radius * (0.095f - 0.07f * f),
+                center = pos,
+            )
+        }
+    }
+}
+
+
+private fun DrawScope.drawRushFireSubtle(
+    center: Offset,
+    radius: Float,
+    window: ClosedFloatingPointRange<Float>,
+    t: Float,
+) {
+    val span = window.endInclusive - window.start
+    val emitters = (span * 3f).toInt().coerceAtLeast(4)
+    val baseR = radius * 0.84f
+    val twoPi = (2.0 * PI).toFloat()
+    val layers = HudPalette.Fire.size
+    for (i in 0..emitters) {
+        val hour = window.start + span * (i / emitters.toFloat())
+        val a = hourAngle(hour)
+        val outward = Offset(cos(a), sin(a))
+        val tangent = Offset(-outward.y, outward.x)
+        val phaseOff = i * 1.3f
+        val wob = sin(t * twoPi + phaseOff)
+        val sway = sin(t * twoPi * 1.6f + phaseOff)
+        val flameH = radius * (0.16f + 0.12f * (0.5f + 0.5f * wob))
+        val base = center + outward * baseR
+        for (j in 0 until layers) {
+            val f = j / (layers - 1f)
+            val pos = base + outward * (flameH * f) + tangent * (sway * radius * 0.05f * f)
+            drawCircle(
+                color = HudPalette.Fire[j].copy(alpha = 1f - 0.1f * f),
+                radius = radius * (0.095f - 0.06f * f),
                 center = pos,
             )
         }
