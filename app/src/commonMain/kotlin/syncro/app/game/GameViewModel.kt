@@ -133,7 +133,7 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         savedAt = 0L,
         intersectionControl = intersections.mapValues {
             IntersectionControl(
-                signalTier = SignalTier.TrafficCamera,
+                signalTier = SignalTier.ManualControl(),
                 automations = emptySet(),
                 cycleLength = config.defaultCycleLengthTicks,
             )
