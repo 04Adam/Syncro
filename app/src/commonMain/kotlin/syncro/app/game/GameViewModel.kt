@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.update
 import syncro.domain.city.CityGenerator
 import syncro.domain.city.isControllableIntersection
 import syncro.domain.metrics.PerformanceSnapshot
@@ -57,47 +57,17 @@ class GameViewModel(
 
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
 
-    init {
-        scope.launch {
-            for (action in actions) {
-                val session = _renderFrame.value.nextSnapshot
-                when (action) {
-                    is PlayerAction.UpgradeSignalTier -> {
-                        if (session.city.tiles[action.intersectionId.tilePos]?.isControllableIntersection() != true) {
-                            _feedback.emit(UserFeedback.ValidationError("Intersection does not support signal control"))
-                            continue
-                        }
-                    }
-                    is PlayerAction.AddAutomation -> {
-                        if (session.city.tiles[action.intersectionId.tilePos]?.isControllableIntersection() != true) {
-                            _feedback.emit(UserFeedback.ValidationError("Intersection does not support automation modules"))
-                            continue
-                        }
-                    }
-                    is PlayerAction.SetPhaseDuration -> {
-                        if (session.city.tiles[action.intersectionId.tilePos]?.isControllableIntersection() != true) {
-                            _feedback.emit(UserFeedback.ValidationError("Intersection does not support phase configuration"))
-                            continue
-                        }
-                    }
-                    is PlayerAction.DrawGreenway -> {
-                        val nonControllable = action.intersections.firstOrNull { id ->
-                            session.city.tiles[id.tilePos]?.isControllableIntersection() != true
-                        }
-                        if (nonControllable != null) {
-                            _feedback.emit(UserFeedback.ValidationError("Greenway path includes an intersection that does not support signal coordination"))
-                            continue
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-        }
-    }
-
     fun dispatch(action: PlayerAction) {
+        // Apply eagerly to renderFrame so the UI responds before the next game-loop tick.
+        _renderFrame.update { frame ->
+            val updated = applyPlayerAction(action, frame.nextSnapshot)
+            if (updated !== frame.nextSnapshot) frame.copy(nextSnapshot = updated) else frame
+        }
+        // Enqueue so the game loop also applies it to its authoritative session.
         actions.trySend(action)
     }
+
+    internal fun tryReceiveAction(): PlayerAction? = actions.tryReceive().getOrNull()
 
     internal fun onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long) {
         val prev = _renderFrame.value.nextSnapshot
@@ -168,7 +138,7 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         savedAt = 0L,
         intersectionControl = signalledIntersections.mapValues {
             IntersectionControl(
-                signalTier = SignalTier.TrafficCamera,
+                signalTier = SignalTier.ManualControl(),
                 automations = emptySet(),
                 cycleLength = config.defaultCycleLengthTicks,
             )

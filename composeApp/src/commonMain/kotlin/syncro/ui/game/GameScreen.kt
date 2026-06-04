@@ -1,6 +1,7 @@
 package syncro.ui.game
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,8 +27,10 @@ import androidx.compose.ui.unit.dp
 import syncro.app.game.GameViewModel
 import syncro.app.util.GameLogger
 import syncro.domain.city.City
+import syncro.domain.city.IntersectionId
 import syncro.domain.city.TilePos
 import syncro.domain.city.TileType
+import syncro.domain.simulation.PlayerAction
 import syncro.ui.hud.HUDLayer
 
 private const val SCROLL_ZOOM_SPEED = 0.1f
@@ -115,6 +118,21 @@ fun GameScreen(viewModel: GameViewModel) {
                         val newOffsetY = centroid.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom + pan.y
                         viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
                             .clamp(canvasSize, cityTileBounds, tileSizePx)
+                    }
+                }
+                .pointerInput(viewportState, city) {
+                    detectTapGestures { screenPos ->
+                        val vp = viewportState.value
+                        if (vp.scale <= 0f) return@detectTapGestures
+                        val worldX = (screenPos.x - vp.offsetX) / vp.scale
+                        val worldY = (screenPos.y - vp.offsetY) / vp.scale
+                        val tilePos = TilePos(
+                            col = (worldX / tileSizePx).toInt(),
+                            row = (worldY / tileSizePx).toInt(),
+                        )
+                        if (city.topology.intersections.containsKey(IntersectionId(tilePos))) {
+                            viewModel.dispatch(PlayerAction.AdvancePhase(IntersectionId(tilePos)))
+                        }
                     }
                 },
         ) {
