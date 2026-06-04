@@ -16,6 +16,12 @@ PR 1 [domain]  ──► PR 2 [app]
                 └► PR 3 [ui]
 ```
 
+| PR | Layer | Title | Status |
+|---|---|---|---|
+| PR 1 | `[domain]` | Tile type, topology, generator | ✅ Implemented |
+| PR 2 | `[app]` | Validation guards for non-controllable intersections | ✅ Implemented |
+| PR 3 | `[ui]` | Dead-end visual rendering | ⬜ Pending |
+
 ### PR 1 — `[domain]` Tile type, topology, generator
 
 **Modules touched**: `domain/` only.

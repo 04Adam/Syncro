@@ -2,7 +2,6 @@ package syncro.app.game
 
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +11,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import syncro.domain.city.CityGenerator
+import syncro.domain.city.isControllableIntersection
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
@@ -58,9 +58,39 @@ class GameViewModel(
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
 
     init {
-        scope.launch(Dispatchers.Default) {
+        scope.launch {
             for (action in actions) {
-                // stub: action processing implemented in future branches
+                val session = _renderFrame.value.nextSnapshot
+                when (action) {
+                    is PlayerAction.UpgradeSignalTier -> {
+                        if (session.city.tiles[action.intersectionId.tilePos]?.isControllableIntersection() != true) {
+                            _feedback.emit(UserFeedback.ValidationError("Intersection does not support signal control"))
+                            continue
+                        }
+                    }
+                    is PlayerAction.AddAutomation -> {
+                        if (session.city.tiles[action.intersectionId.tilePos]?.isControllableIntersection() != true) {
+                            _feedback.emit(UserFeedback.ValidationError("Intersection does not support automation modules"))
+                            continue
+                        }
+                    }
+                    is PlayerAction.SetPhaseDuration -> {
+                        if (session.city.tiles[action.intersectionId.tilePos]?.isControllableIntersection() != true) {
+                            _feedback.emit(UserFeedback.ValidationError("Intersection does not support phase configuration"))
+                            continue
+                        }
+                    }
+                    is PlayerAction.DrawGreenway -> {
+                        val nonControllable = action.intersections.firstOrNull { id ->
+                            session.city.tiles[id.tilePos]?.isControllableIntersection() != true
+                        }
+                        if (nonControllable != null) {
+                            _feedback.emit(UserFeedback.ValidationError("Greenway path includes an intersection that does not support signal coordination"))
+                            continue
+                        }
+                    }
+                    else -> Unit
+                }
             }
         }
     }
@@ -113,7 +143,11 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         phase = DayPhase.MORNING_RUSH,
     )
     val city = cityGenerator.generate()
-    val intersections = city.topology.intersections
+    // Dead-end intersections have no phases and no signal control concepts.
+    // Exclude them from all three signal maps so the phase scheduler never tries
+    // to advance a zero-phase intersection.
+    val signalledIntersections = city.topology.intersections
+        .filter { (_, intersection) -> intersection.phases.isNotEmpty() }
     return SessionState(
         city = city,
         vehicles = emptyList(),
@@ -132,21 +166,21 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         randomSeed = 42L,
         totalPenaltyTicks = 0,
         savedAt = 0L,
-        intersectionControl = intersections.mapValues {
+        intersectionControl = signalledIntersections.mapValues {
             IntersectionControl(
                 signalTier = SignalTier.TrafficCamera,
                 automations = emptySet(),
                 cycleLength = config.defaultCycleLengthTicks,
             )
         },
-        signalOutput = intersections.mapValues { (_, intersection) ->
+        signalOutput = signalledIntersections.mapValues { (_, intersection) ->
             SignalOutput(
                 currentPhase = intersection.phases[0],
                 nextPhase = intersection.phases.getOrNull(1),
                 nextPhaseIn = Int.MAX_VALUE,
             )
         },
-        phaseSchedulerState = intersections.mapValues {
+        phaseSchedulerState = signalledIntersections.mapValues {
             PhaseSchedulerState(cyclePhase = 0f)
         },
     )
