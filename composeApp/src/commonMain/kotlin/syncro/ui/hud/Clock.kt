@@ -72,7 +72,7 @@ fun Clock(viewModel: GameViewModel, modifier: Modifier = Modifier) {
 /** Stateless rendering of the clock for a given [GameTime]. */
 @Composable
 fun Clock(time: GameTime, modifier: Modifier = Modifier) {
-    val clockSize = 42.dp
+    val clockSize = 38.dp
     MaterialTheme(typography = rememberHudTypography()) {
         Row(
             modifier = modifier
@@ -164,7 +164,7 @@ private fun AnalogClock(
             color = HudPalette.ClockRim,
             radius = radius,
             center = center,
-            style = Stroke(width = radius * 0.05f),
+            style = Stroke(width = radius * 0.08f),
         )
 
         // Rush-hour arcs: a continuous orange line along the rim connecting the
@@ -186,13 +186,14 @@ private fun AnalogClock(
                 useCenter = false,
                 topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
                 size = Size(arcRadius * 2f, arcRadius * 2f),
-                style = Stroke(width = radius * 0.09f, cap = StrokeCap.Round),
+                style = Stroke(width = radius * 0.09f),
             )
         }
 
         // Hour notches: 12, 3, 6, 9 are major; the rest minor.
         for (i in 0 until 12) {
-            val major = i % 3 == 0
+            //val major = i % 3 == 0
+            val major = true
             val a = hourAngle(i.toFloat())
             val outer = radius * 0.86f
             val inner = if (major) radius * 0.70f else radius * 0.78f
@@ -200,7 +201,7 @@ private fun AnalogClock(
                 color = HudPalette.ClockInk,
                 start = center + polar(a, inner),
                 end = center + polar(a, outer),
-                strokeWidth = if (major) radius * 0.055f else radius * 0.03f,
+                strokeWidth = if (major) radius * 0.07f else radius * 0.03f,
                 cap = StrokeCap.Round,
             )
         }
