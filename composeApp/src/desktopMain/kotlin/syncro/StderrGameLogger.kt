@@ -54,6 +54,9 @@ object StderrGameLogger : GameLogger {
             is GameLogEvent.VehiclesCreated ->
                 "${BOLD}FLEET ▲$RST  ${DIM}day ${event.day}$RST  ${GREEN}+${event.count} vehicles$RST"
 
+            is GameLogEvent.MetricsRecorded ->
+                "$DIM METR$RST  t${event.snapshot.time.tick}  cars=${event.snapshot.carCount}  vel=${"%.2f".format(event.snapshot.avgVelocity)}  queue=${"%.2f".format(event.snapshot.avgQueueLength)}"
+
             GameLogEvent.NoDealershipBuildingsWarning ->
                 "${YELLOW}${BOLD}WARN $RST  ${YELLOW}no dealership buildings$RST"
 
