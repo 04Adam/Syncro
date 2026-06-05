@@ -6,13 +6,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import syncro.domain.city.IntersectionId
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.GamePhase
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
-import syncro.domain.traffic.SignalOutput
-import syncro.domain.traffic.SignalTier
 
 class GameLoop(
     private val engine: SimulationEngine,
@@ -64,27 +61,3 @@ class GameLoop(
     }
 }
 
-internal fun applyPlayerAction(action: PlayerAction, state: SessionState): SessionState = when (action) {
-    is PlayerAction.AdvancePhase -> applyAdvancePhase(action.intersectionId, state)
-    else -> state
-}
-
-private fun applyAdvancePhase(intersectionId: IntersectionId, state: SessionState): SessionState {
-    val intersection = state.city.topology.intersections[intersectionId] ?: return state
-    val phases = intersection.phases
-    if (phases.size <= 1) return state
-    val control = state.intersectionControl[intersectionId] ?: return state
-    val tier = control.signalTier as? SignalTier.ManualControl ?: return state
-    val nextIdx = (tier.activePhaseIndex + 1) % phases.size
-    val newOutput = SignalOutput(
-        currentPhase = phases[nextIdx],
-        nextPhase = phases[(nextIdx + 1) % phases.size],
-        nextPhaseIn = Int.MAX_VALUE,
-    )
-    return state.copy(
-        intersectionControl = state.intersectionControl + (intersectionId to control.copy(
-            signalTier = tier.copy(activePhaseIndex = nextIdx),
-        )),
-        signalOutput = state.signalOutput + (intersectionId to newOutput),
-    )
-}
