@@ -30,7 +30,9 @@ import syncro.domain.city.City
 import syncro.domain.city.IntersectionId
 import syncro.domain.city.TilePos
 import syncro.domain.city.TileType
+import syncro.domain.city.isControllableIntersection
 import syncro.domain.simulation.PlayerAction
+import syncro.domain.traffic.SignalTier
 import syncro.ui.hud.HUDLayer
 
 private const val SCROLL_ZOOM_SPEED = 0.1f
@@ -130,8 +132,11 @@ fun GameScreen(viewModel: GameViewModel) {
                             col = (worldX / tileSizePx).toInt(),
                             row = (worldY / tileSizePx).toInt(),
                         )
-                        if (city.topology.intersections.containsKey(IntersectionId(tilePos))) {
-                            viewModel.dispatch(PlayerAction.AdvancePhase(IntersectionId(tilePos)))
+                        val intersectionId = IntersectionId(tilePos)
+                        val isManual = viewModel.renderFrame.value.nextSnapshot
+                            .intersectionControl[intersectionId]?.signalTier is SignalTier.ManualControl
+                        if (city.topology.intersections.containsKey(intersectionId) && isManual) {
+                            viewModel.dispatch(PlayerAction.AdvancePhase(intersectionId))
                         }
                     }
                 },
