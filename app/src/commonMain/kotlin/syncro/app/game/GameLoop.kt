@@ -8,6 +8,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.GamePhase
+import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
 
 class GameLoop(
@@ -38,6 +39,10 @@ class GameLoop(
                 val targetIntervalMs = 1000L / ticksPerSec
 
                 val tickStart = TimeSource.Monotonic.markNow()
+                while (true) {
+                    val action = viewModel.tryReceiveAction() ?: break
+                    session = applyPlayerAction(action, session)
+                }
                 session = engine.tick(session)
                 val currentTickNs = epoch.elapsedNow().inWholeNanoseconds
                 val tickIntervalNs = currentTickNs - prevTickNs
@@ -55,3 +60,4 @@ class GameLoop(
         const val NORMAL_TICKS_PER_SEC = 2
     }
 }
+
