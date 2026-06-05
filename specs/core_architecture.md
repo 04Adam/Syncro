@@ -629,6 +629,7 @@ data class SessionState(
     val inventory: UpgradeInventory,
     val performanceHistory: List<PerformanceSnapshot>,
     val config: BalanceConfig,
+    val isPaused: Boolean,           // source of truth for pause state; GamePhase.Paused is derived from this
     val randomSeed: Long,
     val totalPenaltyTicks: Int,
     val savedAt: Long,
@@ -647,7 +648,7 @@ data class GameState(
     val latestMetrics: PerformanceSnapshot,
     val metricsHistory: List<PerformanceSnapshot>,
     val score: ScoreSummary,
-    val phase: GamePhase,
+    val phase: GamePhase,   // derived from SessionState.isPaused and tour phase; never stored directly
 )
 
 sealed interface GamePhase {
@@ -873,7 +874,7 @@ class CapturingGameLogger : GameLogger {
 **Layer boundary**: `ui` → `app` (one-way event bus); defined in `domain` so both layers share the type without a circular dependency
 **Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
 
-**What**: The sealed interface representing every action the player can take. The UI emits actions; the app-layer `GameViewModel` handles them. **Why**: A single exhaustive sealed type means the handler is a complete `when` expression — no stringly-typed events, no missed cases. Validation and currency checks happen only in the app layer; the domain type carries intent only.
+**What**: The sealed interface representing every action the player can take. The UI emits actions; the app-layer `PlayerActionReducer` applies them to `SessionState`. **Why**: A single exhaustive sealed type means the reducer is a complete `when` expression — no stringly-typed events, no missed cases. Business-rule validation (currency, tier order) happens in the app layer; tile-type suitability (`isControllableIntersection()`) is a UI invariant — the UI must never dispatch an action targeting an unsuitable tile.
 
 > **Deep dive**: `specs/components/game-loop.md`
 
@@ -894,29 +895,34 @@ sealed interface PlayerAction {
     data class UpgradeEdge(val edgeId: EdgeId) : PlayerAction
     data class ActivateAccidentCleaning(val eventId: EventId) : PlayerAction
     data class ResolvePriorityConflict(val keepGreenwayId: GreenwayId, val pauseGreenwayId: GreenwayId) : PlayerAction
+
+    // Rotates the active phase index by one step on a ManualControl intersection.
+    // UI MUST only dispatch this when isControllableIntersection() == true and signalTier is ManualControl.
+    data class AdvancePhase(val intersectionId: IntersectionId) : PlayerAction
 }
 ```
 
-**Constraints** (validation enforced in app layer before any state change):
+**Validation responsibility**:
 
-| Action | Precondition |
+Dispatching a `PlayerAction` targeting an `IntersectionId` whose tile does not satisfy `isControllableIntersection()` is a **UI bug**, not a recoverable user error. The app layer does not guard against it and does not emit `UserFeedback.ValidationError` for it. The UI MUST verify tile suitability before calling `dispatch()`.
+
+Business-rule violations (currency, tier order, ownership) are enforced in the app layer and MUST produce no state change and MUST emit `UserFeedback.ValidationError` on the `feedback` SharedFlow.
+
+| Action | App-layer precondition |
 |---|---|
-| `UpgradeSignalTier` | Target tile `isControllableIntersection() == true`; `inventory.currency >= cost`; target tier is exactly one step above current (`ManualControl → FixedTime → InductiveLoop → TrafficCamera`) |
-| `AddAutomation` | Target tile `isControllableIntersection() == true`; intersection already has `FixedTime` or higher tier |
-| `SetPhaseDuration` | Target tile `isControllableIntersection() == true` |
-| `DrawGreenway` | All listed intersections have `isControllableIntersection() == true`; all are `FixedTime` or higher; they form a connected path |
+| `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current (`ManualControl → FixedTime → InductiveLoop → TrafficCamera`) |
+| `AddAutomation` | Intersection already has `FixedTime` or higher tier |
+| `DrawGreenway` | All listed intersections are `FixedTime` or higher; they form a connected path |
 | `SkipToMorning` | Current `GameTourPhase` is `NightUpgrade` |
 | `PurchaseGlobalUpgrade` | Upgrade not already owned; `inventory.currency >= cost` |
 | `ActivateAccidentCleaning` | `GlobalUpgrade.AccidentCleaning` is owned |
-
-Violations MUST produce no state change and MUST emit `UserFeedback.ValidationError` on the `feedback` SharedFlow.
 
 **Test contract**:
 
 ```kotlin
 // Required tests:
-// - For each action with a precondition: dispatching with an unsatisfied precondition leaves
-//   SessionState unchanged and emits exactly one ValidationError on the feedback flow.
+// - For each action with a business-rule precondition: dispatching with an unsatisfied precondition
+//   leaves SessionState unchanged and emits exactly one ValidationError on the feedback flow.
 // - For each action with a satisfied precondition: SessionState changes as expected and
 //   no ValidationError is emitted.
 // - dispatch() is safe to call concurrently from multiple coroutines without deadlocking.
@@ -929,13 +935,14 @@ Violations MUST produce no state change and MUST emit `UserFeedback.ValidationEr
 **Layer boundary**: `app` (implements) → `ui` (consumes)
 **Module**: `app/src/commonMain/kotlin/syncro/app/game/`
 
-**What**: The contract the UI layer depends on. Exposes `gameState` as a conflated `StateFlow<GameState>`, `feedback` as a transient `SharedFlow` for one-shot notifications, and `dispatch()` as a fire-and-forget entry point for player actions. **Why**: The UI must never hold references to any domain service or game loop directly. This is the only seam between the two layers — safe to collect from any composable, safe to call `dispatch()` from any UI event handler.
+**What**: The contract the UI layer depends on. Exposes `gameState` as a conflated `StateFlow<GameState>`, `renderFrame` as a conflated `StateFlow<RenderFrame>` for interpolated rendering, `feedback` as a transient `SharedFlow` for one-shot notifications, and `dispatch()` as a fire-and-forget entry point for player actions. **Why**: The UI must never hold references to any domain service or game loop directly. This is the only seam between the two layers — safe to collect from any composable, safe to call `dispatch()` from any UI event handler.
 
 > **Deep dive**: `specs/components/game-loop.md`
 
 ```kotlin
 abstract class GameViewModel {
     abstract val gameState: StateFlow<GameState>
+    abstract val renderFrame: StateFlow<RenderFrame>
     abstract val feedback: SharedFlow<UserFeedback>  // replay=0; missed events are dropped on late subscription
     abstract fun dispatch(action: PlayerAction)       // fire-and-forget; never suspends
 }
@@ -956,12 +963,15 @@ sealed interface UserFeedback {
 | Flow | Guarantee |
 |---|---|
 | `gameState` | Conflated `StateFlow` — UI always receives the latest snapshot; no queuing. |
+| `renderFrame` | Conflated `StateFlow` — always the latest frame pair; the UI rendering loop reads it every display frame. |
 | `feedback` | `SharedFlow(replay=0, extraBufferCapacity=8)` — transient; events missed by a late collector are dropped, never replayed. |
 
 - `gameState` updates MUST be emitted from `Dispatchers.Default` (simulation scope).
 - `feedback` events MUST be emitted from `Dispatchers.Default`.
 - The UI MUST collect both on `Dispatchers.Main` via `collectAsState()` / `LaunchedEffect`.
-- `dispatch()` MUST be safe to call from any dispatcher; internally it posts to a `Channel` consumed by the simulation scope.
+- `dispatch()` MUST apply the action to `renderFrame.nextSnapshot` synchronously before returning, so the UI sees the result before the next `GameLoop` tick (optimistic update). It MUST also enqueue the action to the `GameLoop` channel for the authoritative `SessionState` update.
+- `dispatch()` MUST be safe to call from any dispatcher.
+- `dispatch()` MUST NOT modify `renderFrame.lastTickNs` or `renderFrame.tickIntervalNs`. Those fields are owned exclusively by `GameLoop` and measure tick cadence, not frame publication time.
 
 **Test contract**:
 
@@ -1137,8 +1147,11 @@ DaySimulation(EARLY_MORNING) → MORNING_RUSH → MIDDAY → MIDDAY_RUSH → AFT
 data class RenderFrame(
     val prevSnapshot: SessionState,
     val nextSnapshot: SessionState,
-    val lastTickNs: Long,        // TimeSource.Monotonic nanoseconds when tick completed
-    val tickIntervalNs: Long,    // measured by GameLoop: currentTickNs − prevTickNs (never a constant)
+    // GameLoop-owned timing fields. Measure tick cadence, not RenderFrame publication time.
+    // Only GameLoop.onTick() may write these. Any other code updating renderFrame
+    // (e.g. dispatch() for optimistic updates) MUST preserve their existing values.
+    val lastTickNs: Long,        // TimeSource.Monotonic nanoseconds when the last tick completed
+    val tickIntervalNs: Long,    // currentTickNs − prevTickNs; dynamically measured, never a constant
 )
 
 // Per-frame interpolation factor computed in the UI withFrameNanos loop:
@@ -1166,6 +1179,7 @@ class VehiclePathCache {
 
 **Constraints**:
 - The renderer MUST NOT modify any simulation state. It reads snapshots; it never writes them.
+- `lastTickNs` and `tickIntervalNs` are owned by `GameLoop`. Only `GameLoop.onTick()` MUST write them. Any other writer of `renderFrame` (e.g. `dispatch()` for optimistic updates) MUST copy the existing values unchanged and only replace `nextSnapshot`.
 - `tickIntervalNs` MUST be the dynamically measured gap between two consecutive tick wall-clock timestamps. Using a fixed constant produces wrong `α` values at any speed other than 1×.
 - `LaneGeometry` paths MUST be precomputed once when the topology is built and cached for the lifetime of the `City`. They MUST NOT be recomputed per frame.
 - `VehicleRenderedPath` MUST be built from `VehicleState.Moving.wholeRoute` (not `remainingRoute`). Staleness detection is `existing.routeSignature === moving.wholeRoute` — reference equality. Using `remainingRoute` causes a 2-frame teleport at every intersection crossing.
