@@ -12,6 +12,7 @@ import syncro.domain.simulation.GamePhase
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.traffic.SignalOutput
+import syncro.domain.traffic.SignalTier
 
 class GameLoop(
     private val engine: SimulationEngine,
@@ -64,30 +65,35 @@ class GameLoop(
 }
 
 internal fun applyPlayerAction(action: PlayerAction, state: SessionState): SessionState = when (action) {
+    PlayerAction.Pause -> state.copy(isPaused = true)
+    PlayerAction.Resume -> state.copy(isPaused = false)
     is PlayerAction.AdvancePhase -> applyAdvancePhase(action.intersectionId, state)
-    else -> state
+    PlayerAction.SkipToMorning -> TODO("SkipToMorning not yet implemented")
+    is PlayerAction.UpgradeSignalTier -> TODO("UpgradeSignalTier not yet implemented")
+    is PlayerAction.AddAutomation -> TODO("AddAutomation not yet implemented")
+    is PlayerAction.SetPhaseDuration -> TODO("SetPhaseDuration not yet implemented")
+    is PlayerAction.DrawGreenway -> TODO("DrawGreenway not yet implemented")
+    is PlayerAction.DeleteGreenway -> TODO("DeleteGreenway not yet implemented")
+    is PlayerAction.PurchaseGlobalUpgrade -> TODO("PurchaseGlobalUpgrade not yet implemented")
+    is PlayerAction.UpgradeEdge -> TODO("UpgradeEdge not yet implemented")
+    is PlayerAction.ActivateAccidentCleaning -> TODO("ActivateAccidentCleaning not yet implemented")
+    is PlayerAction.ResolvePriorityConflict -> TODO("ResolvePriorityConflict not yet implemented")
 }
 
 private fun applyAdvancePhase(intersectionId: IntersectionId, state: SessionState): SessionState {
-    val intersection = state.city.topology.intersections[intersectionId] ?: return state
-    val phases = intersection.phases
+    val control = state.intersectionControl[intersectionId] ?: return state
+    val tier = control.signalTier as? SignalTier.ManualControl ?: return state
+    val phases = state.city.topology.intersections[intersectionId]?.phases ?: return state
     if (phases.size <= 1) return state
-    val oldSched = state.phaseSchedulerState[intersectionId] ?: return state
-    val nextIdx = (oldSched.currentPhaseIdx + 1) % phases.size
-    val newSched = oldSched.copy(
-        currentPhaseIdx = nextIdx,
-        ticksInCurrentPhase = 0,
-        // Jump cyclePhase to the start of the new phase (uniform-split approximation).
-        // The PhaseScheduler self-corrects after minGreenTicks once it takes over.
-        cyclePhase = nextIdx.toFloat() / phases.size,
-    )
+    val nextIdx = (tier.activePhaseIndex + 1) % phases.size
+    val newControl = control.copy(signalTier = tier.copy(activePhaseIndex = nextIdx))
     val newOutput = SignalOutput(
         currentPhase = phases[nextIdx],
-        nextPhase = phases[(nextIdx + 1) % phases.size],
+        nextPhase = phases.getOrNull((nextIdx + 1) % phases.size),
         nextPhaseIn = Int.MAX_VALUE,
     )
     return state.copy(
+        intersectionControl = state.intersectionControl + (intersectionId to newControl),
         signalOutput = state.signalOutput + (intersectionId to newOutput),
-        phaseSchedulerState = state.phaseSchedulerState + (intersectionId to newSched),
     )
 }
