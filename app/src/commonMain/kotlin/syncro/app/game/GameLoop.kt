@@ -12,6 +12,7 @@ import syncro.domain.simulation.GamePhase
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.traffic.SignalOutput
+import syncro.domain.traffic.SignalTier
 
 class GameLoop(
     private val engine: SimulationEngine,
@@ -41,11 +42,11 @@ class GameLoop(
                 val targetIntervalMs = 1000L / ticksPerSec
 
                 val tickStart = TimeSource.Monotonic.markNow()
-                session = engine.tick(session)
                 while (true) {
                     val action = viewModel.tryReceiveAction() ?: break
                     session = applyPlayerAction(action, session)
                 }
+                session = engine.tick(session)
                 val currentTickNs = epoch.elapsedNow().inWholeNanoseconds
                 val tickIntervalNs = currentTickNs - prevTickNs
                 prevTickNs = currentTickNs
@@ -72,22 +73,18 @@ private fun applyAdvancePhase(intersectionId: IntersectionId, state: SessionStat
     val intersection = state.city.topology.intersections[intersectionId] ?: return state
     val phases = intersection.phases
     if (phases.size <= 1) return state
-    val oldSched = state.phaseSchedulerState[intersectionId] ?: return state
-    val nextIdx = (oldSched.currentPhaseIdx + 1) % phases.size
-    val newSched = oldSched.copy(
-        currentPhaseIdx = nextIdx,
-        ticksInCurrentPhase = 0,
-        // Jump cyclePhase to the start of the new phase (uniform-split approximation).
-        // The PhaseScheduler self-corrects after minGreenTicks once it takes over.
-        cyclePhase = nextIdx.toFloat() / phases.size,
-    )
+    val control = state.intersectionControl[intersectionId] ?: return state
+    val tier = control.signalTier as? SignalTier.ManualControl ?: return state
+    val nextIdx = (tier.activePhaseIndex + 1) % phases.size
     val newOutput = SignalOutput(
         currentPhase = phases[nextIdx],
         nextPhase = phases[(nextIdx + 1) % phases.size],
         nextPhaseIn = Int.MAX_VALUE,
     )
     return state.copy(
+        intersectionControl = state.intersectionControl + (intersectionId to control.copy(
+            signalTier = tier.copy(activePhaseIndex = nextIdx),
+        )),
         signalOutput = state.signalOutput + (intersectionId to newOutput),
-        phaseSchedulerState = state.phaseSchedulerState + (intersectionId to newSched),
     )
 }
