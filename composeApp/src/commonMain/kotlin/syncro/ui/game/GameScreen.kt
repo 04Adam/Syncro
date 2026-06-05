@@ -133,9 +133,10 @@ fun GameScreen(viewModel: GameViewModel) {
                             row = (worldY / tileSizePx).toInt(),
                         )
                         val intersectionId = IntersectionId(tilePos)
+                        val isControllable = city.tiles[tilePos]?.isControllableIntersection() == true
                         val isManual = viewModel.renderFrame.value.nextSnapshot
                             .intersectionControl[intersectionId]?.signalTier is SignalTier.ManualControl
-                        if (city.topology.intersections.containsKey(intersectionId) && isManual) {
+                        if (isControllable && isManual) {
                             viewModel.dispatch(PlayerAction.AdvancePhase(intersectionId))
                         }
                     }
