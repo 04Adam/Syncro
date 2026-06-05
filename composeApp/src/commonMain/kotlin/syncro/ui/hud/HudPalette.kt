@@ -32,6 +32,8 @@ object HudPalette {
     // Statistics graph.
     // White, slightly translucent panel so the city shows faintly through.
     val StatGraphBackground = Color(0xD9FFFFFF)
+    // Statistics toggle button — same light shade, a touch more transparent than the panel.
+    val StatToggleBackground = Color(0xC2FFFFFF)
     // Legend / label ink on the light panel.
     val StatGraphText = DefaultFg
     val StatGraphTextDim = DiminishedFg

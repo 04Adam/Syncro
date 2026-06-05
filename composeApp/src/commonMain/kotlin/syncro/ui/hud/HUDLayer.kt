@@ -22,8 +22,6 @@ import syncro.app.game.GamePhase
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import syncro.app.game.GameViewModel
 import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.PlayerAction
@@ -83,19 +81,22 @@ fun HUDLayer (
 
 @Composable
 private fun StatsToggle(expanded: Boolean, onToggle: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(HudPalette.ClockRim.copy(alpha = if (expanded) 0.7f else 0.45f))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = "STATS",
-            color = if (expanded) HudPalette.RushActive else HudPalette.ClockFace,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+    MaterialTheme(typography = rememberHudTypography()) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(HudPalette.StatToggleBackground)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            // Same font as the DayPhase label (labelLarge / Figtree). Active state is only a
+            // weak ink shift (diminished → default) rather than a strong colour flip.
+            Text(
+                text = "STATS",
+                color = if (expanded) HudPalette.StatGraphText else HudPalette.StatGraphTextDim,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
     }
 }
 
