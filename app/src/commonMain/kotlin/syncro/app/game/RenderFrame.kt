@@ -1,6 +1,5 @@
 package syncro.app.game
 
-import syncro.domain.simulation.GameState
 
 /**
  * Snapshot pair passed to the render layer each frame. Snapshots are [GameState] — the sole

@@ -617,9 +617,14 @@ data class UpgradeInventory(
 
 **What**: `SessionState` is the complete, serialisable root of all game data — everything needed to save, load, and replay a session. `GameState` is the derived, UI-facing projection of that root: it omits raw serialisation fields and adds live metric history and phase for the UI to consume. **Why**: Separating the serialisable root from the UI-facing view keeps serialisation concerns (random seed, savedAt timestamp) out of the composable layer, and lets `GameState` carry pre-derived fields (latestMetrics) without bloating `SessionState`.
 
+**Modules**:
+- `SessionState` — `domain/src/commonMain/kotlin/syncro/domain/persistence/` (serialisable domain root)
+- `GameState`, `GamePhase`, `ScoreSummary`, `Grade` — `app/src/commonMain/kotlin/syncro/app/game/` (app-layer UI projection; `GamePhase` encodes app-layer flow-control states `Paused` and `SkippingToMorning` that have no meaning at the domain level)
+
 > **Deep dive**: `specs/components/persistence.md` — `PlatformIO` save-file location, atomic write protocol, schema incompatibility handling, `SessionState` field definitions.
 
 ```kotlin
+// domain/src/commonMain/kotlin/syncro/domain/persistence/SessionState.kt
 data class SessionState(
     val city: City,
     val vehicles: List<Vehicle>,
@@ -639,6 +644,7 @@ data class SessionState(
 // Pause is NOT a SessionState field. It is app-layer flow control held in GameViewModel's private
 // AppControlState; GamePhase.Paused is derived from it. Pause is not persisted.
 
+// app/src/commonMain/kotlin/syncro/app/game/GameState.kt
 data class GameState(
     val city: City,
     val vehicles: List<Vehicle>,

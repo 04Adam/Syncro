@@ -1,10 +1,13 @@
-package syncro.domain.simulation
+package syncro.app.game
 
 import syncro.domain.city.City
 import syncro.domain.city.IntersectionId
 import syncro.domain.events.TrafficEvent
 import syncro.domain.greenway.Greenway
 import syncro.domain.metrics.PerformanceSnapshot
+import syncro.domain.simulation.BalanceConfig
+import syncro.domain.simulation.GameTime
+import syncro.domain.simulation.UpgradeInventory
 import syncro.domain.traffic.IntersectionControl
 import syncro.domain.traffic.SignalOutput
 import syncro.domain.vehicle.Vehicle

@@ -9,7 +9,6 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import syncro.domain.city.HardCodedCityGenerator
-import syncro.domain.simulation.GamePhase
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.VehicleMovementEngineImpl

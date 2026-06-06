@@ -29,6 +29,7 @@ The rendering pipeline already uses `RenderFrame` for snapshot interpolation. Th
 | `Clock` | Reads `viewModel.gameState` — the only consumer; `GameState` is otherwise abandoned |
 | `SessionState.isPaused` | Domain-state violation: pause is an app-layer flow-control concern, not a simulation state |
 | `GameState` definition (current) | Incomplete: missing `intersectionControl`, `signalOutput`, `config`; has `phase` with unclear derivation path |
+| `GameState` location (current) | Defined in `domain/src/commonMain/kotlin/syncro/domain/simulation/` — wrong layer: `GameState` is an app-layer UI projection, never produced or consumed by domain code; `GamePhase.Paused` and `GamePhase.SkippingToMorning` encode app-layer flow-control state inside the domain |
 
 ---
 
@@ -172,6 +173,20 @@ No other code path may update `renderFrame`.
 
 ## Resolved Decisions
 
+### `GameState` and `GamePhase` module placement
+
+`GameState` (and `GamePhase`) move from `domain/src/commonMain/kotlin/syncro/domain/simulation/` to `app/src/commonMain/kotlin/syncro/app/game/`.
+
+Reasons:
+- `GameState` is produced exclusively by `toGameState()` inside `GameViewModel` and consumed exclusively by `composeApp`. No domain component produces or reads it.
+- `GamePhase.Paused` and `GamePhase.SkippingToMorning` represent app-layer loop orchestration (whether `GameLoop` is issuing ticks), not simulation state. Placing them in `domain` embeds app-layer concerns in a layer meant to be pure game logic.
+- `core_architecture.md` states the invariant: "GameState is the only simulation-data type crossing the `app → ui` boundary." A boundary contract belongs at the layer that defines the seam — `app`.
+- `RenderFrame` (also in `app/game/`) carries `GameState`; keeping them in the same layer makes their relationship explicit.
+
+`composeApp` already depends on `app`, so no new inter-module dependency is introduced.
+
+---
+
 ### `isPaused` placement
 
 `SessionState.isPaused` is removed. Pause is an app-layer flow-control switch — it gates whether `GameLoop` issues `SimulationEngine.tick()` calls and does not change simulation state. It belongs in `AppControlState`, owned by `GameViewModel`.
@@ -252,4 +267,5 @@ One reducer, operating on `SessionState` only. It is permitted to eagerly update
 5. `SignalPhaseLayer`, `VehicleLayer`, `GameScreen`, and `Clock` compile and render correctly without reading any `SessionState` field.
 6. `SessionState.isPaused` is removed; pause state lives in `GameViewModel._appControl`.
 7. The `dispatch()` optimistic-update invariant test (criterion 1 in Test Contract) passes.
-8. `core_architecture.md` updated to reflect the new `GameState` definition, the revised `RenderFrame` contract, the single-flow `GameViewModel` contract, and the resolved `isPaused` placement.
+8. `GameState` and `GamePhase` are defined in `app/src/commonMain/kotlin/syncro/app/game/GameState.kt`; no file named `GameState.kt` exists under `domain/`.
+9. `core_architecture.md` updated to reflect the new `GameState` definition, the revised `RenderFrame` contract, the single-flow `GameViewModel` contract, and the resolved `isPaused` placement.
