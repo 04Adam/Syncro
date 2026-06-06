@@ -1,6 +1,23 @@
 # Feature: Live Traffic Statistics Graph (`feat/metrics`)
 
-> Delta against `core_architecture.md` and the current codebase. Does not restate stable contracts.
+**Branch**: `feat/metrics`
+**Created**: 2026-06-07
+**Status**: §1–§4 implemented; §5 (rolling chart redesign) pending
+**Scope**: `domain/` (PerformanceSnapshot, GameLogEvent), `app/` (SimulationEngineImpl), `composeApp/` (StatisticsGraph, HUDLayer, GameScreen)
+
+## Implementation Progress
+
+| § | Description | Status |
+|---|---|---|
+| 1 | `PerformanceSnapshot` rework: three concrete fields replacing four zero-returning stubs | ✅ Done |
+| 2 | `computeMetrics()` implementation in `SimulationEngineImpl`; `logger: GameLogger` constructor param | ✅ Done |
+| 3 | `GameLogEvent.MetricsRecorded` emission; domain + app tests | ✅ Done |
+| 4 | `StatisticsGraph` composable using `compose-charts` `LineChart` | ✅ Done |
+| 5 | Replace `LineChart` with custom `Canvas` rolling chart; remove `compose-charts`; pass `frameNs` through `HUDLayer` | ⬜ Pending |
+
+**Notes on §4**: the compose-charts implementation renders a static chart that visually jumps on every new `RenderFrame`. §5 replaces it entirely with a native-refresh-rate rolling chart. The `Animatable(1f)` workaround and the progress-pinning logic added in §4 are not carried forward.
+
+---
 
 ## Goal
 
@@ -16,10 +33,11 @@ car count, average velocity, and average queue length.
 | History | `SessionState.performanceHistory` is the rolling window (bounded to `config.performanceHistorySize`, default 480 = one in-game day). `GameState.latestMetrics` and `GameState.metricsHistory` surface it to the UI via `toGameState()` — both already exist. No new data fields needed anywhere. |
 | Shape | `PerformanceSnapshot` has hard-coded fields, one per metric. No registry, no `sealed interface TrafficStatistic`, no `StatisticsHistory`. The exact labels, colours, and axis behaviour are the UI's concern. |
 | Layering | `PerformanceSnapshot` is a pure **domain** type. `computeMetrics()` is implemented in the **app** `SimulationEngineImpl` (where `topology: TopologyGraph` is already available). Rendering is **composeApp** only. Three modules — see Constitution Check. |
-| Chart library | `io.github.ehsannarmani:compose-charts` (`0.2.5`) — Compose Multiplatform (jvm + android). New dependency; see Constitution Check. |
+| Chart renderer | Custom `Canvas` composable — no chart library. `compose-charts` is removed. |
 | Normalisation | Each series is normalised independently to `[0, 1]` over the visible window in the UI; raw latest values are shown in the legend. Keeps disparate magnitudes readable on one plot. |
 | Logging | One `GameLogEvent.MetricsRecorded(snapshot)` emitted per tick — all three metric values printed on a single line by the desktop logger. |
-| UI | Bottom-right, behind a minimal `STATS` toggle; default view stays uncluttered. No axes/grid/dots/popups. |
+| UI | Bottom-left, behind a minimal `STATS` toggle; default view stays uncluttered. No axes/grid/dots/popups. Smooth rolling scroll at display refresh rate. |
+| Scroll sync | `frameNs` flows `GameScreen → HUDLayer → StatisticsGraph`. No second `withFrameNanos` loop — shares the existing vehicle-rendering loop. |
 
 ## Draft contracts
 
@@ -125,6 +143,53 @@ logger.log(GameLogEvent.MetricsRecorded(sample))  // ← add this line
 This requires adding `private val logger: GameLogger` to `SimulationEngineImpl`'s constructor,
 defaulting to `NoOpGameLogger`. Same pattern as `VehicleMovementEngineImpl`.
 
+---
+
+## StatisticsGraph rendering design
+
+The chart is a native-refresh-rate rolling window, driven by the same `frameNs` source as `VehicleLayer`. No chart library is involved — rendering is a single `Canvas` composable.
+
+### Data selection
+
+`nextSnapshot.metricsHistory` is used as the sole data source. Because `metricsHistory` is already a series of completed-tick samples, the freshest element (`last()`) cannot be rendered with a correct Catmull-Rom tangent — its lookahead (the next tick's value) is unknown. The curve is therefore drawn over `dropLast(1)` with `last()` used only as the lookahead for the final tangent:
+
+```
+curve points  = nextSnapshot.metricsHistory.dropLast(1)   // P[0..N-1]
+CR lookahead  = nextSnapshot.metricsHistory.last()         // P[N] — tangent only, not plotted
+```
+
+**Stability guarantee**: when the next tick fires, P[N] becomes an interior point and its tangent is recomputed as `0.5 * (P[N+1] – P[N-1])`. The segment P[N-2]→P[N-1] used `T[N-1] = 0.5 * (P[N] – P[N-2])` before the tick and keeps the same value after — P[N] has not changed. No previously rendered segment ever changes shape.
+
+### Catmull-Rom curve
+
+Standard centripetal Catmull-Rom, drawn as a `Path` on the `Canvas`:
+
+- Interior tangent: `T[i] = 0.5 * (P[i+1] – P[i-1])`
+- First-point tangent: `T[0] = 0.5 * (P[1] – P[0])` (half-step — minimises shape change if points are ever prepended)
+- Last-point tangent: `T[N-1] = 0.5 * (P[N] – P[N-2])` using the lookahead above
+
+Each series is normalised to `[0, 1]` independently before curve construction (same formula as before; flat series → 0.5).
+
+### Scroll
+
+The curve is translated left by `t × tickWidthPx` on every display frame, where `t = (frameNs – renderFrame.lastTickNs) / renderFrame.tickIntervalNs` clamped to `[0, 1]`. The canvas clips the right edge; the trailing gap (up to `tickWidthPx` wide at `t ≈ 1`) is background colour and is by design — the chart is one completed tick behind.
+
+### `frameNs` wiring
+
+`GameScreen` already drives a `withFrameNanos` loop (T023). `frameNs` is passed as a new parameter:
+
+```
+GameScreen(frameNs) → HUDLayer(frameNs) → StatisticsGraph(renderFrame, frameNs)
+```
+
+`StatisticsGraph` computes `t` locally; no second loop is created.
+
+### Minimum data requirement
+
+`dropLast(1)` must leave at least 2 points to form one curve segment, so the chart requires `metricsHistory.size ≥ 3`. Fewer samples → "Collecting data…" fallback (unchanged behaviour).
+
+---
+
 ## Touched stable contracts (to promote on graduation)
 
 - `PerformanceSnapshot`: three named fields replace four zero-returning stub fields (breaking rename; no consumer computes anything from the old fields).
@@ -148,9 +213,9 @@ App (`SimulationEngineImplTest`, passing):
 
 - **I. Layered architecture**: `PerformanceSnapshot` stays in domain; `computeMetrics()` impl stays in app (`SimulationEngineImpl`, which already owns `topology`); chart rendering stays in composeApp; UI reads only via `GameState` (never `SessionState`).
 - **III. Kotlin-first**: `data class` with immutable fields; pure computation.
-- **IV. ≤2 modules / new dependency**: touches domain + app + composeApp. Justification — a live metrics feature is inherently full-stack; the three modules map directly to the three architecture layers. The new dependency (`compose-charts`) is the charting library explicitly chosen for this feature; Compose MP ships no chart widget.
+- **IV. ≤2 modules / new dependency**: touches domain + app + composeApp. Justification — a live metrics feature is inherently full-stack; the three modules map directly to the three architecture layers. No new dependencies — `compose-charts` is removed; the renderer is a plain `Canvas` composable.
 - **V. Testability**: `computeMetrics()` is a pure function; domain tests run without UI or emulator.
-- **VI. 60 FPS**: chart uses `AnimationMode.None` (snaps on update, no per-frame animation); recording is O(vehicles) per tick on `Dispatchers.Default`.
+- **VI. 60 FPS**: chart renders on every display frame via the existing `withFrameNanos` loop in `GameScreen` — no second loop, no library animation overhead. Curve construction is O(history window) per frame, bounded by `performanceHistorySize`.
 
 ## Edge cases handled
 
@@ -158,4 +223,21 @@ App (`SimulationEngineImplTest`, passing):
 - No intersection input nodes → `avgQueueLength = 0f`.
 - Empty queues at all approaches → `avgQueueLength = 0f`.
 - Constant series (min == max over visible window) → drawn as flat mid-height line (avoids ÷0 in normalisation).
-- Fewer than 2 samples → that line is omitted; empty graph shows "Collecting data…".
+- Fewer than 3 samples in `metricsHistory` (fewer than 2 after `dropLast(1)`) → no curve possible; graph shows "Collecting data…".
+
+---
+
+## Files Changed
+
+| File | Change | Status |
+|---|---|---|
+| `domain/src/commonMain/kotlin/syncro/domain/metrics/PerformanceSnapshot.kt` | Three concrete fields replacing four zero-returning stubs | ✅ |
+| `domain/src/commonMain/kotlin/syncro/domain/simulation/GameLogEvent.kt` | Add `MetricsRecorded(snapshot: PerformanceSnapshot)` | ✅ |
+| `domain/src/commonTest/kotlin/syncro/domain/metrics/PerformanceSnapshotTest.kt` | `carCount`, `avgVelocity`, `avgQueueLength` unit tests | ✅ |
+| `app/src/commonMain/kotlin/syncro/app/game/SimulationEngineImpl.kt` | `computeMetrics()` implementation; `logger: GameLogger` constructor param; emit `MetricsRecorded` | ✅ |
+| `app/src/commonTest/kotlin/syncro/app/game/SimulationEngineImplTest.kt` | History growth, cap, and `MetricsRecorded` emission tests | ✅ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/hud/StatisticsGraph.kt` | Initial compose-charts implementation (§4); rewrite to Canvas rolling chart (§5) | ✅ → ⬜ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/hud/HUDLayer.kt` | Add `frameNs: Long` parameter; pass through to `StatisticsGraph` | ⬜ |
+| `composeApp/src/commonMain/kotlin/syncro/ui/game/GameScreen.kt` | Pass `frameNs` to `HUDLayer` | ⬜ |
+| `gradle/libs.versions.toml` | Remove `compose-charts` version entry | ⬜ |
+| `composeApp/build.gradle.kts` | Remove `compose-charts` dependency | ⬜ |
