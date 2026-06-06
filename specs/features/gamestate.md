@@ -1,6 +1,7 @@
 # Feature: feat/gamestate — GameState / SessionState Boundary Enforcement
 
-> **Status**: In progress — all design decisions resolved; ready for implementation.
+> **Status**: Graduated — implemented and merged-pending. Stable contracts promoted to
+> `core_architecture.md`; delete this file after the branch merges to `main`.
 >
 > **Delta from**: `core_architecture.md` + current `app/` and `composeApp/` implementation
 
@@ -40,10 +41,12 @@ class GameViewModel(...) {
     val renderFrame: StateFlow<RenderFrame>   // sole data channel; nextSnapshot is GameState
     val feedback: SharedFlow<UserFeedback>    // one-shot notifications; replay=0
     fun dispatch(action: PlayerAction)
+    // Retained internals (not part of the UI contract): epochMark (interpolation epoch shared with
+    // GameLoop), internal onTick(), internal tryReceiveAction(), internal isPaused().
 }
 ```
 
-**Remove** `gameState: StateFlow<GameState>`. The separate `gameState` flow is redundant once `RenderFrame.nextSnapshot` is `GameState`. Composables that currently read `viewModel.gameState` (e.g. `Clock`) migrate to `viewModel.renderFrame.value.nextSnapshot`.
+**Remove** `gameState: StateFlow<GameState>`. The separate `gameState` flow is redundant once `RenderFrame.nextSnapshot` is `GameState`. Composables that currently read `viewModel.gameState` (e.g. `Clock`) migrate to `viewModel.renderFrame.collectAsState()` and read `.nextSnapshot` — reading `renderFrame.value` directly would not recompose.
 
 Rationale: the UI needs interpolation data (`prevSnapshot`, `nextSnapshot`, timing) for smooth rendering. Providing a second, non-interpolating `GameState` flow duplicates data with no benefit and creates two sources that can momentarily disagree during a tick.
 
@@ -137,7 +140,7 @@ private val _appControl = MutableStateFlow(AppControlState())   // updated by in
 `GamePhase` is derived inside `toGameState()` from `appControl.isPaused` and `SessionState` fields only (`GameTourPhase` is not needed):
 
 - `appControl.isPaused == true` → `GamePhase.Paused`
-- `SimulationEngine.isGridlocked(session)` → `GamePhase.GameOver`
+- `SimulationEngine.isGridlocked(session, session.config)` → `GamePhase.GameOver(score)` — where `score` is the same `ScoreSummary` placed in `GameState.score`
 - Otherwise → `GamePhase.Playing`
 
 (`GamePhase.SkippingToMorning` is deferred to the day-cycle feature branch.)
@@ -228,7 +231,7 @@ One reducer, operating on `SessionState` only. It is permitted to eagerly update
 //    SessionState has no isPaused field.
 
 // 4. toGameState completeness:
-//    toGameState(session) returns a GameState whose intersectionControl
+//    toGameState(session, appControl) returns a GameState whose intersectionControl
 //    and signalOutput maps have the same key sets as session.intersectionControl
 //    and session.signalOutput respectively.
 
