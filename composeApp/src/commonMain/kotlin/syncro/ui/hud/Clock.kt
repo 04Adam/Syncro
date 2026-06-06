@@ -65,8 +65,8 @@ private val TEXT_HALO =
  */
 @Composable
 fun Clock(viewModel: GameViewModel, modifier: Modifier = Modifier) {
-    val state by viewModel.gameState.collectAsState()
-    Clock(time = state.time, modifier = modifier)
+    val renderFrame by viewModel.renderFrame.collectAsState()
+    Clock(time = renderFrame.nextSnapshot.time, modifier = modifier)
 }
 
 /** Stateless rendering of the clock for a given [GameTime]. */

@@ -45,17 +45,15 @@ class GameViewModel(
     // onTick() each tick and updated optimistically by dispatch() in between. Never exposed.
     private var _currentSession: SessionState = initialSession
 
-    private val _gameState = MutableStateFlow(toGameState(initialSession, _appControl.value))
-    val gameState: StateFlow<GameState> = _gameState.asStateFlow()
-
     private val _renderFrame = MutableStateFlow(
         RenderFrame(
-            prevSnapshot = initialSession,
-            nextSnapshot = initialSession,
+            prevSnapshot = toGameState(initialSession, _appControl.value),
+            nextSnapshot = toGameState(initialSession, _appControl.value),
             lastTickNs = 0L,
             tickIntervalNs = 1L,  // sentinel — avoids division-by-zero before first tick
         )
     )
+    // Sole data channel to composeApp; nextSnapshot is GameState.
     val renderFrame: StateFlow<RenderFrame> = _renderFrame.asStateFlow()
 
     private val _feedback = MutableSharedFlow<UserFeedback>(extraBufferCapacity = 8)
@@ -71,10 +69,12 @@ class GameViewModel(
             else -> {}
         }
         // Apply eagerly to the optimistic mirror so the UI responds before the next game-loop tick.
+        // Timing fields are preserved — only nextSnapshot is replaced (RenderFrame contract).
         val updated = applyPlayerAction(action, _currentSession)
         if (updated !== _currentSession) {
             _currentSession = updated
-            _renderFrame.update { it.copy(nextSnapshot = updated) }
+            val derived = toGameState(updated, _appControl.value)
+            _renderFrame.update { it.copy(nextSnapshot = derived) }
         }
         // Enqueue so the game loop also applies it to its authoritative session.
         actions.trySend(action)
@@ -82,7 +82,8 @@ class GameViewModel(
 
     private fun setPaused(paused: Boolean) {
         _appControl.update { it.copy(isPaused = paused) }
-        _gameState.value = toGameState(_currentSession, _appControl.value)
+        val derived = toGameState(_currentSession, _appControl.value)
+        _renderFrame.update { it.copy(nextSnapshot = derived) }
     }
 
     internal fun isPaused(): Boolean = _appControl.value.isPaused
@@ -90,15 +91,17 @@ class GameViewModel(
     internal fun tryReceiveAction(): PlayerAction? = actions.tryReceive().getOrNull()
 
     internal fun onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long) {
-        val prev = _renderFrame.value.nextSnapshot
-        _renderFrame.value = RenderFrame(
-            prevSnapshot = prev,
-            nextSnapshot = session,
-            lastTickNs = tickNs,
-            tickIntervalNs = tickIntervalNs,
-        )
+        val derived = toGameState(session, _appControl.value)
+        _renderFrame.update { old ->
+            RenderFrame(
+                prevSnapshot = old.nextSnapshot,
+                nextSnapshot = derived,
+                lastTickNs = tickNs,
+                tickIntervalNs = tickIntervalNs,
+            )
+        }
+        // Authoritative state wins: discard the optimistic delta accumulated in _currentSession.
         _currentSession = session
-        _gameState.value = toGameState(session, _appControl.value)
     }
 
     fun close() {
