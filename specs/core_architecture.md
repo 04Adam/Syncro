@@ -617,9 +617,14 @@ data class UpgradeInventory(
 
 **What**: `SessionState` is the complete, serialisable root of all game data — everything needed to save, load, and replay a session. `GameState` is the derived, UI-facing projection of that root: it omits raw serialisation fields and adds live metric history and phase for the UI to consume. **Why**: Separating the serialisable root from the UI-facing view keeps serialisation concerns (random seed, savedAt timestamp) out of the composable layer, and lets `GameState` carry pre-derived fields (latestMetrics) without bloating `SessionState`.
 
+**Modules**:
+- `SessionState` — `domain/src/commonMain/kotlin/syncro/domain/persistence/` (serialisable domain root)
+- `GameState`, `GamePhase`, `ScoreSummary`, `Grade` — `app/src/commonMain/kotlin/syncro/app/game/` (app-layer UI projection; `GamePhase` encodes app-layer flow-control states `Paused` and `SkippingToMorning` that have no meaning at the domain level)
+
 > **Deep dive**: `specs/components/persistence.md` — `PlatformIO` save-file location, atomic write protocol, schema incompatibility handling, `SessionState` field definitions.
 
 ```kotlin
+// domain/src/commonMain/kotlin/syncro/domain/persistence/SessionState.kt
 data class SessionState(
     val city: City,
     val vehicles: List<Vehicle>,
@@ -627,9 +632,8 @@ data class SessionState(
     val activeEvents: List<TrafficEvent>,
     val time: GameTime,
     val inventory: UpgradeInventory,
-    val performanceHistory: List<PerformanceSnapshot>,
+    val performanceHistory: List<PerformanceSnapshot>,  // bounded rolling window; one sample appended per SimulationEngine.tick()
     val config: BalanceConfig,
-    val isPaused: Boolean,           // source of truth for pause state; GamePhase.Paused is derived from this
     val randomSeed: Long,
     val totalPenaltyTicks: Int,
     val savedAt: Long,
@@ -637,7 +641,10 @@ data class SessionState(
     val signalOutput: Map<IntersectionId, SignalOutput>,
     val phaseSchedulerState: Map<IntersectionId, PhaseSchedulerState>,
 )
+// Pause is NOT a SessionState field. It is app-layer flow control held in GameViewModel's private
+// AppControlState; GamePhase.Paused is derived from it. Pause is not persisted.
 
+// app/src/commonMain/kotlin/syncro/app/game/GameState.kt
 data class GameState(
     val city: City,
     val vehicles: List<Vehicle>,
@@ -645,10 +652,13 @@ data class GameState(
     val activeEvents: List<TrafficEvent>,
     val time: GameTime,
     val inventory: UpgradeInventory,
-    val latestMetrics: PerformanceSnapshot,
-    val metricsHistory: List<PerformanceSnapshot>,
-    val score: ScoreSummary,
-    val phase: GamePhase,   // derived from SessionState.isPaused and tour phase; never stored directly
+    val latestMetrics: PerformanceSnapshot,                             // == performanceHistory.last() once any tick has run
+    val metricsHistory: List<PerformanceSnapshot>,                     // SessionState.performanceHistory (bounded)
+    val score: ScoreSummary,                                          // live during play; GamePhase.GameOver carries the same value
+    val phase: GamePhase,                                             // derived from AppControlState.isPaused and SessionState; never stored
+    val intersectionControl: Map<IntersectionId, IntersectionControl>, // tap handler (isManual) + signal-config panels
+    val signalOutput: Map<IntersectionId, SignalOutput>,               // SignalPhaseLayer green-path overlay
+    val config: BalanceConfig,                                         // LaneGeometryBuilder; stable within a session
 )
 
 sealed interface GamePhase {
@@ -729,6 +739,7 @@ interface SimulationEngine {
 - `tick()` MUST NOT perform I/O, network calls, or blocking operations.
 - All randomness MUST be sourced from the injected `Random` instance stored in `SessionState`.
 - `tick()` MUST NOT mutate its input; it returns a new `SessionState`.
+- `tick()` MUST append one `computeMetrics(result)` sample to `performanceHistory`, capped to the latest `config.performanceHistorySize` entries (rolling window).
 - `tick()` MUST be called from `Dispatchers.Default` only; never from `Dispatchers.Main`.
 
 **Test contract**:
@@ -935,17 +946,22 @@ Business-rule violations (currency, tier order, ownership) are enforced in the a
 **Layer boundary**: `app` (implements) → `ui` (consumes)
 **Module**: `app/src/commonMain/kotlin/syncro/app/game/`
 
-**What**: The contract the UI layer depends on. Exposes `gameState` as a conflated `StateFlow<GameState>`, `renderFrame` as a conflated `StateFlow<RenderFrame>` for interpolated rendering, `feedback` as a transient `SharedFlow` for one-shot notifications, and `dispatch()` as a fire-and-forget entry point for player actions. **Why**: The UI must never hold references to any domain service or game loop directly. This is the only seam between the two layers — safe to collect from any composable, safe to call `dispatch()` from any UI event handler.
+**What**: The contract the UI layer depends on. Exposes `renderFrame` as a conflated `StateFlow<RenderFrame>` — the **sole** simulation-data channel, whose `nextSnapshot` is a `GameState` — plus `feedback` as a transient `SharedFlow` for one-shot notifications and `dispatch()` as a fire-and-forget entry point for player actions. **Why**: The UI must never hold references to any domain service, game loop, or `SessionState` directly. This is the only seam between the two layers — safe to collect from any composable, safe to call `dispatch()` from any UI event handler.
 
 > **Deep dive**: `specs/components/game-loop.md`
 
 ```kotlin
 abstract class GameViewModel {
-    abstract val gameState: StateFlow<GameState>
+    // Sole data channel to the UI; nextSnapshot is GameState. SessionState never crosses this seam.
     abstract val renderFrame: StateFlow<RenderFrame>
     abstract val feedback: SharedFlow<UserFeedback>  // replay=0; missed events are dropped on late subscription
     abstract fun dispatch(action: PlayerAction)       // fire-and-forget; never suspends
 }
+
+// Internal seams (not part of the UI contract):
+//   - GameViewModel holds a private AppControlState (pause). Pause/Resume PlayerActions are
+//     intercepted in dispatch() and never forwarded to GameLoop; GamePhase.Paused is derived from it.
+//   - GameLoop reads pause via the internal GameViewModel.isPaused() and drives onTick().
 
 sealed interface UserFeedback {
     data class ValidationError(val message: String) : UserFeedback
@@ -962,13 +978,12 @@ sealed interface UserFeedback {
 
 | Flow | Guarantee |
 |---|---|
-| `gameState` | Conflated `StateFlow` — UI always receives the latest snapshot; no queuing. |
 | `renderFrame` | Conflated `StateFlow` — always the latest frame pair; the UI rendering loop reads it every display frame. |
 | `feedback` | `SharedFlow(replay=0, extraBufferCapacity=8)` — transient; events missed by a late collector are dropped, never replayed. |
 
-- `gameState` updates MUST be emitted from `Dispatchers.Default` (simulation scope).
+- `renderFrame` is updated from `Dispatchers.Default` by `GameLoop.onTick()`; `dispatch()` may additionally replace `nextSnapshot` synchronously from any dispatcher (optimistic update).
 - `feedback` events MUST be emitted from `Dispatchers.Default`.
-- The UI MUST collect both on `Dispatchers.Main` via `collectAsState()` / `LaunchedEffect`.
+- The UI MUST collect both flows on `Dispatchers.Main` via `collectAsState()` / `LaunchedEffect`.
 - `dispatch()` MUST apply the action to `renderFrame.nextSnapshot` synchronously before returning, so the UI sees the result before the next `GameLoop` tick (optimistic update). It MUST also enqueue the action to the `GameLoop` channel for the authoritative `SessionState` update.
 - `dispatch()` MUST be safe to call from any dispatcher.
 - `dispatch()` MUST NOT modify `renderFrame.lastTickNs` or `renderFrame.tickIntervalNs`. Those fields are owned exclusively by `GameLoop` and measure tick cadence, not frame publication time.
@@ -977,10 +992,12 @@ sealed interface UserFeedback {
 
 ```kotlin
 // Required tests:
-// - After engine.tick(), gameState.value reflects the updated SessionState within one collection cycle.
-// - dispatch(invalidAction) emits exactly one ValidationError on feedback and leaves gameState unchanged.
-// - dispatch(validAction) updates gameState and emits the appropriate UserFeedback (e.g. UpgradePurchased).
+// - After onTick(session, tickNs, intervalNs), renderFrame.value.nextSnapshot reflects the session
+//   and renderFrame.value.lastTickNs / tickIntervalNs equal the passed values.
+// - dispatch(validAction) updates renderFrame.value.nextSnapshot WITHOUT changing lastTickNs/tickIntervalNs.
+// - dispatch(Pause) makes renderFrame.value.nextSnapshot.phase == GamePhase.Paused and isPaused() == true.
 // - Calling dispatch() from a non-Main coroutine does not deadlock or throw.
+// (Action validation / ValidationError feedback tests are deferred to the action-validation feature.)
 ```
 
 ---
@@ -1138,15 +1155,15 @@ DaySimulation(EARLY_MORNING) → MORNING_RUSH → MIDDAY → MIDDAY_RUSH → AFT
 **Layer boundary**: `ui` (rendering logic) reads `app` (`RenderFrame` from `GameViewModel.renderFrame`)
 **Module**: `app/src/commonMain/kotlin/syncro/app/game/` (`RenderFrame`); `composeApp/src/commonMain/kotlin/syncro/ui/game/` (geometry, path cache, and vehicle drawing)
 
-**What**: The rendering layer operates on exactly two consecutive `SessionState` snapshots and a real-time interpolation parameter `α ∈ [0, 1]`. Vehicle positions are interpolated using 1D cubic Hermite interpolation on arc-length along a precomputed per-vehicle route path (`VehicleRenderedPath`), with NS velocity values as tangent magnitudes and Fritsch–Carlson monotone clamping to prevent overshoot. Multi-edge crossings within a single tick are handled automatically — there is no `t_cross` split. **Why**: Decoupling the frame rate (≥60 Hz, up to 120+) from the simulation tick rate via snapshot interpolation means the simulation never changes to support higher refresh rates. 1D arc-length Hermite eliminates the structural bugs of 2D per-edge Hermite: it handles multi-edge traversals in a single tick, eliminates the v=0 lunge-and-return artifact, and removes velocity discontinuities at tile junctions.
+**What**: The rendering layer operates on exactly two consecutive `GameState` snapshots and a real-time interpolation parameter `α ∈ [0, 1]`. Vehicle positions are interpolated using 1D cubic Hermite interpolation on arc-length along a precomputed per-vehicle route path (`VehicleRenderedPath`), with NS velocity values as tangent magnitudes and Fritsch–Carlson monotone clamping to prevent overshoot. Multi-edge crossings within a single tick are handled automatically — there is no `t_cross` split. **Why**: Decoupling the frame rate (≥60 Hz, up to 120+) from the simulation tick rate via snapshot interpolation means the simulation never changes to support higher refresh rates. 1D arc-length Hermite eliminates the structural bugs of 2D per-edge Hermite: it handles multi-edge traversals in a single tick, eliminates the v=0 lunge-and-return artifact, and removes velocity discontinuities at tile junctions.
 
 > **Deep dive**: `specs/components/rendering.md` — why snapshot interpolation, why 2D per-edge Hermite fails, 1D arc-length design rationale, `VehicleRenderedPath` and `VehiclePathCache` design, the `wholeRoute`/`remainingRoute` distinction and the stutter bug it prevents, roundabout three-segment geometry, building arc animation, Fritsch–Carlson clamp, timing calibration.
 
 ```kotlin
 // app/game/RenderFrame.kt
 data class RenderFrame(
-    val prevSnapshot: SessionState,
-    val nextSnapshot: SessionState,
+    val prevSnapshot: GameState,   // SessionState MUST NOT appear in RenderFrame
+    val nextSnapshot: GameState,
     // GameLoop-owned timing fields. Measure tick cadence, not RenderFrame publication time.
     // Only GameLoop.onTick() may write these. Any other code updating renderFrame
     // (e.g. dispatch() for optimistic updates) MUST preserve their existing values.
@@ -1229,6 +1246,7 @@ class VehiclePathCache {
 data class BalanceConfig(
     // Timing: one in-game day = ticksPerInGameDay NS ticks (480 ticks ÷ 2 ticks/sec = 240 real seconds = 4 minutes)
     val ticksPerInGameDay: Int = 480,
+    val performanceHistorySize: Int = 480,   // rolling cap on SessionState.performanceHistory; ~one in-game day
 
     // Signal timing
     val defaultCycleLengthTicks: Int = 60,
@@ -1317,6 +1335,9 @@ data class BalanceConfig(
 | No phase switch until `ticksInCurrentPhase ≥ round(minGreenFraction × cycleLength)`, unless `split[currentIdx] == 0f` | domain |
 | Greenway `cyclePhase` invariant: `cyclePhaseₖ = (cyclePhase₀ + Bₖ[pₖ] − B₀[p₀] − Tₖ/C) mod 1` holds after any cycleLength change | domain |
 | `computeApproachQueues()` is called once per tick before `SplitProvider.compute()`; same snapshot is available to `MetricsCollector` | app |
+| `SessionState.performanceHistory` is a bounded rolling window of `config.performanceHistorySize`; one sample appended per `SimulationEngine.tick()` | app |
+| `GameState` is the only simulation-data type crossing the `app → ui` boundary; `SessionState` never appears in `RenderFrame` or `composeApp` | app/ui |
+| Pause lives in `GameViewModel`'s private `AppControlState`, never in `SessionState`; not persisted | app |
 
 ---
 

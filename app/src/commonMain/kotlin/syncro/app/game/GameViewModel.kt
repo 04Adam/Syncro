@@ -12,15 +12,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import syncro.domain.city.CityGenerator
 import syncro.domain.city.isControllableIntersection
-import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.DayPhase
-import syncro.domain.simulation.GamePhase
-import syncro.domain.simulation.GameState
 import syncro.domain.simulation.GameTime
 import syncro.domain.simulation.PlayerAction
-import syncro.domain.simulation.ScoreSummary
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.UpgradeInventory
 import syncro.domain.traffic.IntersectionControl
@@ -39,17 +35,22 @@ class GameViewModel(
     // a proper sub-tick duration rather than an arbitrary offset between two different clocks.
     val epochMark: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow()
 
-    private val _gameState = MutableStateFlow(initialSession.toGameState())
-    val gameState: StateFlow<GameState> = _gameState.asStateFlow()
+    // App-layer flow-control state (pause). GameViewModel-private; never exposed to composeApp.
+    private val _appControl = MutableStateFlow(AppControlState())
+
+    // Optimistic SessionState mirror. GameLoop.session is authoritative; this is overwritten by
+    // onTick() each tick and updated optimistically by dispatch() in between. Never exposed.
+    private var _currentSession: SessionState = initialSession
 
     private val _renderFrame = MutableStateFlow(
         RenderFrame(
-            prevSnapshot = initialSession,
-            nextSnapshot = initialSession,
+            prevSnapshot = toGameState(initialSession, _appControl.value),
+            nextSnapshot = toGameState(initialSession, _appControl.value),
             lastTickNs = 0L,
             tickIntervalNs = 1L,  // sentinel — avoids division-by-zero before first tick
         )
     )
+    // Sole data channel to composeApp; nextSnapshot is GameState.
     val renderFrame: StateFlow<RenderFrame> = _renderFrame.asStateFlow()
 
     private val _feedback = MutableSharedFlow<UserFeedback>(extraBufferCapacity = 8)
@@ -58,48 +59,76 @@ class GameViewModel(
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
 
     fun dispatch(action: PlayerAction) {
-        // Apply eagerly to renderFrame so the UI responds before the next game-loop tick.
-        _renderFrame.update { frame ->
-            val updated = applyPlayerAction(action, frame.nextSnapshot)
-            if (updated !== frame.nextSnapshot) frame.copy(nextSnapshot = updated) else frame
+        // Pause/Resume are app-layer flow control: handled here, never forwarded to GameLoop.
+        when (action) {
+            PlayerAction.Pause -> return setPaused(true)
+            PlayerAction.Resume -> return setPaused(false)
+            else -> {}
+        }
+        // Apply eagerly to the optimistic mirror so the UI responds before the next game-loop tick.
+        // Timing fields are preserved — only nextSnapshot is replaced (RenderFrame contract).
+        val updated = applyPlayerAction(action, _currentSession)
+        if (updated !== _currentSession) {
+            _currentSession = updated
+            val derived = toGameState(updated, _appControl.value)
+            _renderFrame.update { it.copy(nextSnapshot = derived) }
         }
         // Enqueue so the game loop also applies it to its authoritative session.
         actions.trySend(action)
     }
 
+    private fun setPaused(paused: Boolean) {
+        _appControl.update { it.copy(isPaused = paused) }
+        val derived = toGameState(_currentSession, _appControl.value)
+        _renderFrame.update { it.copy(nextSnapshot = derived) }
+    }
+
+    internal fun isPaused(): Boolean = _appControl.value.isPaused
+
     internal fun tryReceiveAction(): PlayerAction? = actions.tryReceive().getOrNull()
 
     internal fun onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long) {
-        val prev = _renderFrame.value.nextSnapshot
-        _renderFrame.value = RenderFrame(
-            prevSnapshot = prev,
-            nextSnapshot = session,
-            lastTickNs = tickNs,
-            tickIntervalNs = tickIntervalNs,
-        )
-        _gameState.value = session.toGameState()
+        val derived = toGameState(session, _appControl.value)
+        _renderFrame.update { old ->
+            RenderFrame(
+                prevSnapshot = old.nextSnapshot,
+                nextSnapshot = derived,
+                lastTickNs = tickNs,
+                tickIntervalNs = tickIntervalNs,
+            )
+        }
+        // Authoritative state wins: discard the optimistic delta accumulated in _currentSession.
+        _currentSession = session
     }
 
     fun close() {
         actions.close()
     }
 
-    private fun SessionState.toGameState(): GameState {
-        val metrics = engine.computeMetrics(this)
+    private fun toGameState(session: SessionState, appControl: AppControlState): GameState {
+        val score = ScoreSummary(
+            survivedHours = session.time.day.toFloat() * 24f + session.time.hourOfDay,
+            metricGrades = emptyMap(),
+        )
+        val phase = when {
+            appControl.isPaused -> GamePhase.Paused
+            engine.isGridlocked(session, session.config) -> GamePhase.GameOver(score)
+            else -> GamePhase.Playing
+        }
         return GameState(
-            city = city,
-            vehicles = vehicles,
-            greenways = greenways,
-            activeEvents = activeEvents,
-            time = time,
-            inventory = inventory,
-            latestMetrics = metrics,
-            metricsHistory = performanceHistory,
-            score = ScoreSummary(
-                survivedHours = time.day.toFloat() * 24f + time.hourOfDay,
-                metricGrades = emptyMap(),
-            ),
-            phase = if (isPaused) GamePhase.Paused else GamePhase.Playing,
+            city = session.city,
+            vehicles = session.vehicles,
+            greenways = session.greenways,
+            activeEvents = session.activeEvents,
+            time = session.time,
+            inventory = session.inventory,
+            latestMetrics = session.performanceHistory.lastOrNull() ?: engine.computeMetrics(session),
+            metricsHistory = session.performanceHistory,
+            score = score,
+            phase = phase,
+            intersectionControl = session.intersectionControl,
+            signalOutput = session.signalOutput,
+            config = session.config,
         )
     }
 }
@@ -132,7 +161,6 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         ),
         performanceHistory = emptyList(),
         config = config,
-        isPaused = false,
         randomSeed = 42L,
         totalPenaltyTicks = 0,
         savedAt = 0L,

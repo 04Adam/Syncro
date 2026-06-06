@@ -7,7 +7,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import syncro.domain.persistence.SessionState
-import syncro.domain.simulation.GamePhase
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
 
@@ -25,11 +24,11 @@ class GameLoop(
             var prevTickNs = epoch.elapsedNow().inWholeNanoseconds
 
             while (isActive) {
-                val phase = viewModel.gameState.value.phase
-                if (phase is GamePhase.Paused) {
+                if (viewModel.isPaused()) {
                     delay(50L)
                     continue
                 }
+                val phase = viewModel.renderFrame.value.nextSnapshot.phase
                 val effectiveMultiplier = if (phase is GamePhase.SkippingToMorning) {
                     speedMultiplier * 4f
                 } else {

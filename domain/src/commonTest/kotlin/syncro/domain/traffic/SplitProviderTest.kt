@@ -106,7 +106,6 @@ class SplitProviderTest {
             inventory = UpgradeInventory(0f, emptySet(), emptyMap(), emptySet()),
             performanceHistory = emptyList<PerformanceSnapshot>(),
             config = config,
-            isPaused = false,
             randomSeed = 0L,
             totalPenaltyTicks = 0,
             savedAt = 0L,

@@ -2,6 +2,7 @@ package syncro.app.game
 
 import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.TestScope
@@ -55,6 +56,31 @@ class SimulationEngineImplTest {
         val engine = buildEngine(this)
         val state = initialSessionState(cityGenerator, config)
         assertFalse(engine.isGridlocked(state, config))
+    }
+
+    // ── Metrics writer: bounded performance history ───────────────────────────
+
+    @Test
+    fun tickAppendsPerformanceHistoryCappedToWindow() = runTest {
+        val cap = 3
+        val engine = buildEngine(this)
+        var state = initialSessionState(cityGenerator, config.copy(performanceHistorySize = cap))
+        assertEquals(0, state.performanceHistory.size)
+        repeat(5) { state = engine.tick(state) }
+        // min(5 ticks, cap=3) → rolling window keeps the latest 3 samples.
+        assertEquals(cap, state.performanceHistory.size)
+        // Newest sample is stamped with the latest tick time.
+        assertEquals(state.time, state.performanceHistory.last().time)
+    }
+
+    @Test
+    fun tickAppendsSamplesInChronologicalOrder() = runTest {
+        val engine = buildEngine(this)
+        var state = initialSessionState(cityGenerator, config)
+        repeat(4) { state = engine.tick(state) }
+        val ticks = state.performanceHistory.map { it.time.tick }
+        assertEquals(ticks.sorted(), ticks, "performance history must be in tick order, newest last")
+        assertEquals(state.time.tick, state.performanceHistory.last().time.tick)
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
