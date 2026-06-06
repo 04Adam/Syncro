@@ -160,15 +160,33 @@ CR lookahead  = nextSnapshot.metricsHistory.last()         // P[N] — tangent o
 
 **Stability guarantee**: when the next tick fires, P[N] becomes an interior point and its tangent is recomputed as `0.5 * (P[N+1] – P[N-1])`. The segment P[N-2]→P[N-1] used `T[N-1] = 0.5 * (P[N] – P[N-2])` before the tick and keeps the same value after — P[N] has not changed. No previously rendered segment ever changes shape.
 
+### Smoothing
+
+Raw per-tick samples are noisy. A trailing simple moving average (SMA) is applied to each series independently, after data selection and before normalisation:
+
+```
+smoothed[i] = mean(raw[max(0, i – W + 1) .. i])
+```
+
+Window size `W = METRICS_SMOOTHING_WINDOW` — a `composeApp`-local UI constant (not in `BalanceConfig`; smoothing is a display concern, not a simulation parameter). Starting value: `10` (= 5 in-game seconds at 2 ticks/sec).
+
+The lookahead point P[N] used for the final Catmull-Rom tangent is also smoothed using the same window, treating it as the (N+1)-th element:
+
+```
+smoothedLookahead = mean(raw[max(0, N – W + 1) .. N])
+```
+
+The legend always shows the raw `nextSnapshot.metricsHistory.last()` value — not the smoothed value — so the readout reflects the most recent measurement rather than the average.
+
 ### Catmull-Rom curve
 
 Standard centripetal Catmull-Rom, drawn as a `Path` on the `Canvas`:
 
 - Interior tangent: `T[i] = 0.5 * (P[i+1] – P[i-1])`
 - First-point tangent: `T[0] = 0.5 * (P[1] – P[0])` (half-step — minimises shape change if points are ever prepended)
-- Last-point tangent: `T[N-1] = 0.5 * (P[N] – P[N-2])` using the lookahead above
+- Last-point tangent: `T[N-1] = 0.5 * (smoothedLookahead – P[N-2])` using the smoothed lookahead above
 
-Each series is normalised to `[0, 1]` independently before curve construction (same formula as before; flat series → 0.5).
+Each series is normalised to `[0, 1]` independently after smoothing and before curve construction (flat series → 0.5).
 
 ### Scroll
 
