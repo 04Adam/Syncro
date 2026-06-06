@@ -9,6 +9,10 @@ data class BalanceConfig(
     // Simulation granularity: ticks per in-game day (480 = 2 ticks/sec × 240 sec = 4 real minutes per game day)
     val ticksPerInGameDay: Int = 480,
 
+    // Rolling-window cap on SessionState.performanceHistory. One in-game day of samples;
+    // bounds memory and serialised-save size over a long session.
+    val performanceHistorySize: Int = 480,
+
     // NS physics globals; per-edge overrides applied at cell-transition time.
     val vMax: Float = 5f,
     val dawdlingProbability: Float = 0.1f,

@@ -1,9 +1,12 @@
 package syncro.domain.simulation
 
 import syncro.domain.city.City
+import syncro.domain.city.IntersectionId
 import syncro.domain.events.TrafficEvent
 import syncro.domain.greenway.Greenway
 import syncro.domain.metrics.PerformanceSnapshot
+import syncro.domain.traffic.IntersectionControl
+import syncro.domain.traffic.SignalOutput
 import syncro.domain.vehicle.Vehicle
 
 enum class Grade { S, A, B, C, D, F }
@@ -31,4 +34,7 @@ data class GameState(
     val metricsHistory: List<PerformanceSnapshot>,
     val score: ScoreSummary,
     val phase: GamePhase,
+    val intersectionControl: Map<IntersectionId, IntersectionControl>,
+    val signalOutput: Map<IntersectionId, SignalOutput>,
+    val config: BalanceConfig,
 )

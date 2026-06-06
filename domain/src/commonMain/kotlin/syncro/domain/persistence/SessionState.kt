@@ -25,7 +25,6 @@ data class SessionState(
     val inventory: UpgradeInventory,
     val performanceHistory: List<PerformanceSnapshot>,
     val config: BalanceConfig,
-    val isPaused: Boolean,
     val randomSeed: Long,
     val totalPenaltyTicks: Int,
     val savedAt: Long,

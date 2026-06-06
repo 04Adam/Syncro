@@ -7,8 +7,10 @@ import syncro.domain.traffic.SignalOutput
 import syncro.domain.traffic.SignalTier
 
 internal fun applyPlayerAction(action: PlayerAction, state: SessionState): SessionState = when (action) {
-    PlayerAction.Pause -> state.copy(isPaused = true)
-    PlayerAction.Resume -> state.copy(isPaused = false)
+    // Pause/Resume are app-layer flow control intercepted in GameViewModel.dispatch() and never
+    // forwarded to the reducer; kept here only to satisfy the exhaustive when.
+    PlayerAction.Pause -> state
+    PlayerAction.Resume -> state
     is PlayerAction.AdvancePhase -> applyAdvancePhase(action.intersectionId, state)
     PlayerAction.SkipToMorning -> throw NotImplementedError("SkipToMorning")
     is PlayerAction.UpgradeSignalTier -> throw NotImplementedError("UpgradeSignalTier")

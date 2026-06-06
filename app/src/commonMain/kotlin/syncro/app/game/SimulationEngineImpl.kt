@@ -52,6 +52,12 @@ class SimulationEngineImpl(
         // NS pass — reads updated SignalOutput; newly applied departures participate with velocity = 1 (FR-013)
         state = movementEngine.tick(state, topology, random)
 
+        // Record a bounded performance-history sample for this tick. Rolling window keeps the
+        // serialised save and RenderFrame snapshots memory-safe over a long session.
+        val sample = computeMetrics(state)
+        val history = (state.performanceHistory + sample).takeLast(state.config.performanceHistorySize)
+        state = state.copy(performanceHistory = history)
+
         return state
     }
 

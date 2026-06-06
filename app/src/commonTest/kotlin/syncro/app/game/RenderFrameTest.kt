@@ -51,7 +51,7 @@ class RenderFrameTest {
     @Test
     fun onTickUpdatesPrevAndNextSnapshot() = runTest {
         val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
-        val session2 = initialSession.copy(isPaused = true)
+        val session2 = initialSession.copy(totalPenaltyTicks = 1)
         vm.onTick(session2, tickNs = 1_000_000L, tickIntervalNs = 16_666_667L)
         val frame = vm.renderFrame.value
         assertEquals(initialSession, frame.prevSnapshot)
@@ -62,8 +62,8 @@ class RenderFrameTest {
     @Test
     fun prevSnapshotEqualsPreviousNextSnapshot() = runTest {
         val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
-        val session2 = initialSession.copy(isPaused = true)
-        val session3 = initialSession.copy(isPaused = false)
+        val session2 = initialSession.copy(totalPenaltyTicks = 1)
+        val session3 = initialSession.copy(totalPenaltyTicks = 2)
         vm.onTick(session2, tickNs = 1_000_000L, tickIntervalNs = 16_666_667L)
         vm.onTick(session3, tickNs = 2_000_000L, tickIntervalNs = 1_000_000L)
         val frame = vm.renderFrame.value

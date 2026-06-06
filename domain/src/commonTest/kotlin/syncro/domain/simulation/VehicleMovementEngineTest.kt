@@ -1234,7 +1234,6 @@ class VehicleMovementEngineTest {
             ),
             performanceHistory = emptyList<PerformanceSnapshot>(),
             config = config,
-            isPaused = false,
             randomSeed = 0L,
             totalPenaltyTicks = 0,
             savedAt = 0L,
