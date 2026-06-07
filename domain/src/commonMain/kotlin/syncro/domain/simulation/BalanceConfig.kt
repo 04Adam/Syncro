@@ -38,7 +38,7 @@ data class BalanceConfig(
     val rerouteThresholdTicks: Int = 150,
 
     // Initial city minimums
-    val initialMinIntersections: Int = 3,
+    val initialMinIntersections: Int = 9,
     val initialMinXIntersections: Int = 1,
     val initialMinResidential: Int = 3,
     val initialMinDealerships: Int = 1,

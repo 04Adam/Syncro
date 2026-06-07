@@ -256,7 +256,7 @@ by construction. It gains the new method signatures only.
 >
 > ```kotlin
 > // Initial city minimums
-> val initialMinIntersections: Int = 3,
+> val initialMinIntersections: Int = 9,
 > val initialMinXIntersections: Int = 1,
 > val initialMinResidential: Int = 3,
 > val initialMinDealerships: Int = 1,
@@ -491,11 +491,12 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 
 - **S2-1 — `inferTileType` helper**
   Pure function `fun inferTileType(connectedArms: Set<CardinalDir>): TileType` (package-private in
-  `domain/.../city/`).  Maps each non-empty arm set to the correct tile type:
-  `{E,W}` → `StraightH`; `{N,S}` → `StraightV`; any 2-arm adjacent pair → the matching `Turn*`;
+  `domain/.../city/`).  Maps each arm set to the correct tile type:
+  `{d}` (size 1) → `DeadEnd(closedSide = d.opposite)`; `{E,W}` → `StraightH`;
+  `{N,S}` → `StraightV`; any 2-arm adjacent pair → the matching `Turn*`;
   any 3-arm set → `IntersectionT(missingArm = the absent direction)`;
-  `{N,S,E,W}` → `IntersectionX`. Throw `IllegalArgumentException` for size < 2 or size > 4
-  (dead ends and five-arm tiles are structurally forbidden). Used by both Pass 1 and Pass 2.
+  `{N,S,E,W}` → `IntersectionX`. Throw `IllegalArgumentException` for size 0 or size > 4.
+  Used by Pass 1, Pass 2, and the arm-stripping pass (S2-4.5).
 
 - **S2-2 — Pass 1: arterial pre-sketch**
   In `tryGenerate()`, remove the existing 4×4 grid block and replace with:
@@ -511,7 +512,10 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   5. Lay V arterial: fill positions `centre + row*S` for `row ∈ [-vHalf*step .. vHalf*step]` with
      `StraightV`; overwrite the two endpoints with `IntersectionX`; keep `centre` as `IntersectionX`
      (already set).
-  6. Collect 4 `GrowthHook`s — one per endpoint, open arm facing away from centre.
+  6. Collect growth hooks from all four endpoints: for each endpoint, register every arm
+     direction **except** the one facing inward toward `centre` — 3 arms per endpoint = 12
+     `GrowthHook`s total. (The inward arm is already connected via the corridor; it is not
+     a hook.)
 
 - **S2-3 — `GrowthHook` and frontier helpers**
   Declare `private data class GrowthHook(val pos: TilePos, val dir: CardinalDir)` inside
@@ -535,6 +539,22 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   7. Register all open arms of `terminal` (directions not in `arms`) as new `GrowthHook`s.
   If the frontier empties before the target is met, return `null` (triggers retry).
 
+- **S2-4.5 — Arm-stripping pass**
+  Pure function `fun stripDanglingArms(tiles: Map<TilePos, TileType>): Map<TilePos, TileType>`.
+  Iterates until stable:
+  1. For each tile at `pos` that is a road or intersection tile (i.e. `isRoadTile() || isIntersectionTile()`):
+     compute `backedArms = connectedArms(tiles[pos]).filter { dir -> tiles[pos.step(dir)]
+     ?.let { it.isRoadTile() || it.isIntersectionTile() } == true }`.
+  2. If `backedArms.size < connectedArms(tiles[pos]).size`: replace the tile with
+     `inferTileType(backedArms)`. If `backedArms` is empty, remove the position from the map
+     (should not occur with valid Pass 1 + Pass 2 output, but prevents a crash if it does).
+  3. Repeat until a full sweep produces no changes.
+
+  After this pass every declared arm is backed by a road or intersection neighbour, so
+  `verifyArmConsistency` will return an empty list. Unextended Pass 1 endpoint arms and
+  last-terminal perpendiculars from Pass 2 become `DeadEnd` tiles. Dead ends produced here
+  may later serve as nightly growth hooks in Stage 3.
+
 - **S2-5 — Enclosed-block detection**
   Replace the hardcoded block enumeration with `fun findBlocks(tiles: Map<TilePos, TileType>,
   bbox: TileRect): List<Set<TilePos>>`:
@@ -556,13 +576,15 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 
 - **S2-7 — Wire and validate**
   In `tryGenerate()`, after Pass 2, call:
-  1. `verifyArmConsistency(tiles)` — return `null` if non-empty (validation gate 3).
-  2. `findBlocks(tiles, bbox)` — compute blocks; return `null` if fewer blocks than
+  1. `stripDanglingArms(tiles)` — demote all unbacked arms to `DeadEnd` or simpler tile types.
+  2. `verifyArmConsistency(tiles)` — return `null` if non-empty (validation gate 3; should always
+     pass after stripping, but kept as a safety net).
+  3. `findBlocks(tiles, bbox)` — compute blocks; return `null` if fewer blocks than
      `config.initialMinResidential + config.initialMinDealerships + config.initialMinFunctional`.
-  3. `placeBuildings(tiles, blocks, centre)` — return `null` if it returns `null` (validation gate 5).
-  4. Check minimum building-type counts; return `null` if any unmet.
-  5. `bfsConnected(tiles)` — return `null` if false.
-  6. Return `City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)`.
+  4. `placeBuildings(tiles, blocks, centre)` — return `null` if it returns `null` (validation gate 5).
+  5. Check minimum building-type counts; return `null` if any unmet.
+  6. `bfsConnected(tiles)` — return `null` if false.
+  7. Return `City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)`.
 
 **Implementation notes — bugs found post-implementation**
 
@@ -584,6 +606,11 @@ With `initialMinIntersections = 3` (the default), this evaluates to `5 < 3 = fal
 immediately. Pass 2 never runs. The 4 growth hooks from Pass 1 are returned but never
 processed, so no arms are ever extended from the endpoints.
 
+**Fix — Bug 1**: Raise `initialMinIntersections` default in `BalanceConfig` to `9`. Pass 1
+always yields 5 intersections; with a target of 9, Pass 2 must add at least 4 more, which is
+well within reach given the 12 initial hooks produced by the updated Pass 1 (see Bug 2 fix).
+The loop condition itself is correct — only the default was wrong.
+
 ---
 
 **Bug 2 — Endpoint tiles are IntersectionX with 3 dangling arms each (primary cause)**
@@ -603,6 +630,17 @@ This is 3 dangling arms on each of 4 endpoints = 12 dangling arms in total.
 `verifyArmConsistency` catches every one of them. `tryGenerate` returns `null` on every
 attempt, exhausting all 50 retries and crashing.
 
+**Fix — Bug 2**: Two sub-fixes applied together.
+
+1. **Pass 1 hook registration** (S2-2): register *all non-inward open arms* of each endpoint
+   as growth hooks — 3 arms × 4 endpoints = 12 initial hooks total. The single-outward-hook
+   rule is replaced. With 12 hooks, Pass 2 has sufficient material to reach the raised target
+   and leaves fewer arms for the stripping pass.
+2. **Arm-stripping pass** (S2-4.5): after Pass 2 and before `verifyArmConsistency`, sweep all
+   tiles and iteratively replace any tile with unbacked declared arms using
+   `inferTileType(backedArms)`. A position whose single remaining backed arm is `d` becomes
+   `DeadEnd(closedSide = d.opposite)` — a valid topology tile that passes `verifyArmConsistency`.
+
 ---
 
 **Bug 3 — Pass 2 terminal augmentation creates trailing dangling arms (secondary; affects
@@ -621,6 +659,13 @@ The two perpendicular arms become new `GrowthHook`s and are declared in the tile
 last-placed terminal always has 2 declared arms pointing at empty space. `verifyArmConsistency`
 catches those too.
 
+**Fix — Bug 3**: The arm-stripping pass (S2-4.5) handles this. When Pass 2 terminates as soon
+as the intersection count is met, the terminal's forced perpendicular arms are stripped:
+`inferTileType(backedArms)` produces the correct tile. If only the inbound arm is backed, the
+terminal becomes `DeadEnd(closedSide = inboundDir.opposite)`. The S2-1 extension of
+`inferTileType` to accept `|arms| == 1` is a prerequisite for this to produce a valid tile
+rather than throwing.
+
 ---
 
 **Root cause summary**
@@ -633,42 +678,26 @@ declared arm is backed by an actual road tile at placement time.
 
 ---
 
-**Resolution direction — decided, pending rebase**
+**Resolution — rebase complete**
 
-Three approaches were considered (threshold bump + hook exhaustion; defer placement until
-connectivity exists; relax validation to accept frontier arms). All require either changing the
-validation contract or fundamentally restructuring when tiles are placed.
+`DeadEnd(val closedSide: CardinalDir)` is now in `core_architecture.md` (promoted via
+`rebase.patch`). The two-pass algorithm is retained unchanged in structure; three targeted
+fixes close the bugs above:
 
-The chosen direction avoids restructuring the two-pass algorithm by making open-ended
-road tiles a **first-class tile type**:
+1. `initialMinIntersections` default raised to `9` — ensures Pass 2 runs. *(Bug 1, BalanceConfig)*
+2. Pass 1 registers all non-inward endpoint arms as growth hooks (12 total). *(Bug 2, S2-2)*
+3. `inferTileType` extended to handle `|arms| == 1` → `DeadEnd(closedSide = d.opposite)`. *(Bug 2/3, S2-1)*
+4. Arm-stripping pass added as **S2-4.5** — iteratively replaces tiles with unbacked declared
+   arms using `inferTileType(backedArms)` until stable; runs after Pass 2, before
+   `verifyArmConsistency`. *(Bug 2/3, new task)*
 
-1. **Introduce `DeadEndN/S/E/W` tile types** (or a single `DeadEnd(openDir)` variant) as
-   mainstream simulation tiles. A dead-end tile has exactly one open arm and two `TopologyNode`
-   instances at its open end. This makes it valid from the topology and simulation perspective —
-   vehicles can stop at dead ends and dead-end roads are traversable.
+The stripping algorithm reuses `inferTileType`, so the same lookup table governs placement
+*and* cleanup. `verifyArmConsistency` remains strict — every declared arm must trace to a tile
+— and `DeadEnd` satisfies this because it produces `TopologyNode`s.
 
-   Dead ends serve two gameplay roles:
-   - Endings of small residential streets leading into housing estates.
-   - Arterial road tips that mark the directions in which the city will grow next night.
-
-2. **Add an arm-stripping pass** after Pass 2 completes. Before `verifyArmConsistency` runs, the
-   generator sweeps all tiles and demotes any intersection arm that doesn't trace to a road tile:
-   - `IntersectionX` with one unbacked arm → `IntersectionT`
-   - `IntersectionT` with one unbacked arm → `StraightH`/`StraightV` or a dead-end
-   - `StraightH`/`StraightV` with one unbacked arm → `DeadEnd`
-
-   After stripping, every declared arm that is not backed by a neighbour becomes a `DeadEnd`
-   tile, which is a valid tile — so `verifyArmConsistency` passes structurally.
-
-3. The generator **strongly prefers not to produce dead ends**: the arm-stripping pass is a
-   cleanup step, not a design goal. The quadrant-weighted frontier loop should still extend from
-   every hook when possible. Dead ends appear only where geometry forced an arm to remain open
-   (Pass 1 endpoints, last terminal of each growth iteration).
-
-This approach keeps the two-pass algorithm intact and keeps `verifyArmConsistency` strict (all
-declared arms must trace to a tile — dead-ends included). The branch will be rebased on top of
-the dead-end tile type addition before Stage 2 is re-implemented; the spec will be fully
-rewritten at that point.
+Dead ends serve two gameplay roles: residential street endings in building estates, and arterial
+growth tips that visually signal where the city will expand next night. The generator produces
+them only as a byproduct of the stripping pass — they are not a design goal.
 
 ---
 

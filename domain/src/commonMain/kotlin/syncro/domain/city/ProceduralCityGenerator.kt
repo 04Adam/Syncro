@@ -24,7 +24,11 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         val initialHooks = pass1(random, tiles, centre)
         pass2(random, tiles, centre, initialHooks) ?: return null
 
-        // Validation gate 3: arm consistency
+        // Arm-stripping pass: demote tiles with unbacked declared arms to DeadEnd or simpler types.
+        // Must run before verifyArmConsistency so every remaining declared arm is backed.
+        stripDanglingArms(tiles)
+
+        // Validation gate 3: arm consistency (should always pass after stripping; kept as safety net)
         if (verifyArmConsistency(tiles).isNotEmpty()) return null
 
         val blocks = findBlocks(tiles)
@@ -70,12 +74,13 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         tiles[vBot]   = TileType.IntersectionX
         tiles[centre] = TileType.IntersectionX
 
-        return listOf(
-            GrowthHook(hLeft,  CardinalDir.W),
-            GrowthHook(hRight, CardinalDir.E),
-            GrowthHook(vTop,   CardinalDir.N),
-            GrowthHook(vBot,   CardinalDir.S),
-        )
+        // Register all non-inward arms of each endpoint as growth hooks (3 per endpoint = 12 total).
+        // The inward arm is already connected via the corridor; the other three are open.
+        val inwardDir = mapOf(hLeft to CardinalDir.E, hRight to CardinalDir.W,
+                              vTop  to CardinalDir.S, vBot   to CardinalDir.N)
+        return inwardDir.flatMap { (endpoint, inward) ->
+            CardinalDir.entries.filter { it != inward }.map { GrowthHook(endpoint, it) }
+        }
     }
 
     // Extends the city from growth hooks until initialMinIntersections is reached.
@@ -91,10 +96,12 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         while (tiles.values.count { it.isIntersectionTile() } < config.initialMinIntersections) {
             if (frontier.isEmpty()) return null
 
-            // Pick a hook from the least-populated quadrant (random tiebreak)
+            // Pick a hook from the least-populated quadrant that has at least one hook.
+            // counts.min() is not used directly because some quadrants may have no hooks at all;
+            // choosing only among quadrants represented in the frontier ensures candidates is non-empty.
             val counts = intersectionsPerQuadrant(tiles, centre)
-            val minCount = counts.min()
-            val candidates = frontier.filter { counts[quadrant(it.pos, centre)] == minCount }
+            val minCountWithHooks = frontier.minOf { counts[quadrant(it.pos, centre)] }
+            val candidates = frontier.filter { counts[quadrant(it.pos, centre)] == minCountWithHooks }
             val h = candidates[random.nextInt(candidates.size)]
             frontier.remove(h)
 
@@ -283,6 +290,28 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         }
 
         return result
+    }
+
+    // Iteratively demotes intersection tiles whose declared arms include unbacked directions.
+    // Terminates when a full sweep produces no changes; after this every declared arm points
+    // at an actual road or intersection tile, so verifyArmConsistency returns empty.
+    private fun stripDanglingArms(tiles: MutableMap<TilePos, TileType>) {
+        var changed = true
+        while (changed) {
+            changed = false
+            for (pos in tiles.keys.toList()) {
+                val tile = tiles[pos] ?: continue
+                val declared = tile.connectedArms()
+                if (declared.isEmpty()) continue
+                val backed = declared.filter { dir ->
+                    tiles[pos.step(dir)]?.let { it.isRoadTile() || it.isIntersectionTile() } == true
+                }.toSet()
+                if (backed.size < declared.size) {
+                    if (backed.isEmpty()) tiles.remove(pos) else tiles[pos] = inferTileType(backed)
+                    changed = true
+                }
+            }
+        }
     }
 
     private fun bfsConnected(tiles: Map<TilePos, TileType>): Boolean {
