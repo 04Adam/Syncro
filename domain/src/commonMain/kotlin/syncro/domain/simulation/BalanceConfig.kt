@@ -71,11 +71,11 @@ data class BalanceConfig(
     // ── City generation ──────────────────────────────────────────────────────
 
     // Initial city minimums
-    val initialMinIntersections: Int = 9,
-    val initialMinXIntersections: Int = 1,
-    val initialMinResidential: Int = 3,
+    val initialMinIntersections: Int = 10,
+    val initialMinXIntersections: Int = 2,
+    val initialMinResidential: Int = 5,
     val initialMinDealerships: Int = 1,
-    val initialMinFunctional: Int = 2,
+    val initialMinFunctional: Int = 5,
 
     // Max distance (in tiles) from the nearest road tile that a building tile may occupy.
     // Controls how deep building strips extend from road edges on open skeletons.
