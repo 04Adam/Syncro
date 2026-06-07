@@ -341,6 +341,26 @@ class TopologyGraphTest {
         assertEquals(spawnCell, result.destination, "shortestPath destination must equal source when source ∈ destinations")
     }
 
+    // FR-008b: destination ahead on the same starting edge returns single-edge route
+
+    @Test
+    fun shortestPathDestinationAheadOnSameEdge() {
+        val nodeA = TopologyNode(NodeId("nA"), IntersectionId(TilePos(0, 0)), CardinalDir.E, isInput = false)
+        val nodeB = TopologyNode(NodeId("nB"), IntersectionId(TilePos(4, 0)), CardinalDir.W, isInput = true)
+        val edge  = TopologyEdge(EdgeId("road"), nodeA.id, nodeB.id, cellCount = 5, isIntersectionPath = false)
+        val g = TopologyGraph(
+            nodes = mapOf(nodeA.id to nodeA, nodeB.id to nodeB),
+            edges = mapOf(edge.id to edge),
+            intersections = emptyMap(),
+        )
+        val from = CellPos(edge.id, 1)
+        val dest = CellPos(edge.id, 3)
+        val result = g.shortestPath(from, listOf(dest))
+        assertNotNull(result, "destination ahead on same edge must be reachable")
+        assertEquals(listOf(edge.id), result.route, "route must be the single starting edge")
+        assertEquals(dest, result.destination)
+    }
+
     // FR-009: path from building exit to building entrance is non-null and ends at a destination
 
     @Test

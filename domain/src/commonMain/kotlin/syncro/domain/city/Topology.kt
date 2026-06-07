@@ -79,6 +79,10 @@ fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): Shor
     if (from in destinations) return ShortestPathResult(emptyList(), from)
 
     val fromEdge = edges[from.edgeId] ?: return null
+
+    destinations.filter { it.edgeId == from.edgeId && it.cell > from.cell }
+        .minByOrNull { it.cell }
+        ?.let { return ShortestPathResult(listOf(from.edgeId), it) }
     // remaining cells on the starting edge (cells after `from` up to the end)
     val startDist = fromEdge.cellCount - from.cell
 
