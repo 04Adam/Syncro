@@ -32,6 +32,10 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         // Validation gate 3: arm consistency (should always pass after stripping; kept as safety net)
         if (verifyArmConsistency(tiles).isNotEmpty()) return null
 
+        // Post-strip count checks: stripping may demote terminals to Turn/Straight (not isIntersectionTile).
+        if (tiles.values.count { it.isIntersectionTile() } < config.initialMinIntersections) return null
+        if (tiles.values.count { it == TileType.IntersectionX } < config.initialMinXIntersections) return null
+
         val areas = findBuildableAreas(tiles)
         val buildings = placeBuildings(tiles, areas, centre) ?: return null
 
@@ -105,13 +109,25 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             val L = 2 + random.nextInt(3)
             val terminal = stepN(h.pos, h.dir, L + 1)
 
-            // Skip if terminal or any intermediate tile is already occupied
             if (terminal in tiles) continue
-            if ((1..L).any { stepN(h.pos, h.dir, it) in tiles }) continue
 
-            // Place L straight tiles between h.pos and terminal
             val segType = inferTileType(setOf(h.dir.opposite(), h.dir))
-            for (i in 1..L) tiles[stepN(h.pos, h.dir, i)] = segType
+
+            // Cross-street scan: a perpendicular straight tile is promotable to IntersectionX;
+            // any other occupied intermediate position blocks the extension entirely.
+            // Scan before placing to avoid partial writes on the blocked path.
+            var blocked = false
+            for (i in 1..L) {
+                val existing = tiles[stepN(h.pos, h.dir, i)]
+                if (existing != null && !existing.isPerpendicularStraight(h.dir)) { blocked = true; break }
+            }
+            if (blocked) continue
+
+            // Place segment tiles; promote cross-street positions to IntersectionX.
+            for (i in 1..L) {
+                val p = stepN(h.pos, h.dir, i)
+                tiles[p] = if (tiles[p] == null) segType else TileType.IntersectionX
+            }
 
             // Determine terminal's connected arms from existing neighbours
             val naturalArms = mutableSetOf(h.dir.opposite())

@@ -60,6 +60,11 @@ fun TileType.isIntersectionTile(): Boolean = when (this) {
 fun TileType.isStraightRoadTile(): Boolean =
     this == TileType.StraightH || this == TileType.StraightV
 
+fun TileType.isPerpendicularStraight(dir: CardinalDir): Boolean = when (dir) {
+    CardinalDir.E, CardinalDir.W -> this == TileType.StraightV
+    CardinalDir.N, CardinalDir.S -> this == TileType.StraightH
+}
+
 fun TileType.isRoadTile(): Boolean = when (this) {
     TileType.StraightH,
     TileType.StraightV,

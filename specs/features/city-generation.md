@@ -591,7 +591,7 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   Add `fun TilePos.quadrant(centre: TilePos): Int` (0 = NW, 1 = NE, 2 = SW, 3 = SE) and a
   helper that counts current intersections per quadrant from a `Map<TilePos, TileType>`.
 
-- **S2-4 — Pass 2: frontier extension loop** *(needs changes)*
+- **S2-4 — Pass 2: frontier extension loop** *(implemented)*
 
   In `tryGenerate()`, after Pass 1, loop until
   `tiles.values.count { it.isIntersectionTile() } >= config.initialMinIntersections`:
@@ -633,7 +633,7 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   `IntersectionX` tile the algorithm can produce without cross-streets, making
   `initialMinXIntersections > 1` unachievable.
 
-- **S2-4.5 — Arm-stripping pass** *(needs changes)*
+- **S2-4.5 — Arm-stripping pass** *(implemented)*
 
   Current implementation uses an immediate-neighbour backed check:
   ```kotlin
@@ -719,18 +719,18 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
           from `available`, record the `Building`.
      d. If no candidate succeeds for this building type, return `null`.
 
-- **S2-7 — Wire and validate** *(needs additions)*
+- **S2-7 — Wire and validate** *(implemented)*
 
   In `tryGenerate()`, after Pass 2, call:
   1. `stripDanglingArms(tiles)` — trace-based strip (see S2-4.5).
   2. `verifyArmConsistency(tiles)` — return `null` if non-empty (validation gate; should always
      pass after trace-based stripping, but kept as a safety net).
-  3. **[new]** Intersection count check: return `null` if
+  3. Intersection count check: return `null` if
      `tiles.values.count { it.isIntersectionTile() } < config.initialMinIntersections`.
      Catches the residual case where terminals adjacent to foreign road tiles were stripped from
      `IntersectionT` to `Turn`/`Straight` (not `isIntersectionTile`), reducing the count below
      target after the loop exited.
-  4. **[new]** X-intersection check: return `null` if
+  4. X-intersection check: return `null` if
      `tiles.values.count { it == TileType.IntersectionX } < config.initialMinXIntersections`.
   5. `findBuildableAreas(tiles)` — compute areas.
   6. `placeBuildings(tiles, areas, centre)` — return `null` if it returns `null` (validation gate).
