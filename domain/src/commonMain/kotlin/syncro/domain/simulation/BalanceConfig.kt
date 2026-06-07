@@ -77,6 +77,10 @@ data class BalanceConfig(
     val initialMinDealerships: Int = 1,
     val initialMinFunctional: Int = 2,
 
+    // Max distance (in tiles) from the nearest road tile that a building tile may occupy.
+    // Controls how deep building strips extend from road edges on open skeletons.
+    val buildingBlockDepth: Int = 3,
+
     // Nightly additive growth (Int = added every night; Float = Bernoulli trial probability)
     val newIntersectionsPerNight: Int = 1,
     val newResidentialPerNight: Int = 1,

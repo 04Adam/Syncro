@@ -57,6 +57,9 @@ fun TileType.isIntersectionTile(): Boolean = when (this) {
     TileType.Empty -> false
 }
 
+fun TileType.isStraightRoadTile(): Boolean =
+    this == TileType.StraightH || this == TileType.StraightV
+
 fun TileType.isRoadTile(): Boolean = when (this) {
     TileType.StraightH,
     TileType.StraightV,

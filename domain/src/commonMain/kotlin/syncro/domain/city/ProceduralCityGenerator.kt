@@ -6,6 +6,7 @@ import syncro.domain.simulation.BalanceConfig
 class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig()) : CityGenerator {
 
     private data class GrowthHook(val pos: TilePos, val dir: CardinalDir)
+    private data class BuildableArea(val tiles: Set<TilePos>, val frontage: Set<TilePos>)
 
     override fun generate(random: Random): City {
         val baseSeed = random.nextLong()
@@ -31,13 +32,9 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         // Validation gate 3: arm consistency (should always pass after stripping; kept as safety net)
         if (verifyArmConsistency(tiles).isNotEmpty()) return null
 
-        val blocks = findBlocks(tiles)
-        val minBlocks = config.initialMinResidential + config.initialMinDealerships + config.initialMinFunctional
-        if (blocks.size < minBlocks) return null
+        val areas = findBuildableAreas(tiles)
+        val buildings = placeBuildings(tiles, areas, centre) ?: return null
 
-        val buildings = placeBuildings(tiles, blocks, centre) ?: return null
-
-        // Minimum building-type counts
         if (buildings.count { it.type == BuildingType.Residential } < config.initialMinResidential) return null
         if (buildings.count { it.type == BuildingType.CarDealership } < config.initialMinDealerships) return null
         if (buildings.count { it.type == BuildingType.Office || it.type == BuildingType.ShoppingMall } < config.initialMinFunctional) return null
@@ -159,58 +156,46 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         return p
     }
 
-    // ── Enclosed-block detection ───────────────────────────────────────
+    // ── Buildable-area discovery ─────────────────────────────────────────
 
-    // Returns each 4-connected interior region (non-road, non-exterior) as a Set<TilePos>.
-    private fun findBlocks(tiles: Map<TilePos, TileType>): List<Set<TilePos>> {
+    // Returns connected clusters of empty tiles within buildingBlockDepth of a road.
+    // Each area carries its frontage — the depth-1 subset directly adjacent to a road tile.
+    private fun findBuildableAreas(tiles: Map<TilePos, TileType>): List<BuildableArea> {
         if (tiles.isEmpty()) return emptyList()
-        val minCol = tiles.keys.minOf { it.col }
-        val maxCol = tiles.keys.maxOf { it.col }
-        val minRow = tiles.keys.minOf { it.row }
-        val maxRow = tiles.keys.maxOf { it.row }
 
-        // Flood-fill from the one-tile border outside the bbox to mark all exterior positions
-        val exterior = mutableSetOf<TilePos>()
+        val dist = mutableMapOf<TilePos, Int>()
         val queue = ArrayDeque<TilePos>()
-        fun enqueue(p: TilePos) { if (exterior.add(p)) queue += p }
-
-        for (col in (minCol - 1)..(maxCol + 1)) {
-            enqueue(TilePos(col, minRow - 1))
-            enqueue(TilePos(col, maxRow + 1))
-        }
-        for (row in (minRow - 1)..(maxRow + 1)) {
-            enqueue(TilePos(minCol - 1, row))
-            enqueue(TilePos(maxCol + 1, row))
+        for ((pos, type) in tiles) {
+            if (type != TileType.BuildingPart && type != TileType.Empty) {
+                dist[pos] = 0
+                queue += pos
+            }
         }
         while (queue.isNotEmpty()) {
             val p = queue.removeFirst()
+            val d = dist[p]!!
+            if (d >= config.buildingBlockDepth) continue
             for (dir in CardinalDir.entries) {
                 val n = p.step(dir)
-                if (n.col < minCol - 1 || n.col > maxCol + 1 ||
-                    n.row < minRow - 1 || n.row > maxRow + 1) continue
-                if (n in exterior) continue
-                val t = tiles[n]
-                if (t == null || t == TileType.Empty) enqueue(n)
-                // road tiles and BuildingPart are barriers — don't flood through them
+                if (n in dist) continue
+                val nt = tiles[n]
+                if (nt != null && nt != TileType.Empty) continue
+                dist[n] = d + 1
+                queue += n
             }
         }
 
-        // Interior candidates: inside bbox, not a road tile, not exterior
-        val roadTypes = setOf<(TileType) -> Boolean>({ it != TileType.BuildingPart && it != TileType.Empty })
-        val interior = mutableSetOf<TilePos>()
-        for (col in minCol..maxCol) {
-            for (row in minRow..maxRow) {
-                val p = TilePos(col, row)
-                if (p in exterior) continue
-                val t = tiles[p]
-                if (t == null || t == TileType.Empty) interior += p
-            }
+        val eligible = dist.keys.filterTo(HashSet()) { pos ->
+            val t = tiles[pos]
+            (t == null || t == TileType.Empty) && dist[pos]!! in 1..config.buildingBlockDepth
+        }
+        val globalFrontage = eligible.filterTo(HashSet()) { pos ->
+            dist[pos] == 1 && CardinalDir.entries.any { tiles[pos.step(it)]?.isStraightRoadTile() == true }
         }
 
-        // Connected components of interior positions
         val visited = mutableSetOf<TilePos>()
-        val blocks = mutableListOf<Set<TilePos>>()
-        for (seed in interior) {
+        val areas = mutableListOf<BuildableArea>()
+        for (seed in eligible) {
             if (seed in visited) continue
             val component = mutableSetOf<TilePos>()
             val bfsQ = ArrayDeque<TilePos>()
@@ -220,31 +205,27 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
                 if (!component.add(p)) continue
                 for (dir in CardinalDir.entries) {
                     val n = p.step(dir)
-                    if (n in interior && n !in component) bfsQ += n
+                    if (n in eligible && n !in component) bfsQ += n
                 }
             }
             visited += component
-            blocks += component
+            areas += BuildableArea(component, component.filterTo(HashSet()) { it in globalFrontage })
         }
-        return blocks
+        return areas
     }
 
-    // ── Building assignment ─────────────────────────────────────────────
+    // ── Building placement ────────────────────────────────────────────────
 
+    // Greedily places buildings one at a time by picking a frontage tile, growing a footprint,
+    // and removing the claimed tiles from the available pool.
     private fun placeBuildings(
         tiles: MutableMap<TilePos, TileType>,
-        blocks: List<Set<TilePos>>,
+        areas: List<BuildableArea>,
         centre: TilePos,
     ): List<Building>? {
-        fun dist2(block: Set<TilePos>): Double {
-            val cx = block.sumOf { it.col }.toDouble() / block.size
-            val cy = block.sumOf { it.row }.toDouble() / block.size
-            val dx = cx - centre.col
-            val dy = cy - centre.row
-            return dx * dx + dy * dy
-        }
-
-        val sorted = blocks.sortedBy { dist2(it) }
+        val available = areas.flatMapTo(HashSet()) { it.tiles }
+        // Frontage is static: road positions do not change during placement.
+        val frontage = areas.flatMapTo(HashSet()) { it.frontage }
 
         val typeSeq = listOf(
             BuildingType.Office,
@@ -258,38 +239,76 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             BuildingType.CarDealership,
         )
 
+        fun tileDist2(pos: TilePos): Double {
+            val dx = (pos.col - centre.col).toDouble()
+            val dy = (pos.row - centre.row).toDouble()
+            return dx * dx + dy * dy
+        }
+
+        fun maxFootprintSize(type: BuildingType) = when (type) {
+            BuildingType.Office, BuildingType.ShoppingMall, BuildingType.MultiLevelGarage -> 2
+            else -> 1
+        }
+
         val entranceCount = mutableMapOf<TilePos, Int>()
         val maxPerEntrance = config.cellsRoadStraight - 1
         val result = mutableListOf<Building>()
         var idCounter = 0
 
-        for ((idx, block) in sorted.withIndex()) {
-            val type = typeSeq.getOrElse(idx) { BuildingType.Residential }
+        for (type in typeSeq) {
+            val isCommercial = type != BuildingType.Residential
+            val candidates = (available intersect frontage).let { pool ->
+                if (isCommercial) pool.sortedBy { tileDist2(it) }
+                else pool.sortedByDescending { tileDist2(it) }
+            }
+            if (candidates.isEmpty()) return null
 
-            // Adjacent road tiles sorted for determinism (col then row)
-            val adjacentRoads = block
-                .flatMap { pos -> CardinalDir.entries.map { pos.step(it) } }
-                .filter { it !in block }
-                .filter { p -> tiles[p].let { it != null && it != TileType.BuildingPart && it != TileType.Empty } }
-                .toSortedSet(compareBy({ it.col }, { it.row }))
+            var placed = false
+            for (anchor in candidates) {
+                val footprint = growFootprint(anchor, maxFootprintSize(type), available)
 
-            if (adjacentRoads.isEmpty()) continue  // block not adjacent to any road — skip
+                val entrance = footprint
+                    .flatMap { pos -> CardinalDir.entries.map { dir -> pos.step(dir) } }
+                    .filter { it !in footprint }
+                    .filter { p -> tiles[p]?.isStraightRoadTile() == true }
+                    .sortedWith(compareBy({ it.col }, { it.row }))
+                    .firstOrNull { (entranceCount[it] ?: 0) < maxPerEntrance }
+                    ?: continue
 
-            // Pick up to 2 entrance tiles that have capacity remaining
-            val entrances = adjacentRoads
-                .filter { (entranceCount[it] ?: 0) < maxPerEntrance }
-                .take(2)
+                entranceCount[entrance] = (entranceCount[entrance] ?: 0) + 1
+                for (pos in footprint) {
+                    tiles[pos] = TileType.BuildingPart
+                    available -= pos
+                }
+                result += Building(BuildingId("b${++idCounter}"), type, listOf(entrance), footprint)
+                placed = true
+                break
+            }
 
-            if (entrances.isEmpty()) return null  // capacity violation
-
-            for (e in entrances) entranceCount[e] = (entranceCount[e] ?: 0) + 1
-
-            val occupied = block.toSet()
-            for (pos in occupied) tiles[pos] = TileType.BuildingPart
-            result += Building(BuildingId("b${++idCounter}"), type, entrances, occupied)
+            if (!placed) return null
         }
 
         return result
+    }
+
+    // Largest square of up to maxSize × maxSize containing anchor with all tiles in available.
+    // Falls back to 1×1 (anchor alone) which always succeeds.
+    private fun growFootprint(anchor: TilePos, maxSize: Int, available: Set<TilePos>): Set<TilePos> {
+        for (size in maxSize downTo 2) {
+            for (dc in 0 until size) {
+                for (dr in 0 until size) {
+                    val minCol = anchor.col - dc
+                    val minRow = anchor.row - dr
+                    val footprint = buildSet {
+                        for (col in minCol until minCol + size)
+                            for (row in minRow until minRow + size)
+                                add(TilePos(col, row))
+                    }
+                    if (footprint.all { it in available }) return footprint
+                }
+            }
+        }
+        return setOf(anchor)
     }
 
     // Iteratively demotes intersection tiles whose declared arms include unbacked directions.

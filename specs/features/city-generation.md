@@ -250,7 +250,44 @@ tile promotions and reconstruction. `City.revealExpansion()` is renamed `City.ap
 `HardCodedCityGenerator` keeps its existing layout and ignores `random` — it is deterministic
 by construction. It gains the new method signatures only.
 
-### 4. BalanceConfig Additions
+### 4. `isStraightRoadTile` helper + entrance constraint
+
+> **Draft constraint** (to be promoted to `core_architecture.md` on graduation)
+
+Building entrances and exits MUST be placed only on straight road tiles (`StraightH` or
+`StraightV`). Turn tiles are `isRoadTile() == true` but a driveway entering a curve has no
+physical meaning and looks wrong in the renderer.
+
+Add a helper to `TileType.kt` in `domain/`:
+
+```kotlin
+fun TileType.isStraightRoadTile(): Boolean =
+    this == TileType.StraightH || this == TileType.StraightV
+```
+
+**Usage**:
+- `placeBuildings` entrance filter: `tiles[p]?.isStraightRoadTile() == true` (replaces the
+  current `isRoadTile()` guard).
+- `findBuildableAreas` frontage: a tile is frontage only if it is adjacent to at least one
+  `isStraightRoadTile()` tile. Tiles adjacent exclusively to turns, intersections, or dead ends
+  are **not** frontage and therefore not eligible for building placement.
+
+**What changes**:
+- `TileType.kt`: add `isStraightRoadTile()`. *(implemented)*
+- `ProceduralCityGenerator.findBuildableAreas`: restrict frontage to tiles with a straight
+  road neighbour. *(implemented)*
+- `ProceduralCityGenerator.placeBuildings`: update entrance filter. *(implemented)*
+- `core_architecture.md` constraint (line ~825): tighten from "road tile" to "straight road
+  tile" on graduation.
+
+**Future work** (not yet implemented — address in a dedicated follow-up):
+- `HardCodedCityGenerator`: audit that all declared `Building.entrances` are `isStraightRoadTile()`
+  tiles; fix any that sit on turns or intersections.
+- `TopologyBuilder`: add a `check` (or validation utility) that every `Building.entrances` entry
+  satisfies `isStraightRoadTile()`, so the constraint is enforced at topology-build time for all
+  generators, not just `ProceduralCityGenerator`.
+
+### 5. BalanceConfig Additions
 
 > **Draft: new fields**
 >
@@ -555,33 +592,70 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   last-terminal perpendiculars from Pass 2 become `DeadEnd` tiles. Dead ends produced here
   may later serve as nightly growth hooks in Stage 3.
 
-- **S2-5 — Enclosed-block detection**
-  Replace the hardcoded block enumeration with `fun findBlocks(tiles: Map<TilePos, TileType>,
-  bbox: TileRect): List<Set<TilePos>>`:
-  1. Flood-fill from every position just outside `bbox` (4 border strips, 1 tile wide), treating
-     road tiles and `BuildingPart` as barriers, to mark all exterior empty positions.
-  2. Collect all positions inside `bbox` that are neither road, `BuildingPart`, nor exterior.
-  3. Return each 4-connected component of those positions as one block.
-  `TileRect` can be an inline data class `(minCol, minRow, maxCol, maxRow)` local to this file.
+- **S2-5 — Buildable-area discovery**
+  Replace `findBlocks` with `fun findBuildableAreas(tiles: Map<TilePos, TileType>): List<BuildableArea>`:
 
-- **S2-6 — Building assignment**
-  Replace `placeBuildings(tiles, nCols, nRows, ipos)` with `placeBuildings(tiles: MutableMap<TilePos,
-  TileType>, blocks: List<Set<TilePos>>, centre: TilePos): List<Building>?`:
-  1. Compute each block's centroid distance² from `centre`; sort ascending.
-  2. Assign types in order per R5 table (Office × 2, ShoppingMall × 1, Residential × 4,
-     MultiLevelGarage × 1, CarDealership × 1; any extra blocks → Residential).
-  3. For each block: mark all positions as `BuildingPart`; pick entrance tiles (road tiles adjacent
-     to the block perimeter, one per reachable cardinal boundary); verify each entrance tile hosts
-     ≤ `cellsInTile − 1` buildings so far; return `null` on violation.
+  ```kotlin
+  private data class BuildableArea(
+      val tiles: Set<TilePos>,      // all eligible empty tiles within buildingBlockDepth of a road
+      val frontage: Set<TilePos>,   // subset at depth 1 — directly adjacent to a road tile
+  )
+  ```
+
+  Algorithm:
+  1. Multi-source BFS from every road tile into empty space, recording distance to nearest road.
+     Stop expanding at `config.buildingBlockDepth`; do not cross road tiles.
+  2. Eligible tiles: positions that are empty (absent from `tiles` map or `TileType.Empty`) and
+     reached by the BFS (distance ≥ 1).
+  3. Frontage: the eligible subset at distance exactly 1.
+  4. Return each 4-connected component of eligible tiles as one `BuildableArea`, with its
+     `frontage` being the intersection of that component and the global frontage set.
+
+  Frontage is a static property of position relative to road tiles; it does not change as
+  buildings are placed during step S2-6.
+
+  > **Status**: implemented as `findBlocks` (depth-limited BFS). Rename to `findBuildableAreas`,
+  > add `BuildableArea` data class, and expose the `frontage` subset.
+
+- **S2-6 — Building placement**
+  Replace `placeBuildings` with `fun placeBuildings(tiles: MutableMap<TilePos, TileType>,
+  areas: List<BuildableArea>, centre: TilePos): List<Building>?`.
+
+  Buildings are at most 3×3 tiles; `Residential` is typically 1×1. Tiles in the buildable areas
+  are already fine-grained enough to serve as individual plots — no rectangle pre-allocation is
+  needed.
+
+  Algorithm (greedy, one building per iteration):
+
+  1. Maintain a mutable pool of available tiles: `available = areas.flatMap { it.tiles }.toMutableSet()`.
+     Frontage is fixed for the lifetime of this call (road positions do not change).
+  2. For each building type in the placement sequence (Office ×2, ShoppingMall ×1,
+     Residential ×4, MultiLevelGarage ×1, CarDealership ×1):
+     a. Compute the set of **candidate frontage tiles**: positions that are in `available` AND
+        directly adjacent to a road tile in `tiles`.
+     b. Rank candidates by distance² from `centre`: ascending for commercial types (Office,
+        ShoppingMall, MultiLevelGarage, CarDealership), descending for Residential.
+     c. Try each candidate in rank order until one succeeds:
+        - Determine target footprint size for the type (e.g. up to 2×2 for Office/Mall/Garage,
+          1×1 for Residential/CarDealership). Try the largest size first; fall back to smaller
+          if insufficient available tiles.
+        - Grow the footprint as the largest axis-aligned rectangle of the target size whose
+          tiles are all in `available` and that includes the candidate frontage tile.
+        - The entrance is any road tile adjacent to the footprint (at least one exists because
+          the footprint contains a frontage tile).
+        - Verify the entrance tile hosts ≤ `cellsInTile − 1` buildings so far; skip candidate
+          if violated.
+        - On success: mark all footprint positions as `BuildingPart` in `tiles`, remove them
+          from `available`, record the `Building`.
+     d. If no candidate succeeds for this building type, return `null`.
 
 - **S2-7 — Wire and validate**
   In `tryGenerate()`, after Pass 2, call:
   1. `stripDanglingArms(tiles)` — demote all unbacked arms to `DeadEnd` or simpler tile types.
   2. `verifyArmConsistency(tiles)` — return `null` if non-empty (validation gate 3; should always
      pass after stripping, but kept as a safety net).
-  3. `findBlocks(tiles, bbox)` — compute blocks; return `null` if fewer blocks than
-     `config.initialMinResidential + config.initialMinDealerships + config.initialMinFunctional`.
-  4. `placeBuildings(tiles, blocks, centre)` — return `null` if it returns `null` (validation gate 5).
+  3. `findBuildableAreas(tiles)` — compute areas.
+  4. `placeBuildings(tiles, areas, centre)` — return `null` if it returns `null` (validation gate 5).
   5. Check minimum building-type counts; return `null` if any unmet.
   6. `bfsConnected(tiles)` — return `null` if false.
   7. Return `City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)`.
