@@ -8,7 +8,7 @@ fun verifyArmConsistency(tiles: Map<TilePos, TileType>): List<TilePos> =
         }
         .map { it.key }
 
-private fun armTracesToIntersection(tiles: Map<TilePos, TileType>, start: TilePos, arm: CardinalDir): Boolean {
+internal fun armTracesToIntersection(tiles: Map<TilePos, TileType>, start: TilePos, arm: CardinalDir): Boolean {
     var pos = start.step(arm)
     var direction = arm
     while (tiles[pos]?.isRoadTile() == true) {

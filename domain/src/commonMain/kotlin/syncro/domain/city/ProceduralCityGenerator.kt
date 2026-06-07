@@ -127,6 +127,17 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             // Arms declared by the intersection but not yet road-connected become new hooks
             val openArms = terminalArms - naturalArms
             frontier += openArms.map { GrowthHook(terminal, it) }
+
+            // Source tile update (Option B): recompute h.pos type from its actual backed neighbours.
+            // Without this, Pass-1 endpoints stay typed as IntersectionX (4 arms) even after only
+            // one arm is filled, inflating the isIntersectionTile count and causing the loop to exit
+            // before enough real intersections exist. After this update the loop count reflects the
+            // post-strip topology directly — an endpoint with only 2 backed arms becomes a Turn tile,
+            // which is not isIntersectionTile, so the loop keeps running until the target is truly met.
+            val backed = CardinalDir.entries.filter { dir ->
+                tiles[h.pos.step(dir)]?.let { it.isRoadTile() || it.isIntersectionTile() } == true
+            }.toSet()
+            if (backed.isNotEmpty()) tiles[h.pos] = inferTileType(backed)
         }
 
         return frontier
@@ -311,9 +322,9 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         return setOf(anchor)
     }
 
-    // Iteratively demotes intersection tiles whose declared arms include unbacked directions.
-    // Terminates when a full sweep produces no changes; after this every declared arm points
-    // at an actual road or intersection tile, so verifyArmConsistency returns empty.
+    // Iteratively demotes intersection tiles whose declared arms do not trace all the way to
+    // another intersection. Terminates when a full sweep produces no changes; after this every
+    // declared arm is verified end-to-end, so verifyArmConsistency is always a no-op.
     private fun stripDanglingArms(tiles: MutableMap<TilePos, TileType>) {
         var changed = true
         while (changed) {
@@ -322,11 +333,11 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
                 val tile = tiles[pos] ?: continue
                 val declared = tile.connectedArms()
                 if (declared.isEmpty()) continue
-                val backed = declared.filter { dir ->
-                    tiles[pos.step(dir)]?.let { it.isRoadTile() || it.isIntersectionTile() } == true
+                val tracing = declared.filter { dir ->
+                    armTracesToIntersection(tiles, pos, dir)
                 }.toSet()
-                if (backed.size < declared.size) {
-                    if (backed.isEmpty()) tiles.remove(pos) else tiles[pos] = inferTileType(backed)
+                if (tracing.size < declared.size) {
+                    if (tracing.isEmpty()) tiles.remove(pos) else tiles[pos] = inferTileType(tracing)
                     changed = true
                 }
             }

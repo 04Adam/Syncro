@@ -65,21 +65,45 @@ iteration:
 1. Pick a frontier tile, weighted toward quadrants of the bounding box that are
    under-populated (fewest existing intersections in that quadrant) to keep growth isotropic.
 2. Pick one open arm direction from that tile.
-3. Extend a segment of 2–4 road tiles in that direction, place a new `IntersectionT` or
-   `IntersectionX` at the terminal position, register its open arms in the frontier.
-4. Continue until `initialMinIntersections` (and `initialMinXIntersections`) are satisfied.
+3. **Cross-street scan**: examine each intermediate position `p = h.pos.step(h.dir, i)` for
+   `i ∈ 1..L` before placing any tiles:
+   - If `p` is empty: will receive a straight segment tile (`StraightH` or `StraightV`).
+   - If `p` holds the perpendicular straight tile (StraightV for an E/W extension, StraightH
+     for an N/S extension): mark `p` as a cross-street — it will be promoted to `IntersectionX`
+     instead of the normal segment tile.
+   - If `p` holds any other tile type: discard hook, continue the outer loop.
+4. Place segment tiles at empty intermediate positions; place `IntersectionX` at cross-street
+   positions. Place a new `IntersectionT` or `IntersectionX` at the terminal position, register
+   its open arms in the frontier.
+5. **Source tile update (Option B)**: after placing the segment and terminal, recompute the type
+   of `h.pos` from its actual current neighbours:
+   ```kotlin
+   val backed = CardinalDir.entries.filter { dir ->
+       tiles[h.pos.step(dir)]?.let { it.isRoadTile() || it.isIntersectionTile() } == true
+   }.toSet()
+   if (backed.isNotEmpty()) tiles[h.pos] = inferTileType(backed)
+   ```
+   This keeps `h.pos` accurately typed throughout Pass 2 — no `IntersectionX` endpoint silently
+   retains dangling arms until the strip pass. Because source tile demotions (e.g.
+   `IntersectionX` → `TurnNE` when a single hook is extended) are visible to the loop count
+   immediately, the loop exits when the tile map already represents the post-strip topology
+   intersection count.
+6. Continue until `initialMinIntersections` is satisfied.
 
-Every tile type along each segment is assigned from the neighbourhood lookup table in
-`specs/components/city.md`. Dead ends cannot arise because the rule "never extend a segment
-unless both endpoints are intersections" is enforced structurally.
-
-**Result**: 2–3 `IntersectionX` tiles cluster in the centre (short segments, high interaction,
-obvious first upgrade target); periphery intersections are naturally `IntersectionT` with longer
-free-flow segments. The centre/periphery gradient emerges without L-system complexity or
-grid-snapping logic.
+Every tile type along each segment is assigned from the neighbourhood lookup table. Dead ends
+cannot arise because the rule "never extend a segment unless both endpoints are intersections"
+is enforced structurally.
 
 If the post-generation BFS connectivity check fails, restart with a salted seed
 (`seed + retryCount`) — never patch a disconnected layout.
+
+**Result**: 2–3 `IntersectionX` tiles cluster in the centre (short segments, high interaction,
+obvious first upgrade target); periphery intersections are naturally `IntersectionT` with longer
+free-flow segments. Cross-streets between perpendicular segments produce additional `IntersectionX`
+tiles in the interior naturally. The centre/periphery gradient emerges without L-system
+complexity or grid-snapping logic.
+
+---
 
 ### R2 — Nightly expansion: frontier extension + pre-baked attachment arms
 
@@ -341,11 +365,16 @@ The generator MUST produce a city satisfying every row of this table before call
 ### Generation pipeline
 
 ```
-1a. Arterial pre-sketch — lay H and V corridors through city centre; place IntersectionX
-    at the crossing and at each corridor endpoint; tag endpoint open arms as growth hooks.
-1b. Frontier extension — branch from growth hooks until initialMinIntersections satisfied.
-2.  Assign TileType to each road position from its connected arm set (neighbourhood table).
-3.  Verify arm consistency: every declared arm traces to another intersection.
+1a. Pass 1: arterial pre-sketch — lay H and V corridors through city centre; place IntersectionX
+    at the crossing and at each corridor endpoint; tag 12 endpoint open arms as growth hooks
+    (3 per endpoint, all non-inward).
+1b. Pass 2: frontier extension — branch from growth hooks until initialMinIntersections
+    satisfied, with cross-street promotion when a segment crosses a perpendicular straight tile
+    and source tile update (Option B) after each extension.
+2.  Strip pass: iteratively strip intersection tiles whose declared arms fail
+    armTracesToIntersection until stable; see S2-4.5.
+3.  Validation gates: arm consistency check (safety net), then minimum count checks:
+    initialMinIntersections and initialMinXIntersections on the stripped tile map.
 4.  Fill enclosed blocks with BuildingPart tiles.
 5.  Place Building records (commercial near centre, Residential at periphery); assign
     entrance tiles; verify entrance-cell capacity.
@@ -516,9 +545,10 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 - `ProceduralCityGenerator : CityGenerator` in `domain/src/commonMain/kotlin/syncro/domain/city/`.
 - `generate(random)` — full two-pass implementation:
   - Pass 1: arterial pre-sketch (H + V corridors, crossing `IntersectionX`, endpoint growth hooks).
-  - Pass 2: frontier extension until `initialMinIntersections` satisfied, quadrant-weighted pick.
+  - Pass 2: frontier extension until `initialMinIntersections` satisfied, quadrant-weighted pick,
+    cross-street promotion, source tile update after each extension.
   - Building placement: commercial blocks near centre, `Residential` at periphery.
-  - Validation gates 3 and 5 (arm consistency + entrance capacity); retry with salted seed on failure.
+  - Validation gates (arm consistency + minimum counts); retry with salted seed on failure.
 - `generateEvolution()` returns `CityEvolution.empty()` (nightly growth is Stage 3).
 
 **Acceptance**: all tests in §Test Specification → *ProceduralCityGenerator.generate()* pass.
@@ -526,7 +556,8 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 
 **Implementation tasks** (ordered by dependency; each is a self-contained commit):
 
-- **S2-1 — `inferTileType` helper**
+- **S2-1 — `inferTileType` helper** *(implemented)*
+
   Pure function `fun inferTileType(connectedArms: Set<CardinalDir>): TileType` (package-private in
   `domain/.../city/`).  Maps each arm set to the correct tile type:
   `{d}` (size 1) → `DeadEnd(closedSide = d.opposite)`; `{E,W}` → `StraightH`;
@@ -535,12 +566,12 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   `{N,S,E,W}` → `IntersectionX`. Throw `IllegalArgumentException` for size 0 or size > 4.
   Used by Pass 1, Pass 2, and the arm-stripping pass (S2-4.5).
 
-- **S2-2 — Pass 1: arterial pre-sketch**
-  In `tryGenerate()`, remove the existing 4×4 grid block and replace with:
+- **S2-2 — Pass 1: arterial pre-sketch** *(implemented)*
+
+  In `tryGenerate()`:
   1. Draw segment length `segLen ∈ [2, 4]` from `random`.
   2. Derive half-lengths: `hHalf` and `vHalf` so that the bounding box contains at least
-     `config.initialMinIntersections` candidate intersection positions (use two arms of length
-     `segLen + 1` in each direction from centre as a lower bound).
+     `config.initialMinIntersections` candidate intersection positions.
   3. Pick `centre: TilePos` (e.g. `TilePos(0, 0)` — coordinates are relative, chosen once per
      attempt).
   4. Lay H arterial: fill positions `centre + col*E` for `col ∈ [-hHalf*step .. hHalf*step]` with
@@ -551,54 +582,94 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
      (already set).
   6. Collect growth hooks from all four endpoints: for each endpoint, register every arm
      direction **except** the one facing inward toward `centre` — 3 arms per endpoint = 12
-     `GrowthHook`s total. (The inward arm is already connected via the corridor; it is not
-     a hook.)
+     `GrowthHook`s total.
 
-- **S2-3 — `GrowthHook` and frontier helpers**
+- **S2-3 — `GrowthHook` and frontier helpers** *(implemented)*
+
   Declare `private data class GrowthHook(val pos: TilePos, val dir: CardinalDir)` inside
   `ProceduralCityGenerator` (not a file-level type — used only here).
   Add `fun TilePos.quadrant(centre: TilePos): Int` (0 = NW, 1 = NE, 2 = SW, 3 = SE) and a
   helper that counts current intersections per quadrant from a `Map<TilePos, TileType>`.
 
-- **S2-4 — Pass 2: frontier extension loop**
+- **S2-4 — Pass 2: frontier extension loop** *(needs changes)*
+
   In `tryGenerate()`, after Pass 1, loop until
   `tiles.values.count { it.isIntersectionTile() } >= config.initialMinIntersections`:
   1. Count intersections per quadrant; collect hooks whose quadrant matches the minimum count
      (ties broken by picking randomly via `random`).
   2. Pick one hook `h` from that subset; remove it from the frontier.
   3. Draw `L = 2 + random.nextInt(3)`.
-  4. Compute `terminal = h.pos.step(h.dir, L + 1)`. If `terminal` is already in `tiles`, skip
-     (discard hook, continue loop).
-  5. Place `L` straight tiles between `h.pos` and `terminal` using `inferTileType({h.dir.opposite,
-     h.dir})` — yields `StraightH` or `StraightV`.
-  6. Compute terminal's connected arms: start with `{h.dir.opposite}`, then add any adjacent
-     occupied road position's direction. Call `inferTileType(arms)`; place result at `terminal`.
-  7. Register all open arms of `terminal` (directions not in `arms`) as new `GrowthHook`s.
+  4. **Cross-street scan**: for each intermediate position `p = h.pos.step(h.dir, i)` for
+     `i ∈ 1..L`:
+     - If `p` is empty: will receive `segType`.
+     - If `tiles[p]` is the perpendicular straight tile (StraightV for E/W extensions, StraightH
+       for N/S extensions): mark `p` as a cross-street — will be promoted to `IntersectionX`.
+     - Anything else at `p`: discard hook, `continue` the outer loop.
+  5. Check `terminal = h.pos.step(h.dir, L + 1)`. If `terminal ∈ tiles`: discard hook, continue.
+  6. Place segment tiles: write `segType` at empty intermediate positions; write `IntersectionX`
+     at cross-street positions (promoting the perpendicular straight tile).
+  7. Compute terminal's connected arms: start with `{h.dir.opposite()}`, then add any direction
+     `d ≠ h.dir.opposite()` where `terminal.step(d) ∈ tiles`. If `|naturalArms| < 3`, augment
+     to `CardinalDir.entries.toSet() - h.dir` (3 arms: back + 2 perpendiculars).
+     Write `inferTileType(terminalArms)` at `terminal`.
+  8. Register `terminalArms - naturalArms` as new `GrowthHook`s.
+  9. **Source tile update (Option B)**: recompute `tiles[h.pos]` from actual neighbours:
+     ```kotlin
+     val backed = CardinalDir.entries.filter { dir ->
+         tiles[h.pos.step(dir)]?.let { it.isRoadTile() || it.isIntersectionTile() } == true
+     }.toSet()
+     if (backed.isNotEmpty()) tiles[h.pos] = inferTileType(backed)
+     ```
+
   If the frontier empties before the target is met, return `null` (triggers retry).
 
-- **S2-4.5 — Arm-stripping pass**
-  Pure function `fun stripDanglingArms(tiles: Map<TilePos, TileType>): Map<TilePos, TileType>`.
-  Iterates until stable:
-  1. For each tile at `pos` that is a road or intersection tile (i.e. `isRoadTile() || isIntersectionTile()`):
-     compute `backedArms = connectedArms(tiles[pos]).filter { dir -> tiles[pos.step(dir)]
-     ?.let { it.isRoadTile() || it.isIntersectionTile() } == true }`.
-  2. If `backedArms.size < connectedArms(tiles[pos]).size`: replace the tile with
-     `inferTileType(backedArms)`. If `backedArms` is empty, remove the position from the map
-     (should not occur with valid Pass 1 + Pass 2 output, but prevents a crash if it does).
-  3. Repeat until a full sweep produces no changes.
+  **Why Option B is necessary**: without it, endpoint tiles stay typed as `IntersectionX` with
+  dangling arms throughout Pass 2. The loop count is inflated by endpoints that will later be
+  stripped to `Turn`/`Straight` (not `isIntersectionTile`), causing the loop to exit too early
+  and the post-strip count to fall below `initialMinIntersections`.
 
-  After this pass every declared arm is backed by a road or intersection neighbour, so
-  `verifyArmConsistency` will return an empty list. Unextended Pass 1 endpoint arms and
-  last-terminal perpendiculars from Pass 2 become `DeadEnd` tiles. Dead ends produced here
-  may later serve as nightly growth hooks in Stage 3.
+  **Why cross-streets are necessary**: Pass 2 terminals are always `IntersectionT` or `DeadEnd`
+  after stripping — never `IntersectionX`. The centre crossing from Pass 1 is the only
+  `IntersectionX` tile the algorithm can produce without cross-streets, making
+  `initialMinXIntersections > 1` unachievable.
 
-- **S2-5 — Buildable-area discovery**
+- **S2-4.5 — Arm-stripping pass** *(needs changes)*
+
+  Current implementation uses an immediate-neighbour backed check:
+  ```kotlin
+  val backed = declared.filter { dir ->
+      tiles[pos.step(dir)]?.let { it.isRoadTile() || it.isIntersectionTile() } == true
+  }.toSet()
+  ```
+  This produces `Turn`/`Straight` tiles for 2-backed-arm configurations. Those tiles are opaque
+  to further stripping (`connectedArms()` = ∅) but redirect `armTracesToIntersection` traces
+  into empty space when approached from a non-connected side, causing `verifyArmConsistency` to
+  fail for denser cities (empirically: `initialMinIntersections > ~49`).
+
+  **Replace the backed-arm filter with a full-trace check:**
+  ```kotlin
+  val tracing = declared.filter { dir -> armTracesToIntersection(tiles, pos, dir) }.toSet()
+  if (tracing.size < declared.size) {
+      if (tracing.isEmpty()) tiles.remove(pos) else tiles[pos] = inferTileType(tracing)
+      changed = true
+  }
+  ```
+
+  The invariant established after this strip: every declared arm of every intersection tile
+  traces all the way to another intersection tile. As a corollary, any `Turn`/`Straight` tile
+  produced (2-arm `inferTileType` result) has both arms verified to trace — which guarantees
+  that all four possible entry directions through that tile also resolve to an intersection via
+  `roadExitDir`'s redirect. `verifyArmConsistency` is therefore always satisfied after this
+  strip, for any city size.
+
+- **S2-5 — Buildable-area discovery** *(implemented)*
+
   Replace `findBlocks` with `fun findBuildableAreas(tiles: Map<TilePos, TileType>): List<BuildableArea>`:
 
   ```kotlin
   private data class BuildableArea(
       val tiles: Set<TilePos>,      // all eligible empty tiles within buildingBlockDepth of a road
-      val frontage: Set<TilePos>,   // subset at depth 1 — directly adjacent to a road tile
+      val frontage: Set<TilePos>,   // subset at depth 1 — directly adjacent to a straight road tile
   )
   ```
 
@@ -607,17 +678,16 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
      Stop expanding at `config.buildingBlockDepth`; do not cross road tiles.
   2. Eligible tiles: positions that are empty (absent from `tiles` map or `TileType.Empty`) and
      reached by the BFS (distance ≥ 1).
-  3. Frontage: the eligible subset at distance exactly 1.
+  3. Frontage: the eligible subset at distance exactly 1, restricted to positions adjacent to at
+     least one `isStraightRoadTile()` tile.
   4. Return each 4-connected component of eligible tiles as one `BuildableArea`, with its
      `frontage` being the intersection of that component and the global frontage set.
-
-  Frontage is a static property of position relative to road tiles; it does not change as
-  buildings are placed during step S2-6.
 
   > **Status**: implemented as `findBlocks` (depth-limited BFS). Rename to `findBuildableAreas`,
   > add `BuildableArea` data class, and expose the `frontage` subset.
 
-- **S2-6 — Building placement**
+- **S2-6 — Building placement** *(implemented)*
+
   Replace `placeBuildings` with `fun placeBuildings(tiles: MutableMap<TilePos, TileType>,
   areas: List<BuildableArea>, centre: TilePos): List<Building>?`.
 
@@ -632,7 +702,7 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   2. For each building type in the placement sequence (Office ×2, ShoppingMall ×1,
      Residential ×4, MultiLevelGarage ×1, CarDealership ×1):
      a. Compute the set of **candidate frontage tiles**: positions that are in `available` AND
-        directly adjacent to a road tile in `tiles`.
+        directly adjacent to a straight road tile in `tiles`.
      b. Rank candidates by distance² from `centre`: ascending for commercial types (Office,
         ShoppingMall, MultiLevelGarage, CarDealership), descending for Residential.
      c. Try each candidate in rank order until one succeeds:
@@ -641,137 +711,32 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
           if insufficient available tiles.
         - Grow the footprint as the largest axis-aligned rectangle of the target size whose
           tiles are all in `available` and that includes the candidate frontage tile.
-        - The entrance is any road tile adjacent to the footprint (at least one exists because
-          the footprint contains a frontage tile).
+        - The entrance is any straight road tile adjacent to the footprint (at least one exists
+          because the footprint contains a frontage tile).
         - Verify the entrance tile hosts ≤ `cellsInTile − 1` buildings so far; skip candidate
           if violated.
         - On success: mark all footprint positions as `BuildingPart` in `tiles`, remove them
           from `available`, record the `Building`.
      d. If no candidate succeeds for this building type, return `null`.
 
-- **S2-7 — Wire and validate**
+- **S2-7 — Wire and validate** *(needs additions)*
+
   In `tryGenerate()`, after Pass 2, call:
-  1. `stripDanglingArms(tiles)` — demote all unbacked arms to `DeadEnd` or simpler tile types.
-  2. `verifyArmConsistency(tiles)` — return `null` if non-empty (validation gate 3; should always
-     pass after stripping, but kept as a safety net).
-  3. `findBuildableAreas(tiles)` — compute areas.
-  4. `placeBuildings(tiles, areas, centre)` — return `null` if it returns `null` (validation gate 5).
-  5. Check minimum building-type counts; return `null` if any unmet.
-  6. `bfsConnected(tiles)` — return `null` if false.
-  7. Return `City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)`.
-
-**Implementation notes — bugs found post-implementation**
-
-Three structural bugs cause `verifyArmConsistency` to reject every attempt across all 50 retries,
-producing the `IllegalStateException` at startup.
-
----
-
-**Bug 1 — Pass 2 loop never executes (primary cause)**
-
-Pass 1 places 5 `IntersectionX` tiles: centre + the four corridor endpoints (hLeft, hRight,
-vTop, vBot). The Pass 2 loop condition is:
-
-```kotlin
-while (tiles.values.count { it.isIntersectionTile() } < config.initialMinIntersections)
-```
-
-With `initialMinIntersections = 3` (the default), this evaluates to `5 < 3 = false`
-immediately. Pass 2 never runs. The 4 growth hooks from Pass 1 are returned but never
-processed, so no arms are ever extended from the endpoints.
-
-**Fix — Bug 1**: Raise `initialMinIntersections` default in `BalanceConfig` to `9`. Pass 1
-always yields 5 intersections; with a target of 9, Pass 2 must add at least 4 more, which is
-well within reach given the 12 initial hooks produced by the updated Pass 1 (see Bug 2 fix).
-The loop condition itself is correct — only the default was wrong.
-
----
-
-**Bug 2 — Endpoint tiles are IntersectionX with 3 dangling arms each (primary cause)**
-
-Each corridor endpoint (hLeft, hRight, vTop, vBot) is placed as `IntersectionX`. The
-`connectedArms()` rule for `IntersectionX` declares all four directions `{N, S, E, W}`.
-Structurally, however, each endpoint only has one connected arm — the one facing inward toward
-centre through the corridor.
-
-For example, `hLeft`:
-- E arm: connected via `StraightH` tiles to centre ✓
-- W arm: registered as a `GrowthHook` but never extended (Pass 2 skipped due to Bug 1) ✗
-- N arm: not even registered as a hook; traces to empty space ✗
-- S arm: not even registered as a hook; traces to empty space ✗
-
-This is 3 dangling arms on each of 4 endpoints = 12 dangling arms in total.
-`verifyArmConsistency` catches every one of them. `tryGenerate` returns `null` on every
-attempt, exhausting all 50 retries and crashing.
-
-**Fix — Bug 2**: Two sub-fixes applied together.
-
-1. **Pass 1 hook registration** (S2-2): register *all non-inward open arms* of each endpoint
-   as growth hooks — 3 arms × 4 endpoints = 12 initial hooks total. The single-outward-hook
-   rule is replaced. With 12 hooks, Pass 2 has sufficient material to reach the raised target
-   and leaves fewer arms for the stripping pass.
-2. **Arm-stripping pass** (S2-4.5): after Pass 2 and before `verifyArmConsistency`, sweep all
-   tiles and iteratively replace any tile with unbacked declared arms using
-   `inferTileType(backedArms)`. A position whose single remaining backed arm is `d` becomes
-   `DeadEnd(closedSide = d.opposite)` — a valid topology tile that passes `verifyArmConsistency`.
-
----
-
-**Bug 3 — Pass 2 terminal augmentation creates trailing dangling arms (secondary; affects
-higher configs)**
-
-Even if `initialMinIntersections` were raised above 5 so Pass 2 runs, it would still fail.
-When Pass 2 places a terminal, it augments the declared arms to at least 3:
-
-```kotlin
-val terminalArms: Set<CardinalDir> = if (naturalArms.size >= 3) naturalArms
-    else CardinalDir.entries.toSet() - h.dir   // 3 arms: back + 2 perpendiculars
-```
-
-The two perpendicular arms become new `GrowthHook`s and are declared in the tile type (as
-`IntersectionT`). When the loop terminates as soon as the intersection count is met, the
-last-placed terminal always has 2 declared arms pointing at empty space. `verifyArmConsistency`
-catches those too.
-
-**Fix — Bug 3**: The arm-stripping pass (S2-4.5) handles this. When Pass 2 terminates as soon
-as the intersection count is met, the terminal's forced perpendicular arms are stripped:
-`inferTileType(backedArms)` produces the correct tile. If only the inbound arm is backed, the
-terminal becomes `DeadEnd(closedSide = inboundDir.opposite)`. The S2-1 extension of
-`inferTileType` to accept `|arms| == 1` is a prerequisite for this to produce a valid tile
-rather than throwing.
-
----
-
-**Root cause summary**
-
-The three bugs share one underlying assumption that turned out to be wrong: the algorithm
-treats `IntersectionX` as the *intent* (will eventually be extended in all four directions)
-rather than a statement of *current connectivity*. The validation gate (`verifyArmConsistency`)
-correctly enforces current connectivity, so the two are always in conflict unless every
-declared arm is backed by an actual road tile at placement time.
-
----
-
-**Resolution — rebase complete**
-
-`DeadEnd(val closedSide: CardinalDir)` is now in `core_architecture.md` (promoted via
-`rebase.patch`). The two-pass algorithm is retained unchanged in structure; three targeted
-fixes close the bugs above:
-
-1. `initialMinIntersections` default raised to `9` — ensures Pass 2 runs. *(Bug 1, BalanceConfig)*
-2. Pass 1 registers all non-inward endpoint arms as growth hooks (12 total). *(Bug 2, S2-2)*
-3. `inferTileType` extended to handle `|arms| == 1` → `DeadEnd(closedSide = d.opposite)`. *(Bug 2/3, S2-1)*
-4. Arm-stripping pass added as **S2-4.5** — iteratively replaces tiles with unbacked declared
-   arms using `inferTileType(backedArms)` until stable; runs after Pass 2, before
-   `verifyArmConsistency`. *(Bug 2/3, new task)*
-
-The stripping algorithm reuses `inferTileType`, so the same lookup table governs placement
-*and* cleanup. `verifyArmConsistency` remains strict — every declared arm must trace to a tile
-— and `DeadEnd` satisfies this because it produces `TopologyNode`s.
-
-Dead ends serve two gameplay roles: residential street endings in building estates, and arterial
-growth tips that visually signal where the city will expand next night. The generator produces
-them only as a byproduct of the stripping pass — they are not a design goal.
+  1. `stripDanglingArms(tiles)` — trace-based strip (see S2-4.5).
+  2. `verifyArmConsistency(tiles)` — return `null` if non-empty (validation gate; should always
+     pass after trace-based stripping, but kept as a safety net).
+  3. **[new]** Intersection count check: return `null` if
+     `tiles.values.count { it.isIntersectionTile() } < config.initialMinIntersections`.
+     Catches the residual case where terminals adjacent to foreign road tiles were stripped from
+     `IntersectionT` to `Turn`/`Straight` (not `isIntersectionTile`), reducing the count below
+     target after the loop exited.
+  4. **[new]** X-intersection check: return `null` if
+     `tiles.values.count { it == TileType.IntersectionX } < config.initialMinXIntersections`.
+  5. `findBuildableAreas(tiles)` — compute areas.
+  6. `placeBuildings(tiles, areas, centre)` — return `null` if it returns `null` (validation gate).
+  7. Check minimum building-type counts; return `null` if any unmet.
+  8. `bfsConnected(tiles)` — return `null` if `false`.
+  9. Return `City.create(tiles, buildings.associateBy { it.id }, day = 1, config = config)`.
 
 ---
 
@@ -834,7 +799,6 @@ smoke check: restart with the same `randomSeed` produces the same starting city 
 
 ```kotlin
 // Determinism: same random state → identical City structure
-val rng = Random(42)
 val c1 = gen.generate(Random(42))
 val c2 = gen.generate(Random(42))
 assert(c1.tiles == c2.tiles && c1.buildings.keys == c2.buildings.keys)
