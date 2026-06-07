@@ -542,6 +542,8 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 
 ### Stage 2 — ProceduralCityGenerator: initial generation `[domain]`
 
+> **Status**: Implemented (2026-06-07)
+
 **Delivers:**
 - `ProceduralCityGenerator : CityGenerator` in `domain/src/commonMain/kotlin/syncro/domain/city/`.
 - `generate(random)` — full two-pass implementation:
