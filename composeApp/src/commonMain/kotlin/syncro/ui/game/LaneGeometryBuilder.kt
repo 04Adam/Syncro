@@ -92,6 +92,19 @@ object LaneGeometryBuilder {
             pos = pos.step(direction)
         }
 
+        // Two intersection tiles can be directly adjacent (0-cell road edge). The loop above
+        // produces no points in that case, so synthesise a degenerate 2-point geometry at the
+        // shared tile boundary. Both points share the same coordinates; progression 0→1 satisfies
+        // LaneGeometry's minimum-2-points requirement and vehicles traverse it instantaneously.
+        if (raw.isEmpty()) {
+            val (_, boundary) = entryExitPoints(sourceIntersection.id.tilePos, exitArm)
+            val heading = directionHeading(exitArm)
+            return LaneGeometry(edge.id, listOf(
+                PathPoint(0f, boundary.x, boundary.y, heading),
+                PathPoint(1f, boundary.x, boundary.y, heading),
+            ))
+        }
+
         return LaneGeometry(edge.id, dedupeAndClamp(raw))
     }
 

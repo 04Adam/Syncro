@@ -1,5 +1,6 @@
 package syncro.domain.city
 
+import kotlin.random.Random
 import syncro.domain.city.CardinalDir.E
 import syncro.domain.city.CardinalDir.N
 import syncro.domain.city.CardinalDir.S
@@ -18,7 +19,7 @@ import syncro.domain.city.CardinalDir.W
  */
 class HardCodedCityGenerator : CityGenerator {
 
-    override fun generate(): City {
+    override fun generate(random: Random): City {
         val roadTiles = buildRoadTiles()
         val buildings = buildBuildings()
         val buildingTiles = buildings.values

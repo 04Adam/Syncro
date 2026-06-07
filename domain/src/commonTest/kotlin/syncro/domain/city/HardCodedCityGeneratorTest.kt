@@ -1,5 +1,6 @@
 package syncro.domain.city
 
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -7,7 +8,7 @@ import kotlin.test.assertTrue
 
 class HardCodedCityGeneratorTest {
 
-    private val city by lazy { HardCodedCityGenerator().generate() }
+    private val city by lazy { HardCodedCityGenerator().generate(Random.Default) }
 
     @Test
     fun roadTileCountIsAtLeast200() {
@@ -175,8 +176,8 @@ class HardCodedCityGeneratorTest {
 
     @Test
     fun generateIsDeterministic() {
-        val c1 = HardCodedCityGenerator().generate()
-        val c2 = HardCodedCityGenerator().generate()
+        val c1 = HardCodedCityGenerator().generate(Random.Default)
+        val c2 = HardCodedCityGenerator().generate(Random.Default)
         assertEquals(c1.tiles, c2.tiles, "tiles must be identical across calls")
         assertEquals(c1.buildings, c2.buildings, "buildings must be identical across calls")
     }
@@ -199,5 +200,14 @@ class HardCodedCityGeneratorTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun armConsistencyReturnsEmptyListForHardCodedCity() {
+        val dangling = verifyArmConsistency(city.tiles)
+        assertTrue(
+            dangling.isEmpty(),
+            "Expected no dangling arms in HardCodedCityGenerator output, found at: $dangling",
+        )
     }
 }

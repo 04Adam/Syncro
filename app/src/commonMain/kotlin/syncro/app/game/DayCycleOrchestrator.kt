@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import syncro.domain.city.BuildingType
 import syncro.domain.city.CellPos
 import syncro.domain.city.City
-import syncro.domain.city.CityExpansion
+import syncro.domain.city.CityEvolution
 import syncro.domain.city.CityGenerator
 import syncro.domain.city.EdgeId
 import syncro.domain.city.VehicleId
@@ -36,9 +36,9 @@ class DayCycleOrchestrator(
 
     private var currentPhase: DayPhase = DayPhase.EARLY_MORNING
     private var vehicleCounter: Int = 0
-    private var currentCity: City = cityGenerator.generate()
+    private var currentCity: City = cityGenerator.generate(random)
     private var currentDay: Int = 1
-    private var _pendingExpansion: CityExpansion? = null
+    private var _pendingEvolution: CityEvolution? = null
     private var pendingMorningVehicles: List<Vehicle> =
         createVehicles(config.vehicleCountBase.roundToInt(), currentCity)
 
@@ -58,9 +58,9 @@ class DayCycleOrchestrator(
 
         return when {
             newPhase == DayPhase.NIGHT && currentPhase != DayPhase.NIGHT -> {
-                // Midnight crossing: force-park all in-transit vehicles, generate expansion.
+                // Midnight crossing: force-park all in-transit vehicles, generate evolution.
                 val vehiclesToPark = vehicles.filter { it.state is VehicleState.Moving }.map { it.id }
-                _pendingExpansion = cityGenerator.generateExpansion(currentCity)
+                _pendingEvolution = cityGenerator.generateEvolution(currentCity, random)
                 currentPhase = DayPhase.NIGHT
                 val upgraded = GameTourPhase.NightUpgrade
                 _tourPhase.value = upgraded
@@ -82,8 +82,8 @@ class DayCycleOrchestrator(
     fun endNight(): Boolean {
         if (_tourPhase.value != GameTourPhase.NightUpgrade) return false
 
-        val expansion = _pendingExpansion ?: CityExpansion.empty()
-        currentCity = currentCity.revealExpansion(expansion, config)
+        val evolution = _pendingEvolution ?: CityEvolution.empty()
+        currentCity = currentCity.applyEvolution(evolution, config)
         currentDay++
 
         val rngFactor = 1f - config.vehicleCountRngVariance +
@@ -97,7 +97,7 @@ class DayCycleOrchestrator(
         return true
     }
 
-    fun pendingExpansion(): CityExpansion? = _pendingExpansion
+    fun pendingEvolution(): CityEvolution? = _pendingEvolution
 
     // ── Vehicle creation ──────────────────────────────────────────────────────
 

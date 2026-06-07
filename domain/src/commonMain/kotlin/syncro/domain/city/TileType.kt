@@ -57,6 +57,14 @@ fun TileType.isIntersectionTile(): Boolean = when (this) {
     TileType.Empty -> false
 }
 
+fun TileType.isStraightRoadTile(): Boolean =
+    this == TileType.StraightH || this == TileType.StraightV
+
+fun TileType.isPerpendicularStraight(dir: CardinalDir): Boolean = when (dir) {
+    CardinalDir.E, CardinalDir.W -> this == TileType.StraightV
+    CardinalDir.N, CardinalDir.S -> this == TileType.StraightH
+}
+
 fun TileType.isRoadTile(): Boolean = when (this) {
     TileType.StraightH,
     TileType.StraightV,
@@ -70,6 +78,18 @@ fun TileType.isRoadTile(): Boolean = when (this) {
     is TileType.DeadEnd,
     TileType.BuildingPart,
     TileType.Empty -> false
+}
+
+// Returns connected arms for all traversable tile types (road and intersection).
+// Empty for BuildingPart, Empty, and any future non-traversable tile.
+fun TileType.allConnectedArms(): Set<CardinalDir> = when (this) {
+    TileType.StraightH -> setOf(CardinalDir.E, CardinalDir.W)
+    TileType.StraightV -> setOf(CardinalDir.N, CardinalDir.S)
+    TileType.TurnNE    -> setOf(CardinalDir.N, CardinalDir.E)
+    TileType.TurnNW    -> setOf(CardinalDir.N, CardinalDir.W)
+    TileType.TurnSE    -> setOf(CardinalDir.S, CardinalDir.E)
+    TileType.TurnSW    -> setOf(CardinalDir.S, CardinalDir.W)
+    else               -> connectedArms()
 }
 
 // Returns connected arms for intersection tiles only; empty for all other tile types.

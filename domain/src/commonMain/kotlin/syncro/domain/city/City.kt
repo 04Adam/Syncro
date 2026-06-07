@@ -10,10 +10,24 @@ data class City internal constructor(
     val day: Int,
     val gaussianSpatialMap: GaussianSpatialMap,
 ) {
-    fun revealExpansion(expansion: CityExpansion, config: BalanceConfig = BalanceConfig()): City {
-        val newTiles     = tiles + expansion.newTiles
-        val newBuildings = buildings + expansion.newBuildings.associateBy { it.id }
-        return create(newTiles, newBuildings, day, config)
+    fun applyEvolution(evolution: CityEvolution, config: BalanceConfig = BalanceConfig()): City {
+        // Step 1: remove removedTiles
+        val step1 = tiles - evolution.removedTiles
+        // Step 2: overwrite with modifiedTiles (promotions on surviving tiles)
+        check(evolution.modifiedTiles.keys.all { it in step1 }) {
+            "modifiedTiles keys must all be present after removedTiles removal"
+        }
+        val step2 = step1 + evolution.modifiedTiles
+        // Step 3: merge newTiles (must not overlap surviving tiles)
+        check(evolution.newTiles.keys.none { it in step2 }) {
+            "newTiles keys must not overlap with surviving tiles"
+        }
+        val step3 = step2 + evolution.newTiles
+        // Step 4: remove removedBuildings, add newBuildings
+        val step4 = (buildings - evolution.removedBuildings) +
+            evolution.newBuildings.associateBy { it.id }
+        // Step 5: rebuild topology unconditionally
+        return create(step3, step4, day, config)
     }
 
     companion object {

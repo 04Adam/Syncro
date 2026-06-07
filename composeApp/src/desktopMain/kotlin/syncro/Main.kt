@@ -15,6 +15,7 @@ import syncro.app.game.SimulationEngineImpl
 import syncro.app.game.initialSessionState
 import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
+import syncro.domain.city.ProceduralCityGenerator
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.VehicleMovementEngineImpl
 import syncro.domain.traffic.PhaseSchedulerImpl
@@ -27,7 +28,7 @@ fun main() {
     GameLogger.output = { tag, msg -> System.err.println("[$tag] $msg") }
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val config = BalanceConfig()
-    val cityGenerator = HardCodedCityGenerator()
+    val cityGenerator = ProceduralCityGenerator(config)
     val initialSession = initialSessionState(cityGenerator, config)
     val clock = RealGameClock(startTime = initialSession.time, config = config)
     val orchestrator = DayCycleOrchestrator(

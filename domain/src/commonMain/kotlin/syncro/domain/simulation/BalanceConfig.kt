@@ -6,12 +6,16 @@ import syncro.domain.city.BuildingType
 
 @Serializable
 data class BalanceConfig(
-    // Simulation granularity: ticks per in-game day (480 = 2 ticks/sec × 240 sec = 4 real minutes per game day)
-    val ticksPerInGameDay: Int = 480,
 
+    // ── Simulation ───────────────────────────────────────────────────────────
+
+    // 480 = 2 ticks/sec × 240 sec = 4 real minutes per game day
+    val ticksPerInGameDay: Int = 480,
     // Rolling-window cap on SessionState.performanceHistory. One in-game day of samples;
     // bounds memory and serialised-save size over a long session.
     val performanceHistorySize: Int = 480,
+
+    // ── Traffic physics ──────────────────────────────────────────────────────
 
     // NS physics globals; per-edge overrides applied at cell-transition time.
     val vMax: Float = 5f,
@@ -20,30 +24,36 @@ data class BalanceConfig(
     // (2/4/6/8-cell paths take 2/4/6/8 ticks) and prevents artificial speed-up on long arcs.
     val vMaxRoundabout: Int = 1,
 
-    // Economy
-    val baseTripValue: Float = 10f,
-    val metricEfficiencyWeight: Float = 0.5f,
-    val dailyIncomeCap: Float = 500f,
-    val escalationDampeningFactor: Float = 0.8f,
-    val homeReturnBonus: Float = 5.0f,
-    val rushHourSpawnMultiplier: Float = 3.0f,
+    // ── Road geometry ────────────────────────────────────────────────────────
 
-    // Gridlock detection
-    val gridlockCityThresholdPercent: Float = 0.6f,
-    val gridlockCityThresholdTicks: Int = 100,
-    val gridlockVehicleThresholdTicks: Int = 300,
+    // Cell counts for road-lane and intersection-path edges (balance tuning without code changes)
+    val cellsRoadStraight: Int = 3,
+    val cellsRoadTurnOuter: Int = 3,
+    val cellsRoadTurnInner: Int = 2,
+    val cellsInternalStraight: Int = 3,
+    val cellsInternalRight: Int = 3,
+    val cellsInternalLeft: Int = 4,
 
-    // Vehicle behaviour
+    // ── Signal timing ────────────────────────────────────────────────────────
+
+    val defaultCycleLengthTicks: Int = 60,
+    val goOnRedVelocityThreshold: Int = 7,  // TODO: bring it down to 2 when we implement vehicle lookahead slowdown
+    val trafficCameraUpdateIntervalTicks: Int = 5,
+    val minGreenFraction: Float = 0.10f,
+    val inductiveLoopHistorySize: Int = 5,
+
+    // ── Vehicle behaviour ────────────────────────────────────────────────────
+
     val vehicleDwellTimeTicks: Int = 300,
     val rerouteThresholdTicks: Int = 150,
-
-    // City & vehicle growth (both unbounded; vehicle density must increase over time)
-    val newTilesPerNight: Int = 2,
+    // Vehicle count grows unboundedly; density must increase over time.
     val vehicleCountBase: Float = 500f,
     val vehicleCountGrowthPerDay: Float = 5f,
     val vehicleCountRngVariance: Float = 0.15f,
 
-    // Spatial destination probability — Gaussian measured in tile units
+    // ── Spatial / departure ──────────────────────────────────────────────────
+
+    // Gaussian destination probability measured in tile units
     val gaussianBaseSigmaTiles: Float = 20f,
     val referenceRadiusTiles: Float = 50f,
     val gaussianSigmaToRadiusRatio: Float = 0.4f,
@@ -58,22 +68,40 @@ data class BalanceConfig(
     @Transient
     val typeWeightsByPhase: Map<DayPhase, Map<BuildingType, Float>> = defaultTypeWeights(),
 
-    // Cell counts for road-lane and intersection-path edges (balance tuning without code changes)
-    val cellsRoadStraight: Int = 3,
-    val cellsRoadTurnOuter: Int = 3,
-    val cellsRoadTurnInner: Int = 2,
-    val cellsInternalStraight: Int = 3,
-    val cellsInternalRight: Int = 3,
-    val cellsInternalLeft: Int = 4,
+    // ── City generation ──────────────────────────────────────────────────────
 
-    // Signal timing
-    val defaultCycleLengthTicks: Int = 60,
-    val goOnRedVelocityThreshold: Int = 7,  // TODO: bring it down to 2 when we implement vehicle lookahead slowdown
-    val trafficCameraUpdateIntervalTicks: Int = 5,
-    val minGreenFraction: Float = 0.10f,
-    val inductiveLoopHistorySize: Int = 5,
+    // Initial city minimums
+    val initialMinIntersections: Int = 10,
+    val initialMinXIntersections: Int = 2,
+    val initialMinResidential: Int = 5,
+    val initialMinDealerships: Int = 1,
+    val initialMinFunctional: Int = 5,
 
-    // Upgrade costs (in currency units)
+    // Max distance (in tiles) from the nearest road tile that a building tile may occupy.
+    // Controls how deep building strips extend from road edges on open skeletons.
+    val buildingBlockDepth: Int = 3,
+
+    // Nightly additive growth (Int = added every night; Float = Bernoulli trial probability)
+    val newIntersectionsPerNight: Int = 1,
+    val newResidentialPerNight: Int = 1,
+    val newOfficeProbabilityPerNight: Float = 0.5f,        // ≈ every 2 nights
+    val newShoppingMallProbabilityPerNight: Float = 0.33f, // ≈ every 3 nights
+    val newGarageProbabilityPerNight: Float = 0.25f,       // ≈ every 4 nights
+
+    // Reconstruction
+    val reconstructionProbabilityPerNight: Float = 0.1f,
+
+    // ── Economy ──────────────────────────────────────────────────────────────
+
+    val baseTripValue: Float = 10f,
+    val metricEfficiencyWeight: Float = 0.5f,
+    val dailyIncomeCap: Float = 500f,
+    val escalationDampeningFactor: Float = 0.8f,
+    val homeReturnBonus: Float = 5.0f,
+    val rushHourSpawnMultiplier: Float = 3.0f,
+
+    // ── Upgrade costs ────────────────────────────────────────────────────────
+
     val costFixedTimeSignal: Int = 50,
     val costInductiveLoop: Int = 150,
     val costTrafficCamera: Int = 300,
@@ -82,6 +110,12 @@ data class BalanceConfig(
     val costPatientDrivers: Int = 500,
     val costAccidentCleaningPerUse: Int = 75,
     val costEdgeUpgrade: Int = 100,
+
+    // ── Gridlock detection ───────────────────────────────────────────────────
+
+    val gridlockCityThresholdPercent: Float = 0.6f,
+    val gridlockCityThresholdTicks: Int = 100,
+    val gridlockVehicleThresholdTicks: Int = 300,
 )
 
 fun defaultDepartureParams(): Map<DayPhase, DepartureParameters> = mapOf(

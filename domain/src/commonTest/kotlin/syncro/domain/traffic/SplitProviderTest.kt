@@ -10,6 +10,7 @@ import syncro.domain.city.IntersectionId
 import syncro.domain.city.NodeId
 import syncro.domain.city.TilePos
 import syncro.domain.city.TopologyGraph
+import kotlin.random.Random
 import syncro.domain.city.VehicleId
 import syncro.domain.events.TrafficEvent
 import syncro.domain.greenway.Greenway
@@ -29,7 +30,7 @@ class SplitProviderTest {
 
     private val provider: SplitProvider = SplitProviderImpl()
     private val config = BalanceConfig()
-    private val city: City = HardCodedCityGenerator().generate()
+    private val city: City = HardCodedCityGenerator().generate(Random.Default)
     private val topology: TopologyGraph = city.topology
 
     // X-intersection at (12,6) in the hard-coded city — 4 arms, 12 paths, 4 phases.

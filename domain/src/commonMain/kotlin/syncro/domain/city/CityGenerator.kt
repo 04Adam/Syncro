@@ -1,6 +1,8 @@
 package syncro.domain.city
 
+import kotlin.random.Random
+
 interface CityGenerator {
-    fun generate(): City
-    fun generateExpansion(current: City): CityExpansion = CityExpansion.empty()
+    fun generate(random: Random): City
+    fun generateEvolution(current: City, random: Random): CityEvolution = CityEvolution.empty()
 }

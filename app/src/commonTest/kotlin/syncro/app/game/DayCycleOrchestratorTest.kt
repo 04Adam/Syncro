@@ -8,7 +8,7 @@ import syncro.domain.city.BuildingId
 import syncro.domain.city.BuildingType
 import syncro.domain.city.CellPos
 import syncro.domain.city.City
-import syncro.domain.city.CityExpansion
+import syncro.domain.city.CityEvolution
 import syncro.domain.city.CityGenerator
 import syncro.domain.city.EdgeId
 import syncro.domain.city.HardCodedCityGenerator
@@ -175,7 +175,7 @@ class DayCycleOrchestratorTest {
         val orch = orchestrator(this)
         val result = orch.onTick(timeAt(6), emptyList())
 
-        val city = HardCodedCityGenerator().generate()
+        val city = HardCodedCityGenerator().generate(Random(0L))
         val dealerships = city.buildings.values.filter { it.type == BuildingType.CarDealership }
 
         val n = config.vehicleCountBase.roundToInt()   // 20
@@ -252,7 +252,7 @@ class DayCycleOrchestratorTest {
     }
 
     @Test
-    fun `generateExpansion is called exactly once per night cycle`() = runTest {
+    fun `generateEvolution is called exactly once per night cycle`() = runTest {
         val spy = SpyCityGenerator(HardCodedCityGenerator())
         val orch = DayCycleOrchestrator(
             cityGenerator = spy,
@@ -262,15 +262,15 @@ class DayCycleOrchestratorTest {
         )
         orch.onTick(timeAt(6), emptyList())  // drain Day 1
 
-        assertEquals(0, spy.expansionCallCount, "generateExpansion must not be called outside night")
+        assertEquals(0, spy.evolutionCallCount, "generateEvolution must not be called outside night")
 
         orch.onTick(timeAt(21), emptyList())
-        orch.onTick(timeAt(0), emptyList())  // midnight crossing — generateExpansion called here
+        orch.onTick(timeAt(0), emptyList())  // midnight crossing — generateEvolution called here
 
-        assertEquals(1, spy.expansionCallCount, "generateExpansion must be called exactly once at midnight")
+        assertEquals(1, spy.evolutionCallCount, "generateEvolution must be called exactly once at midnight")
 
         orch.endNight()
-        assertEquals(1, spy.expansionCallCount, "endNight must not call generateExpansion")
+        assertEquals(1, spy.evolutionCallCount, "endNight must not call generateEvolution")
     }
 
     @Test
@@ -322,16 +322,16 @@ private class CapturingLogger : GameLogger {
 }
 
 private class SpyCityGenerator(private val delegate: CityGenerator) : CityGenerator by delegate {
-    var expansionCallCount = 0
-    override fun generateExpansion(current: City): CityExpansion {
-        expansionCallCount++
-        return CityExpansion.empty()
+    var evolutionCallCount = 0
+    override fun generateEvolution(current: City, random: Random): CityEvolution {
+        evolutionCallCount++
+        return CityEvolution.empty()
     }
 }
 
-/** A city with one CarDealership and no Residential buildings. */
+/** A city with Residential buildings but no CarDealership. */
 private class NoDealershipGenerator : CityGenerator {
-    override fun generate(): City {
+    override fun generate(random: Random): City {
         val tiles = mapOf(TilePos(0, 0) to TileType.StraightH)
         val buildings = mapOf(
             BuildingId("res1") to Building(
@@ -345,9 +345,9 @@ private class NoDealershipGenerator : CityGenerator {
     }
 }
 
-/** A city with one CarDealership and no Residential buildings. */
+/** A city with a CarDealership but no Residential buildings. */
 private class NoResidentialGenerator : CityGenerator {
-    override fun generate(): City {
+    override fun generate(random: Random): City {
         val tiles = mapOf(TilePos(0, 0) to TileType.StraightH)
         val buildings = mapOf(
             BuildingId("dealer1") to Building(

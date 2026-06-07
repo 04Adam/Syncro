@@ -110,6 +110,19 @@ sealed interface TileType {
 // True for IntersectionX and IntersectionT only. DeadEnd and Roundabout produce a TopologyIntersection
 // but support no player signal control (no phases to configure, no tiers to upgrade).
 fun TileType.isControllableIntersection(): Boolean
+
+// True for StraightH and StraightV only. Building entrances and exits MUST be placed on straight
+// road tiles; turn tiles, intersections, and dead ends are excluded.
+fun TileType.isStraightRoadTile(): Boolean
+
+// Connected arms for intersection tiles only (IntersectionT, IntersectionX, Roundabout, DeadEnd).
+// Returns emptySet() for all road tiles and non-traversable tiles.
+fun TileType.connectedArms(): Set<CardinalDir>
+
+// Connected arms for ALL traversable tile types: extends connectedArms() to cover road tiles.
+// Returns emptySet() only for BuildingPart, Empty, and future non-traversable tiles.
+// Used by the re-typing pass (retypeAll) to determine whether a neighbour connects back.
+fun TileType.allConnectedArms(): Set<CardinalDir>
 ```
 
 ---
@@ -218,9 +231,9 @@ fun TopologyGraph.shortestPath(from: CellPos, destinations: List<CellPos>): Shor
 
 ## City
 
-**What**: The complete game world at a point in time: a tile grid, a fully derived topology graph, a building registry, the current day number, and a Gaussian spatial map for destination weighting. **Why**: Bundling these together and enforcing that `TopologyGraph` is always derived from `tiles` inside `City.create()` prevents any city object from ever having a stale or mismatched topology. City growth (nightly expansion) produces a fresh `City` via `revealExpansion()`, discarding the old one.
+**What**: The complete game world at a point in time: a tile grid, a fully derived topology graph, a building registry, the current day number, and a Gaussian spatial map for destination weighting. **Why**: Bundling these together and enforcing that `TopologyGraph` is always derived from `tiles` inside `City.create()` prevents any city object from ever having a stale or mismatched topology. City growth (nightly evolution) produces a fresh `City` via `applyEvolution()`, discarding the old one.
 
-> **Deep dive**: `specs/components/city.md` — construction rules, `revealExpansion` contract, `GaussianSpatialMap` computation, bounding box derivation, growth model.
+> **Deep dive**: `specs/components/city.md` — construction rules, `applyEvolution` contract, `GaussianSpatialMap` computation, bounding box derivation, growth model.
 
 ```kotlin
 data class City internal constructor(
@@ -240,8 +253,28 @@ data class City internal constructor(
         ): City
     }
 
-    // Merges an expansion into the city, rebuilds topology, returns a new immutable City.
-    fun revealExpansion(expansion: CityExpansion, config: BalanceConfig = BalanceConfig()): City
+    // Merges an evolution into the city, rebuilds topology, returns a new immutable City.
+    // Apply order: removedTiles → modifiedTiles → newTiles; removedBuildings → newBuildings.
+    // Then City.create() is called unconditionally to rebuild TopologyGraph.
+    fun applyEvolution(evolution: CityEvolution, config: BalanceConfig = BalanceConfig()): City
+}
+
+// Describes one nightly city change: removals, promotions, and additions of tiles and buildings.
+// CityGenerator.generateEvolution() returns this; City.applyEvolution() consumes it.
+data class CityEvolution(
+    val id: String,
+    val newTiles: Map<TilePos, TileType>,
+    val newBuildings: List<Building>,
+    val modifiedTiles: Map<TilePos, TileType>,        // existing tiles promoted (e.g. IntersectionT→X)
+    val removedTiles: Set<TilePos>,                   // cleared by reconstruction; applied before newTiles
+    val removedBuildings: Set<BuildingId>,            // cleared by reconstruction
+    val removedIntersections: Set<IntersectionId>,    // for economy-branch refund hook
+) {
+    companion object {
+        fun empty(id: String = "") = CityEvolution(
+            id, emptyMap(), emptyList(), emptyMap(), emptySet(), emptySet(), emptySet()
+        )
+    }
 }
 ```
 
@@ -265,8 +298,9 @@ sealed interface BuildingType {
 data class Building(
     val id: BuildingId,
     val type: BuildingType,
-    // Road tiles adjacent to the building footprint. Set by CityGenerator before TopologyGraph exists.
-    // CellPos equivalents live in TopologyGraph.exitMap and .entranceMap.
+    // Straight road tiles (isStraightRoadTile() == true) adjacent to the building footprint.
+    // Turn tiles, intersections, and dead ends are excluded. Set by CityGenerator before
+    // TopologyGraph exists. CellPos equivalents live in TopologyGraph.exitMap and .entranceMap.
     val entrances: List<TilePos>,
     val occupiedTiles: Set<TilePos>,
 )
@@ -804,36 +838,37 @@ interface VehicleMovementEngine {
 **Layer boundary**: `domain` (defines interface and all implementations)
 **Module**: `domain/src/commonMain/kotlin/syncro/domain/city/`
 
-**What**: Produces a `City` (tile grid + buildings) for the initial session and optional nightly expansions. **Why**: The interface decouples the generator strategy (hard-coded, procedural, test fixture) from everything else. Any implementation can be substituted at the injection site in `Main.kt` / `MainActivity` with zero changes to simulation or rendering code. Topology derivation is never the generator's responsibility — `City.create()` always owns that step.
+**What**: Produces a `City` (tile grid + buildings) for the initial session and optional nightly evolutions. **Why**: The interface decouples the generator strategy (hard-coded, procedural, test fixture) from everything else. Any implementation can be substituted at the injection site in `Main.kt` / `MainActivity` with zero changes to simulation or rendering code. Topology derivation is never the generator's responsibility — `City.create()` always owns that step.
 
 > **Deep dive**: `specs/components/city.md`
 
 ```kotlin
 interface CityGenerator {
-    // Returns a City with a fully derived TopologyGraph. Deterministic; no GameClock or Random.
-    fun generate(): City
-    // Returns tile/building additions to apply at night. Default is a no-op empty expansion.
-    fun generateExpansion(current: City): CityExpansion = CityExpansion.empty()
+    // Returns a City with a fully derived TopologyGraph. Deterministic given the same Random state.
+    fun generate(random: Random): City
+    // Returns tile/building changes to apply at night. Default is a no-op empty evolution.
+    fun generateEvolution(current: City, random: Random): CityEvolution = CityEvolution.empty()
 }
 ```
 
 **Constraints**:
-- `generate()` MUST be deterministic: every call returns an equivalent `City` (same tiles, topology, buildings).
-- `generate()` MUST NOT call `GameClock`, `Random`, write to files, or read from the network.
+- `generate()` MUST be deterministic: same `Random` state → equivalent `City` (same tiles, topology, buildings).
+- `generate()` MUST use only the injected `Random`. MUST NOT instantiate its own `Random`, call `kotlin.random.Random.Default`, `GameClock`, write to files, or read from the network.
 - The returned `City` MUST have a fully constructed `TopologyGraph`, a non-empty `buildings` map, and all road tiles connected (BFS-reachable from any road tile).
 - Every `Building.occupiedTiles` entry MUST correspond to a `BuildingPart` tile in `city.tiles`.
-- Every `Building.entrances` entry MUST be a road tile directly neighbouring the building footprint.
-- `generateExpansion()` MUST NOT mutate `current`. It returns a value; `City.revealExpansion()` applies it.
+- Every `Building.entrances` entry MUST be a straight road tile (`isStraightRoadTile() == true`) directly neighbouring the building footprint. Turn tiles, intersections, and dead ends are forbidden as entrances.
+- `generateEvolution()` MUST NOT mutate `current`. It returns a value; `City.applyEvolution()` applies it.
+- `generateEvolution()` MUST produce a `CityEvolution` that, after `City.applyEvolution()`, leaves all road tiles BFS-connected and no declared intersection arm dangling.
 
 **Test contract**:
 
 ```kotlin
 // Required tests (using HardCodedCityGenerator as canonical fixture):
-// - generate() called twice returns structurally identical Cities (same tile count, building count)
+// - generate(Random(42)) called twice returns structurally identical Cities
 // - BFS from any road tile in the returned City reaches all other road tiles (connectivity)
 // - Every Building.occupiedTiles ⊆ tiles where type == BuildingPart
-// - Every Building.entrances entry is a road tile adjacent to at least one occupiedTile
-// - generateExpansion() returns CityExpansion.empty() for implementations that don't support growth
+// - Every Building.entrances entry is isStraightRoadTile() and adjacent to at least one occupiedTile
+// - generateEvolution() returns CityEvolution.empty() for implementations that don't support growth
 ```
 
 ---
@@ -1110,7 +1145,7 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
 **Layer boundary**: `app` (owns `DayCycleOrchestrator`); calls into `domain` (`CityGenerator`, `GameClock`)
 **Module**: `app/src/commonMain/kotlin/syncro/app/game/`
 
-**What**: App-layer component that owns the `GameTourPhase` state machine and produces per-tick decisions about vehicle creation and forced parking. Calls `CityGenerator.generateExpansion()` exactly once per night crossing. **Why**: The orchestrator sits in app (not domain) because it holds mutable `StateFlow` state and coordinates between the clock, generators, and the simulation loop. The domain itself is tick-by-tick stateless; this component provides the stateful outer scaffolding.
+**What**: App-layer component that owns the `GameTourPhase` state machine and produces per-tick decisions about vehicle creation and forced parking. Calls `CityGenerator.generateEvolution()` exactly once per night crossing. **Why**: The orchestrator sits in app (not domain) because it holds mutable `StateFlow` state and coordinates between the clock, generators, and the simulation loop. The domain itself is tick-by-tick stateless; this component provides the stateful outer scaffolding.
 
 > **Deep dive**: `specs/components/day-cycle.md`
 
@@ -1119,7 +1154,7 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
 val tourPhase: StateFlow<GameTourPhase>
 fun onTick(time: GameTime, vehicles: List<Vehicle>): OrchestratorResult
 fun endNight(): Boolean            // transitions NightUpgrade → DaySimulation(EARLY_MORNING); no-op otherwise
-fun pendingExpansion(): CityExpansion?
+fun pendingEvolution(): CityEvolution?
 
 data class OrchestratorResult(
     val newTourPhase: GameTourPhase,
@@ -1131,7 +1166,7 @@ data class OrchestratorResult(
 **Constraints**:
 - `onTick()` MUST complete and its results MUST be applied to `SessionState` before `VehicleMovementEngine.tick()` within every game-loop iteration. This guarantees vehicles created as departures on tick N participate in tick N's NS pass with velocity 1.
 - `endNight()` MUST be a no-op (return `false`) unless `tourPhase` is `NightUpgrade`.
-- `CityGenerator.generateExpansion()` MUST be called exactly once per night crossing (when the clock crosses 0:00). It MUST NOT be called during daytime ticks or multiple times per night.
+- `CityGenerator.generateEvolution()` MUST be called exactly once per night crossing (when the clock crosses 0:00). It MUST NOT be called during daytime ticks or multiple times per night.
 - No simulation ticks MUST be issued by the game loop during `NightGeneration` or `NightUpgrade` tour phases.
 
 **Tour phase state machine**:
@@ -1139,7 +1174,7 @@ data class OrchestratorResult(
 ```
 DaySimulation(EARLY_MORNING) → MORNING_RUSH → MIDDAY → MIDDAY_RUSH → AFTERNOON
   → EVENING_RUSH → LATE_EVENING → NightGeneration [at 0:00, force-park all Moving vehicles]
-  → NightUpgrade [immediately after generateExpansion() completes]
+  → NightUpgrade [immediately after generateEvolution() completes]
   → DaySimulation(EARLY_MORNING) [on endNight()]
 ```
 
@@ -1149,7 +1184,7 @@ DaySimulation(EARLY_MORNING) → MORNING_RUSH → MIDDAY → MIDDAY_RUSH → AFT
 // Required tests:
 // - State machine transitions fire at the correct tick (derived from DayPhase hour boundaries × ticksPerInGameDay).
 // - At the 0:00 crossing, vehiclesToPark contains all currently Moving vehicle IDs.
-// - generateExpansion() is called exactly once per simulated night crossing (no more, no less).
+// - generateEvolution() is called exactly once per simulated night crossing (no more, no less).
 // - endNight() returns false when tourPhase is DaySimulation or NightGeneration.
 // - endNight() returns true and advances to DaySimulation(EARLY_MORNING) when tourPhase is NightUpgrade.
 // - vehiclesToCreate on morning transition equals the vehicle count prescribed by the growth polynomial.
@@ -1355,7 +1390,7 @@ Each file in `specs/components/` is the organ to this skeleton. Component files 
 | File | What it explains |
 |---|---|
 | `specs/components/topology-graph.md` | Why the tile grid is the wrong structure for simulation; how cells/edges/nodes map to road geometry; the spawn/arrival contract; multi-target Dijkstra logic; cell-count design rationale |
-| `specs/components/city.md` | Why city and topology are always co-derived; the nightly growth model; `GaussianSpatialMap` purpose and spatial weighting rationale |
+| `specs/components/city.md` | Why city and topology are always co-derived; the tile grammar (road compatibility, intersection arm rules, segment length, turn tile constraints); building placement rules and entrance cell capacity; nightly growth model and expansion attachment strategies; `GaussianSpatialMap` purpose and spatial weighting rationale; procedural generator rules and failure modes |
 | `specs/components/buildings.md` | The entrance-tile vs. entrance-cell distinction; why exit and entrance cells are separate; the no-release-without-parked-vehicle rule and its game-feel motivation |
 | `specs/components/vehicles.md` | The Nagel–Schreckenberg model four steps and what each does to traffic flow; gap computation across edge boundaries; how gridlock emerges and is detected; the departure pipeline decision flow |
 | `specs/components/signal-control.md` | What signal tiers mean for the player's agency; the cycle-position model and why it is robust to mid-cycle parameter changes; fair-share attribution formula; minimum green invariant; go-on-red rule; how greenway offsets interact with phase cycling |
