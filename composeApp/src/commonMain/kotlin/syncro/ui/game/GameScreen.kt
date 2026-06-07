@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlin.math.floor
 import syncro.app.game.GameViewModel
 import syncro.app.util.GameLogger
 import syncro.domain.city.City
@@ -129,8 +130,8 @@ fun GameScreen(viewModel: GameViewModel) {
                         val worldX = (screenPos.x - vp.offsetX) / vp.scale
                         val worldY = (screenPos.y - vp.offsetY) / vp.scale
                         val tilePos = TilePos(
-                            col = (worldX / tileSizePx).toInt(),
-                            row = (worldY / tileSizePx).toInt(),
+                            col = floor(worldX / tileSizePx).toInt(),
+                            row = floor(worldY / tileSizePx).toInt(),
                         )
                         val intersectionId = IntersectionId(tilePos)
                         val isControllable = city.tiles[tilePos]?.isControllableIntersection() == true
