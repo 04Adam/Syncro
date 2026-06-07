@@ -114,11 +114,11 @@ class VehicleDepartureSchedulerTest {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // 2. Abort: NO_EXIT_CELL — all exit cells occupied
+    // 2. Abort: EXITS_OCCUPIED — route exists but all routable exit cells are occupied
     // ────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun `DepartureAborted NO_EXIT_CELL when all exit cells are occupied`() {
+    fun `DepartureAborted EXITS_OCCUPIED when all routable exit cells are occupied`() {
         val logger = CapLog()
         val sched  = VehicleDepartureScheduler(
             destinationSelector = VehicleDestinationSelector(logger, Random(0)),
@@ -138,8 +138,8 @@ class VehicleDepartureSchedulerTest {
 
         assertTrue(decisions.isEmpty(), "No decisions should be produced")
         assertTrue(
-            logger.events.any { it is GameLogEvent.DepartureAborted && it.reason == DepartureAbortReason.NO_EXIT_CELL },
-            "Expected DepartureAborted(NO_EXIT_CELL) to be logged",
+            logger.events.any { it is GameLogEvent.DepartureAborted && it.reason == DepartureAbortReason.EXITS_OCCUPIED },
+            "Expected DepartureAborted(EXITS_OCCUPIED) to be logged",
         )
     }
 

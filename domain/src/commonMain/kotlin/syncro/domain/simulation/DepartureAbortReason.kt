@@ -1,7 +1,7 @@
 package syncro.domain.simulation
 
 enum class DepartureAbortReason {
-    NO_EXIT_CELL,
+    EXITS_OCCUPIED,
     NO_DESTINATION,
     NO_ROUTE,
 }

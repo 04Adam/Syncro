@@ -39,12 +39,6 @@ class VehicleDepartureScheduler(
 
             val vehicle = parkedVehiclesByBuilding[buildingId]?.firstOrNull() ?: continue
 
-            val exitCell = topology.exitMap[buildingId]?.firstOrNull { it !in occupiedCells }
-            if (exitCell == null) {
-                logger.log(GameLogEvent.DepartureAborted(buildingId, DepartureAbortReason.NO_EXIT_CELL, dayPhase))
-                continue
-            }
-
             val destination = destinationSelector.select(
                 vehicleId    = vehicle.id,
                 originBuildingId = buildingId,
@@ -59,9 +53,20 @@ class VehicleDepartureScheduler(
             }
 
             val entrances = topology.buildingEntrancesMap[destination] ?: emptyList()
-            val pathResult = topology.shortestPath(exitCell, entrances)
+            var exitCell: CellPos? = null
+            var pathResult: ShortestPathResult? = null
+            for (exit in topology.exitMap[buildingId] ?: emptyList()) {
+                pathResult = topology.shortestPath(exit, entrances) ?: continue
+                if (exit in occupiedCells) continue
+                exitCell = exit
+                break
+            }
             if (pathResult == null) {
                 logger.log(GameLogEvent.DepartureAborted(buildingId, DepartureAbortReason.NO_ROUTE, dayPhase))
+                continue
+            }
+            if (exitCell == null) {
+                logger.log(GameLogEvent.DepartureAborted(buildingId, DepartureAbortReason.EXITS_OCCUPIED, dayPhase))
                 continue
             }
 

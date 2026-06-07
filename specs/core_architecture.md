@@ -1071,7 +1071,11 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
                                     typeWeights, gaussianMap, occupiedCells)
   → Bernoulli trial per building that has parked vehicles (p = departureProbabilityPerBuilding)
   → VehicleDestinationSelector.select(...) → BuildingId?   (type weight × Gaussian spatial weight)
-  → TopologyGraph.shortestPath(exitCell, buildingEntrancesMap[dest]) → ShortestPathResult?
+  → for each exit in topology.exitMap[building] (all exits, in order):
+      TopologyGraph.shortestPath(exit, buildingEntrancesMap[dest]) → null: skip
+                                                                   → non-null: routeExists=true
+                                                                               exit in occupiedCells: skip
+                                                                               else: chosen exit + pathResult
   → DepartureDecision(vehicleId, sourceBuildingId, exitCellPos,
                        destinationBuildingId, destinationCellPos, route)
 ```
@@ -1083,6 +1087,7 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
 - `DepartureDecision.destinationCellPos` MUST be taken verbatim from `ShortestPathResult.destination`. Re-deriving it from `buildingEntrancesMap` may select a different entrance cell than the route was computed for, causing the vehicle to never detect arrival.
 - Both `VehicleDepartureScheduler` and `VehicleDestinationSelector` MUST be stateless between calls — no instance fields mutated during `schedule()` or `select()`.
 - Deterministic for a given `Random` seed.
+- When no exit has a valid route: log `DepartureAbortReason.NO_ROUTE`. When at least one routable exit exists but all are occupied: log `DepartureAbortReason.EXITS_OCCUPIED`.
 
 **Test contract**:
 
@@ -1094,6 +1099,8 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
 // - DepartureDecision.destinationCellPos is present in topology.entranceMap (validates it is a real entrance cell).
 // - DepartureDecision.route is non-empty and route.last() leads to an edge containing destinationCellPos.
 // - Buildings with no parked vehicles produce no DepartureDecision and no log event.
+// - Exit occupied but route exists → EXITS_OCCUPIED (not NO_ROUTE).
+// - No route from any exit → NO_ROUTE (regardless of occupied state).
 ```
 
 ---
