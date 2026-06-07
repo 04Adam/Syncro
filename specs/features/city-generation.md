@@ -371,6 +371,7 @@ The generator MUST produce a city satisfying every row of this table before call
 1b. Pass 2: frontier extension — branch from growth hooks until initialMinIntersections
     satisfied, with cross-street promotion when a segment crosses a perpendicular straight tile
     and source tile update (Option B) after each extension.
+1c. Re-typing pass: correct stale tile types left by Pass 2 ordering effects; see S2-4.25.
 2.  Strip pass: iteratively strip intersection tiles whose declared arms fail
     armTracesToIntersection until stable; see S2-4.5.
 3.  Validation gates: arm consistency check (safety net), then minimum count checks:
@@ -632,6 +633,70 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
   after stripping — never `IntersectionX`. The centre crossing from Pass 1 is the only
   `IntersectionX` tile the algorithm can produce without cross-streets, making
   `initialMinXIntersections > 1` unachievable.
+
+- **S2-4.25 — Re-typing pass** *(implemented)*
+
+  After Pass 2, tile types can be stale for two reasons: (a) source tile update (Option B) only
+  re-infers `h.pos` — terminals and earlier tiles are never revisited; (b) two adjacent road
+  segments laid by separate extensions may be inconsistent with each other (e.g. a `TurnNE`
+  whose neighbour should force it to become `IntersectionT`, or two adjacent perpendicular
+  straights that should merge into a T-intersection).
+
+  **`allConnectedArms()` helper** (added to `TileType.kt`): extends `connectedArms()` to cover
+  road tiles.  `connectedArms()` returns empty for straights and turns; `allConnectedArms()`
+  returns their actual arm sets so that the backed-arm check can ask "does this neighbour
+  connect back toward me?":
+  ```kotlin
+  fun TileType.allConnectedArms(): Set<CardinalDir> = when (this) {
+      TileType.StraightH -> setOf(E, W)
+      TileType.StraightV -> setOf(N, S)
+      TileType.TurnNE    -> setOf(N, E)
+      TileType.TurnNW    -> setOf(N, W)
+      TileType.TurnSE    -> setOf(S, E)
+      TileType.TurnSW    -> setOf(S, W)
+      else               -> connectedArms()
+  }
+  ```
+
+  **Algorithm — `retypeAll(tiles)`**:
+
+  Multi-pass with a per-pass snapshot (order-independent within each pass). Iterates until
+  stable (typically 2–3 passes).
+
+  For each tile at `pos`, compute:
+  ```kotlin
+  val backed = CardinalDir.entries.filter { dir ->
+      val neighbour = snapshot[pos.step(dir)] ?: return@filter false
+      val arms = neighbour.allConnectedArms()
+      arms.isNotEmpty() && dir.opposite() in arms
+  }.toSet()
+  ```
+  A direction is backed only if the neighbour has an arm pointing *back* toward `pos`.  This
+  prevents spurious promotions — two parallel `StraightH` tiles are never backed in the N/S
+  direction; a turn pointing east at a `StraightV` is not backed eastward because `StraightV`
+  has no west arm.
+
+  **No-demotion rule**: if `backed.size < current.allConnectedArms().size`, skip the tile.
+  Demotion is always delegated to the arm-stripping pass (S2-4.5).  The rule makes each tile's
+  arm count monotonically non-decreasing across passes, which proves convergence.
+
+  **What this handles**:
+  | Situation | Result |
+  |---|---|
+  | `IntersectionT(missingArm=D)` with a new road-tile neighbour in direction D | promoted to `IntersectionX` |
+  | Turn tile with a mismatched type (e.g. `TurnNE` where backed = `{N,W}`) | re-inferred to correct turn (`TurnNW`) |
+  | Two adjacent perpendicular straights (`StraightH` + `StraightV`) | the one whose arm faces the other is promoted to `IntersectionT`; the other stays straight (no-demotion rule keeps it from becoming `DeadEnd`) |
+  | `StraightH`/`V` adjacent to an `IntersectionT` whose missing arm faces it | `IntersectionT` promoted to `IntersectionX`; straight stays straight |
+  | Two adjacent parallel straights (`StraightH` + `StraightH` vertically) | no change — neither backs the other in the shared axis |
+  | Turn tile adjacent to an `IntersectionT` whose missing arm faces the turn, but the turn does not connect back | `IntersectionT` not promoted — correctly left for arm-stripping |
+
+  **Why no-demotion prevents oscillation** (key design decision):  
+  Without the rule, a pair like `StraightH`–`StraightV` oscillates: `StraightH` degrades to
+  `DeadEnd` (because `StraightV` has no west arm), `IntersectionT` (promoted from `StraightV`)
+  then loses its west backing (from `DeadEnd`), reverts to `StraightV`, which again leaves
+  `StraightH` with no east backing — infinite cycle. The no-demotion rule breaks this: `StraightH`
+  is skipped (1 backed arm < 2 declared), `StraightV` is promoted to `IntersectionT`, and in the
+  next pass `StraightH`'s east arm is backed by `IntersectionT`'s west arm — stable.
 
 - **S2-4.5 — Arm-stripping pass** *(implemented)*
 

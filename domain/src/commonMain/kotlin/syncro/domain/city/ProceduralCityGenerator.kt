@@ -25,6 +25,13 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         val initialHooks = pass1(random, tiles, centre)
         pass2(random, tiles, centre, initialHooks) ?: return null
 
+        // Re-typing pass: correct stale tile types caused by neighbours added after initial placement.
+        // Change 1 only updates the source tile (h.pos) per extension; terminals and earlier tiles
+        // are never revisited. This pass re-infers every tile from its actual current neighbours so
+        // that (a) IntersectionT tiles whose missing arm now has a neighbour become IntersectionX,
+        // and (b) Turn tiles that gained additional neighbours become IntersectionT/X.
+        retypeAll(tiles)
+
         // Arm-stripping pass: demote tiles with unbacked declared arms to DeadEnd or simpler types.
         // Must run before verifyArmConsistency so every remaining declared arm is backed.
         stripDanglingArms(tiles)
@@ -336,6 +343,38 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             }
         }
         return setOf(anchor)
+    }
+
+    // Re-infers every road/intersection tile type from its actual current neighbours.
+    // Multi-pass with a per-pass snapshot for order-independence; iterates until stable.
+    //
+    // A direction is backed only if the neighbour has an arm pointing back (dir.opposite()
+    // in allConnectedArms()). Tiles are never demoted: if the backed set is smaller than
+    // what the tile currently declares, it is left alone and stripDanglingArms handles
+    // demotion. This no-demotion rule makes backed sizes monotonically non-decreasing across
+    // passes, guaranteeing convergence.
+    private fun retypeAll(tiles: MutableMap<TilePos, TileType>) {
+        var changed = true
+        while (changed) {
+            changed = false
+            val snapshot = tiles.toMap()
+            for (pos in snapshot.keys) {
+                val current = snapshot[pos]!!
+                val backed = CardinalDir.entries.filter { dir ->
+                    val neighbour = snapshot[pos.step(dir)] ?: return@filter false
+                    val arms = neighbour.allConnectedArms()
+                    arms.isNotEmpty() && dir.opposite() in arms
+                }.toSet()
+                if (backed.size < current.allConnectedArms().size) continue
+                if (backed.isNotEmpty()) {
+                    val newType = inferTileType(backed)
+                    if (newType != current) {
+                        tiles[pos] = newType
+                        changed = true
+                    }
+                }
+            }
+        }
     }
 
     // Iteratively demotes intersection tiles whose declared arms do not trace all the way to
