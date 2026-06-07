@@ -254,17 +254,17 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         // Frontage is static: road positions do not change during placement.
         val frontage = areas.flatMapTo(HashSet()) { it.frontage }
 
-        val typeSeq = listOf(
-            BuildingType.Office,
-            BuildingType.Office,
-            BuildingType.ShoppingMall,
-            BuildingType.Residential,
-            BuildingType.Residential,
-            BuildingType.Residential,
-            BuildingType.Residential,
-            BuildingType.MultiLevelGarage,
-            BuildingType.CarDealership,
-        )
+        // Split initialMinFunctional into offices (majority) and malls (remainder),
+        // preserving at least the default 2:1 ratio.
+        val officeCount = maxOf(2, (config.initialMinFunctional + 1) / 2)
+        val mallCount   = maxOf(1, config.initialMinFunctional - officeCount)
+        val typeSeq = buildList {
+            repeat(officeCount) { add(BuildingType.Office) }
+            repeat(mallCount)   { add(BuildingType.ShoppingMall) }
+            repeat(maxOf(4, config.initialMinResidential))   { add(BuildingType.Residential) }
+            add(BuildingType.MultiLevelGarage)
+            repeat(maxOf(1, config.initialMinDealerships))   { add(BuildingType.CarDealership) }
+        }
 
         fun tileDist2(pos: TilePos): Double {
             val dx = (pos.col - centre.col).toDouble()
