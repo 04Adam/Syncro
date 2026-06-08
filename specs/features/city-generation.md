@@ -26,7 +26,7 @@ All four algorithm questions have been researched and decided. Findings are in �
 | # | Question | Decision |
 |---|---|---|
 | R1 | Initial layout algorithm | Enhanced R1: arterial pre-sketch + frontier extension |
-| R2 | Nightly expansion attachment | Frontier extension + pre-baked attachment arms (Strategy A) |
+| R2 | Nightly expansion attachment | Re-derived growth hooks from tile map each night (no persistent state) |
 | R3 | Reconstruction interior patterns | Arterial consolidation |
 | R4 | CityExpansion rename/structure | Unified `CityEvolution` type (additive + modify + remove) |
 | R5 | Building type distribution ratios | See §Decisions → R5 |
@@ -105,22 +105,41 @@ complexity or grid-snapping logic.
 
 ---
 
-### R2 — Nightly expansion: frontier extension + pre-baked attachment arms
+### R2 — Nightly expansion: re-derived growth hooks
 
-Strategy A from `specs/components/city.md` is the attachment mechanism. At city generation time,
-any `IntersectionX` tile on the city boundary with one arm facing empty space is tagged as a
-**growth hook** (stored in generator state, not in `City`). Each nightly expansion call:
-1. Picks one or more growth hooks from the frontier.
-2. Extends a 2–4 tile road segment from the hook's open arm.
-3. Terminates the segment at a new `IntersectionT` or `IntersectionX`.
-4. Registers any new open arms on the terminal intersection as additional growth hooks.
+Growth hooks are re-derived from the live tile map on every `generateEvolution()` call — no
+persistent generator state required. Any road or intersection tile with an unconnected direction
+facing empty space qualifies. Formally, `GrowthHook(pos, dir)` is valid when:
 
-The hook intersection's open arm is already declared in the current tile (`IntersectionX`);
-after `City.applyEvolution()` rebuilds topology, that arm now traces to a real intersection
-automatically — no `modifiedTiles` entry needed for the hook tile itself.
+- `tiles[pos]` is a traversable tile (not `BuildingPart` or `Empty`).
+- `dir !in tiles[pos].allConnectedArms()` — the direction is not currently connected by the tile.
+- `tiles[pos].step(dir) !in tiles` — the adjacent position in that direction is empty.
 
-Tile promotions (`modifiedTiles`) are still needed when a *road tile* or `IntersectionT` gains
-a new neighbour that adds connectivity — see §Nightly Evolution for the promotion table.
+This covers all naturally arising boundary tile types:
+
+| Tile type | Growth directions |
+|---|---|
+| `StraightH` | N, S |
+| `StraightV` | E, W |
+| `TurnNE` | S, W |
+| `TurnNW` | S, E |
+| `TurnSE` | N, W |
+| `TurnSW` | N, E |
+| `IntersectionT(missingArm=D)` | D only |
+| `DeadEnd(closedSide=D)` | D and its 2 perpendiculars (all non-connected directions) |
+| `IntersectionX` | (none — all arms connected) |
+
+"Buildings in the way" is handled naturally by the cross-street scan: `BuildingPart` is not a
+perpendicular straight tile, so any occupied intermediate position that is not a perpendicular
+straight blocks the extension and causes the hook to be skipped.
+
+Re-deriving hooks each night from the tile map (rather than maintaining a frontier in generator
+state) means the hook set is always consistent with the current city, survives
+save/load cycles without any state restoration, and automatically reflects changes from
+reconstruction.
+
+Hook selection uses the same quadrant-weighted pick as Pass 2: hooks from the least-populated
+quadrant of the bounding box are preferred to keep city growth isotropic over time.
 
 ### R3 — Reconstruction: arterial consolidation
 
@@ -170,15 +189,22 @@ faster than the difficulty curve intends).
 Probabilities are evaluated as Bernoulli trials using the session `Random` each night. This is
 consistent with the existing departure-probability pattern in `VehicleDepartureScheduler`.
 
-**Placement rule**: Within each generation or nightly growth round, `Office` and `ShoppingMall`
-are placed in the blocks closest to the city centre *among the tiles being placed in that
-round* (smallest `dx² + dy²` from bounding box centre within the round's candidate blocks).
-`Residential` buildings are placed at the periphery of the same round's new tiles.
+**Placement rule (initial generation)**: `Office` and `ShoppingMall` are placed in the blocks
+closest to the city centre (smallest `dx² + dy²` from bounding box centre). `Residential`
+buildings are placed at the periphery (largest `dx² + dy²`).
 
-Scoping the bias to each round's tiles — rather than sorting globally — ensures commercial
-buildings spread outward with the city over time. This prevents the city boundary from ending
-up with only road tiles (or nothing), while still keeping commercial closer to the inner edge
-of each new growth band where `GaussianSpatialMap` values are higher.
+**Placement rule (nightly growth)**: candidates span all currently available buildable areas —
+both newly opened blocks and previously available but unfilled blocks. Candidates are ranked with
+a two-key sort: **BFS distance from the new tile set** (ascending, primary) then **dist² from
+city centre** (ascending for commercial, descending for Residential, secondary). This makes the
+algorithm eager to fill areas immediately around the new road segment while gracefully falling
+back to older available areas when the new growth band is too narrow or already full. The BFS
+for new-tile distance seeds from `newTiles.keys` and expands into eligible buildable tiles,
+bounded by `buildingBlockDepth`.
+
+When `newTiles` is empty (no road growth this night), the new-tile distance is uniform across
+all candidates and the secondary city-centre sort dominates — commercial buildings still drift
+inward and Residential outward.
 
 ---
 
@@ -325,6 +351,8 @@ fun TileType.isStraightRoadTile(): Boolean =
 >
 > // Nightly additive growth
 > // Int fields: added every night; Float fields: Bernoulli trial probability per night
+> // newIntersectionsPerNight documents the intended rate (1 is optimal); generateEvolution
+> // does not loop over it — it always extends exactly one hook per night. See EC-5.
 > val newIntersectionsPerNight: Int = 1,
 > val newResidentialPerNight: Int = 1,
 > val newOfficeProbabilityPerNight: Float = 0.5f,     // ≈ every 2 nights
@@ -391,36 +419,58 @@ generator MUST retry with a different Random draw (not silently ignore the viola
 
 ### Additive growth
 
-Each night the generator selects one **growth hook** — an `IntersectionX` tile on the city
-boundary whose open arm faces empty space (tagged at generation time and maintained across
-nights). It extends a 2–4 tile road segment from the hook's open arm, places a new intersection
-at the end, and registers the new intersection's own open arms as additional growth hooks for
-future nights.
+Each night the generator re-derives **growth hooks** from the live tile map. A growth hook
+`(pos, dir)` satisfies:
+- `tiles[pos]` is a traversable tile (not `BuildingPart` or `Empty`).
+- `dir !in tiles[pos].allConnectedArms()` — the direction is not currently connected.
+- `pos.step(dir) !in tiles` — empty space in that direction.
 
-The hook tile is already declared as `IntersectionX` in the current city, so after
-`City.applyEvolution()` rebuilds topology the hook's arm automatically traces to the new
-intersection — no `modifiedTiles` entry required for the hook tile itself.
+Every road and intersection tile type can contribute hooks via its unconnected directions:
+`StraightH` contributes N and S hooks; `StraightV` contributes E and W; Turn tiles contribute
+their two non-connected directions; `IntersectionT(missingArm=D)` contributes one hook in
+direction D; `DeadEnd(closedSide=D)` contributes one hook in direction D. `IntersectionX`
+contributes no hooks (all arms connected).
 
-Per-type building counts are evaluated after road layout is complete: `Residential` buildings
-are placed at the periphery of the newly added tiles; `Office` and `ShoppingMall` buildings
-are placed at the inner edge of the newly added tiles (smallest `dx² + dy²` *within the new
-tile set*, not globally), where the `GaussianSpatialMap` weight is highest among the new
-blocks. Scoping to the new tile set prevents commercial buildings from always converging on
-the same central positions night after night.
+The generator selects one hook per night using the same quadrant-weighted pick as Pass 2
+(prefer hooks from the least-populated quadrant of the bounding box), then extends a 2–4 tile
+road segment from it, using the same cross-street scan as Pass 2:
 
-Every newly added intersection starts with no prior `IntersectionControl` entry. `DayCycleOrchestrator`
-inserts `ManualControl(activePhaseIndex = 0)` for each new `IntersectionId` after applying the
-evolution.
+- Empty intermediate positions receive a straight segment tile.
+- A perpendicular straight tile at an intermediate position is promoted to `IntersectionX`
+  (cross-street).
+- Any other occupied intermediate position blocks the extension; the generator picks the next
+  candidate hook.
 
-### Tile promotions
+The terminal position receives a new `IntersectionT` or `IntersectionX` derived from its
+actual neighbours, augmented to at least 3 arms (same logic as Pass 2).
 
-Some existing tiles gain connectivity as new roads attach and must be promoted. Promotions
-travel in `modifiedTiles` (existing position, new type).
+If no valid extension exists across all hooks (every candidate is blocked), `generateEvolution()`
+returns `CityEvolution.empty()` — growth is silently skipped for that night.
+
+### Promotion detection
+
+After placing new tiles, the generator builds a combined tile map
+(`combinedTiles = current.tiles + newRoadTiles`), runs `retypeAll(combinedTiles)` and then
+`stripDanglingArms(combinedTiles)`. Comparing the result against `current.tiles` cleanly
+separates the two evolution sets:
+
+- `modifiedTiles` = positions present in `current.tiles` whose type changed in `combinedTiles`.
+- `newTiles` = positions in `combinedTiles` not present in `current.tiles`.
+
+This means the hook tile's promotion is captured automatically: when a `StraightH` at `pos`
+gains a new road neighbour in direction N, `retypeAll` re-infers it as
+`IntersectionT(missingArm=S)` and the comparison emits `pos → IntersectionT(missingArm=S)` into
+`modifiedTiles`. No special-casing per hook type is needed.
+
+Full promotion table (all rows arise from `retypeAll`; none require manual handling):
 
 | Original tile | Condition for promotion | New tile |
 |---|---|---|
-| `TurnNE` / `TurnNW` / `TurnSE` / `TurnSW` | A road added in a direction the turn does not connect | `IntersectionT(missingArm = D)` or `IntersectionX` |
-| `IntersectionT(missingArm = D)` | A road added in direction D | `IntersectionX` |
+| `StraightH` | road added from N or S | `IntersectionT(missingArm = opposite side)` |
+| `StraightV` | road added from E or W | `IntersectionT(missingArm = opposite side)` |
+| `TurnNE/NW/SE/SW` | road added in a non-connected direction | `IntersectionT` or `IntersectionX` |
+| `IntersectionT(missingArm=D)` | road added in direction D | `IntersectionX` |
+| `DeadEnd(closedSide=D)` | road added in direction D | `StraightH/V` or `Turn*` |
 
 **Signal tier preservation on T→X promotion**: `IntersectionId` is keyed by `TilePos`
 (`IntersectionId(tilePos)`). Because the tile position does not change, the existing
@@ -429,6 +479,25 @@ no app-layer migration needed.
 
 **New-intersection promotions** (road tile → intersection): no prior `IntersectionControl`
 exists. `DayCycleOrchestrator` treats these the same as new intersections from additive growth.
+
+### Building placement during nightly growth
+
+Buildings are placed into all currently available buildable areas — both newly opened blocks
+adjacent to the new segment and previously available but unfilled blocks from earlier nights.
+Candidates are ranked with a two-key sort:
+
+1. **BFS distance from `newTiles.keys`** (ascending, primary) — positions directly adjacent to
+   the new road get priority.
+2. **dist² from bounding-box centre** (ascending for commercial types, descending for
+   Residential, secondary) — commercial drifts inward, Residential outward.
+
+The BFS for new-tile distance seeds from `newTiles.keys`, expands into eligible buildable tiles,
+and is bounded by `buildingBlockDepth`. When `newTiles` is empty (no road growth this night),
+new-tile distance is uniform and the secondary sort dominates.
+
+Per-type counts are evaluated after road layout is complete using Bernoulli trials per
+`BalanceConfig` probabilities. If a given type's trial fires but no valid candidate frontage tile
+exists, that type is silently skipped for the night.
 
 ### Reconstruction
 
@@ -486,6 +555,83 @@ After applying a `CityEvolution` with non-empty `removedBuildings`, `DayCycleOrc
 Since all vehicles are force-parked at midnight before evolution runs, no vehicle is mid-route
 during redistribution. The vehicle *count* never changes; only `homeBuilding` and `state` are
 updated.
+
+---
+
+## Edge Cases
+
+### EC-1 — `retypeAll` must skip non-traversable tiles
+
+`retypeAll` iterates every tile position. A `BuildingPart` tile adjacent to a `StraightH` is
+"backed" from the road's east arm, so without a guard `retypeAll` calls `inferTileType({W})` and
+overwrites the `BuildingPart` with `DeadEnd(closedSide=E)`. Those corrupted positions then appear
+in `modifiedTiles`, and `applyEvolution` writes them into the evolved city — erasing building
+footprints and replacing them with road tiles.
+
+**Fix**: `retypeAll` skips tiles whose type is `BuildingPart` or `Empty` before computing the
+backed set.
+
+**Scope**: only affects the evolution path. Initial generation calls `retypeAll` before
+`placeBuildings`, so no `BuildingPart` tiles exist in the map at that point.
+
+### EC-2 — `DayCycleOrchestrator` must not self-generate its city
+
+`DayCycleOrchestrator` previously called `cityGenerator.generate(random)` in its field
+initialiser, using `Random.Default`. `initialSessionState` generates the session city with
+`Random(43L)`. These produce two completely different cities. Once `OrchestratorResult.newCity`
+was wired up to update `SessionState.city`, the session's correct city was silently replaced by
+the orchestrator's unrelated one on the first `endNight()`.
+
+**Fix**: `DayCycleOrchestrator` accepts `initialCity: City` as a constructor parameter
+(defaulting to `cityGenerator.generate(random)` for tests using `HardCodedCityGenerator`).
+`Main.kt` passes `initialSession.city` explicitly, guaranteeing both the orchestrator and the
+session start from — and evolve — the same city.
+
+### EC-3 — `SessionState.city` was never updated after evolution
+
+`DayCycleOrchestrator.endNight()` updated its own `currentCity` field but returned only
+`vehiclesToPark` / `vehiclesToCreate` through `OrchestratorResult`. `SimulationEngineImpl`
+never forwarded the evolved city to `SessionState`, so the UI kept rendering the original
+pre-evolution city.
+
+**Fix**: `OrchestratorResult` gained a `newCity: City?` field. `endNight()` stores the evolved
+city in `_pendingCityForResult`; `onTick()` drains it into the result. `SimulationEngineImpl.
+applyEvolvedCity()` updates `state.city`, refreshes its cached `topology` field, and initialises
+`intersectionControl` / `signalOutput` / `phaseSchedulerState` for any new intersections added
+by the evolution (T→X promotions are automatically preserved because `IntersectionId` is
+position-keyed and unchanged by type change).
+
+### EC-4 — New building footprints missing from `newTiles` *(fixed 2026-06-08)*
+
+`newTiles` was computed before `placeBuildingsEvolution` ran. `placeBuildingsEvolution` writes
+`BuildingPart` to `combinedTiles` in-place for new building footprints, but those positions were
+not included in `newTiles`. Consequently, the evolved city's tile map lacked `BuildingPart` at
+new building footprint positions.
+
+**Downstream bug**: on the following night `current.tiles` was missing those `BuildingPart`
+entries, so both `findGrowthHooks` (which checks `pos.step(dir) !in tiles`) and the cross-street
+scan in `tryExtendHook` (which short-circuits only on non-null entries) treated building
+footprints as empty space — allowing road segments to be placed through occupied building tiles.
+
+**Fix**: in `tryExtendHook`, save the new road tile keys into `newRoadTileKeys` before calling
+`placeBuildingsEvolution`, call `placeBuildingsEvolution` first, then recompute `modifiedTiles`
+and `newTiles` from the post-placement `combinedTiles`. The `applyEvolution` assertion
+`newTiles.keys.none { it in step2 }` still holds because building footprints are on positions
+absent from `current.tiles`.
+
+### EC-5 — `newIntersectionsPerNight` is not enforced by a multi-extension loop
+
+`BalanceConfig.newIntersectionsPerNight` was specified as the number of new intersections added
+each night, implying a loop over that many hook extensions. The current implementation in
+`generateEvolution` tries hooks until the first successful extension and then returns — always
+producing exactly one new terminal intersection (plus any cross-street promotions).
+
+**Decision**: one intersection per night is the optimal growth rate for the difficulty curve.
+Implementing a multi-extension loop would require re-deriving hooks from the intermediate
+combined map after each extension and shifting `tryExtendHook` to operate on a mutable map
+rather than the `City` object — added complexity with no gameplay benefit at the default value
+of 1. The field is **retained in `BalanceConfig`** as documentation of the intended rate and to
+allow future tuning without a code change, but `generateEvolution` does not loop over it.
 
 ---
 
@@ -809,18 +955,82 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 
 ### Stage 3 — Nightly evolution: additive growth + tile promotions `[domain]`
 
+> **Status**: S3-1 and S3-3 implemented prior to this session. S3-2 implemented (2026-06-08).
+> Three bugs discovered during integration and fixed in the same session; see §Edge Cases below.
+
 **Delivers:**
 - `generateEvolution(current, random)` — additive growth path:
-  - Growth hook set maintained as generator-internal state across calls (not in `City`).
-  - Selects one hook per night, extends 2–4 tile segment, registers new hooks.
-  - Bernoulli trials for `Office`, `ShoppingMall`, `Garage` per `BalanceConfig` probabilities.
-  - Tile promotion detection: identifies tiles adjacent to new roads that require a `TileType`
-    upgrade; populates `modifiedTiles`.
-- No reconstruction yet (`reconstructionProbabilityPerNight` effectively 0 in this stage).
+  - Growth hooks re-derived from `current.tiles` each call via `findGrowthHooks()`: any
+    traversable tile with an unconnected direction facing empty space.
+  - Quadrant-weighted hook selection (same as Pass 2).
+  - Segment extension using the same cross-street scan as Pass 2 (2–4 tiles + terminal).
+  - `combinedTiles = current.tiles + newSegmentTiles`; run `retypeAll` then `stripDanglingArms`
+    on `combinedTiles`; derive `modifiedTiles` and `newTiles` by comparing against `current.tiles`.
+  - Building placement over all available buildable areas (old + new), ranked by BFS distance
+    from `newTiles.keys` (primary) then `dist²` from city centre (secondary); Bernoulli trials
+    per `BalanceConfig` probabilities.
+  - No reconstruction yet (`reconstructionProbabilityPerNight` effectively 0 in this stage).
 
 **Acceptance**: all tests in §Test Specification → *ProceduralCityGenerator.generateEvolution()*
 (additive subset) pass. `reconstructionProbabilityPerNight = 0.0f` in test config throughout.
 After 10 simulated nights, city BFS-connected and no dangling arms at each step.
+
+**Implementation tasks** (ordered by dependency):
+
+- **S3-1 — `findGrowthHooks()` helper**
+
+  ```kotlin
+  private fun findGrowthHooks(tiles: Map<TilePos, TileType>): List<GrowthHook> =
+      tiles.entries.flatMap { (pos, tile) ->
+          if (tile == TileType.BuildingPart || tile == TileType.Empty) return@flatMap emptyList()
+          val connected = tile.allConnectedArms()
+          CardinalDir.entries
+              .filter { dir -> dir !in connected && pos.step(dir) !in tiles }
+              .map { dir -> GrowthHook(pos, dir) }
+      }
+  ```
+
+- **S3-2 — Segment extension + combined-map promotion detection**
+
+  In `generateEvolution()`:
+  1. Derive hooks via `findGrowthHooks(current.tiles)`. Return `CityEvolution.empty()` if empty.
+  2. Quadrant-weighted selection (reuse `quadrant()` and `intersectionsPerQuadrant()`).
+  3. Draw `L = 2 + random.nextInt(3)`; check terminal is not occupied; cross-street scan.
+  4. Place new segment tiles and terminal into a scratch map `newSegmentTiles`.
+  5. Build `combinedTiles = current.tiles.toMutableMap().also { it += newSegmentTiles }`.
+  6. Run `retypeAll(combinedTiles)` then `stripDanglingArms(combinedTiles)`.
+  7. Compute:
+     ```kotlin
+     val modifiedTiles = current.tiles.entries
+         .filter { (pos, type) -> combinedTiles[pos] != type }
+         .associate { (pos, _) -> pos to combinedTiles.getValue(pos) }
+     val newTiles = combinedTiles.entries
+         .filter { (pos, _) -> pos !in current.tiles }
+         .associate { it.key to it.value }
+     ```
+  8. Validate: `verifyArmConsistency(combinedTiles)` empty; `bfsConnected(combinedTiles)` true.
+     Return `CityEvolution.empty()` on failure.
+
+- **S3-3 — Building placement with new-tile bias**
+
+  ```kotlin
+  private fun placeBuildingsEvolution(
+      combinedTiles: MutableMap<TilePos, TileType>,
+      newTileKeys: Set<TilePos>,
+      existingBuildings: Collection<Building>,
+      centre: TilePos,
+      random: Random,
+  ): List<Building>
+  ```
+
+  1. `areas = findBuildableAreas(combinedTiles)`.
+  2. Exclude positions already occupied by `existingBuildings` from `available`.
+  3. Compute `newDist(pos)`: BFS from `newTileKeys`, expanding into `available`, bounded by
+     `buildingBlockDepth`. Positions unreachable from `newTileKeys` get distance `Int.MAX_VALUE`.
+  4. Bernoulli trials per type; for each type that fires, rank candidates by
+     `(newDist ASC, dist²FromCentre ASC/DESC)` and place greedily (same footprint/entrance
+     logic as `placeBuildings`). Skip the type silently if no candidate succeeds.
+  5. Return all newly placed `Building` records.
 
 ---
 
@@ -862,6 +1072,8 @@ smoke check: restart with the same `randomSeed` produces the same starting city 
 
 ---
 
+## Test Specification
+
 ### ProceduralCityGenerator.generate()
 
 ```kotlin
@@ -896,6 +1108,19 @@ assert(
 // reconstructionProbabilityPerNight = 0.0 → removedTiles and removedBuildings always empty
 // reconstructionProbabilityPerNight = 1.0 → reconstruction fires on every call
 // At least one Residential building survives after any reconstruction
+// Vehicle count unchanged after redistribution
+
+// Growth hook coverage: each tile type produces the correct hook directions
+// StraightH at pos with empty N neighbour → GrowthHook(pos, N) present
+// IntersectionT(missingArm=E) at pos with empty E neighbour → GrowthHook(pos, E) present
+// DeadEnd(closedSide=N) at pos with empty N neighbour → GrowthHook(pos, N) present
+// IntersectionX at pos → no hooks regardless of neighbours
+
+// Building placement bias: over 20 simulated nights, newly placed buildings are on average
+// closer (by BFS distance) to the most recently added road tiles than to the oldest road tiles
+
+// 10-night regression: after 10 consecutive generateEvolution() calls from a fixed seed,
+// every intermediate City passes verifyArmConsistency and bfsConnected
 ```
 
 ### Signal tier preservation on T→X promotion

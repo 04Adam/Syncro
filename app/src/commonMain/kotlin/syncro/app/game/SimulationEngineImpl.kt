@@ -1,6 +1,7 @@
 package syncro.app.game
 
 import kotlin.random.Random
+import syncro.domain.city.City
 import syncro.domain.city.TopologyGraph
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
@@ -12,8 +13,11 @@ import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.VehicleMovementEngine
+import syncro.domain.traffic.IntersectionControl
 import syncro.domain.traffic.PhaseScheduler
 import syncro.domain.traffic.PhaseSchedulerState
+import syncro.domain.traffic.SignalOutput
+import syncro.domain.traffic.SignalTier
 import syncro.domain.traffic.SplitProvider
 import syncro.domain.traffic.computeApproachQueues
 import syncro.domain.vehicle.DepartureDecision
@@ -24,7 +28,7 @@ class SimulationEngineImpl(
     private val clock: GameClock,
     private val orchestrator: DayCycleOrchestrator,
     private val movementEngine: VehicleMovementEngine,
-    private val topology: TopologyGraph,
+    topology: TopologyGraph,
     private val random: Random,
     private val departureScheduler: VehicleDepartureScheduler,
     private val splitProvider: SplitProvider,
@@ -32,6 +36,7 @@ class SimulationEngineImpl(
     private val logger: GameLogger,
 ) : SimulationEngine {
 
+    private var topology: TopologyGraph = topology
     private var pendingDepartures: List<DepartureDecision> = emptyList()
 
     override fun tick(current: SessionState): SessionState {
@@ -114,7 +119,40 @@ class SimulationEngineImpl(
             state.inventory
         }
 
-        return state.copy(vehicles = updatedExisting + result.vehiclesToCreate, inventory = inventory)
+        var updated = state.copy(vehicles = updatedExisting + result.vehiclesToCreate, inventory = inventory)
+        if (result.newCity != null) updated = applyEvolvedCity(updated, result.newCity)
+        return updated
+    }
+
+    private fun applyEvolvedCity(state: SessionState, newCity: City): SessionState {
+        topology = newCity.topology
+
+        val oldIds = state.city.topology.intersections.keys
+        val newControl = state.intersectionControl.toMutableMap()
+        val newSignalOutput = state.signalOutput.toMutableMap()
+        val newSchedulerState = state.phaseSchedulerState.toMutableMap()
+
+        for ((id, intersection) in newCity.topology.intersections) {
+            if (id in oldIds || intersection.phases.isEmpty()) continue
+            newControl[id] = IntersectionControl(
+                signalTier = SignalTier.ManualControl(),
+                automations = emptySet(),
+                cycleLength = state.config.defaultCycleLengthTicks,
+            )
+            newSignalOutput[id] = SignalOutput(
+                currentPhase = intersection.phases[0],
+                nextPhase = intersection.phases.getOrNull(1),
+                nextPhaseIn = Int.MAX_VALUE,
+            )
+            newSchedulerState[id] = PhaseSchedulerState(cyclePhase = 0f)
+        }
+
+        return state.copy(
+            city = newCity,
+            intersectionControl = newControl,
+            signalOutput = newSignalOutput,
+            phaseSchedulerState = newSchedulerState,
+        )
     }
 
     private fun applyDepartures(state: SessionState, decisions: List<DepartureDecision>): SessionState {

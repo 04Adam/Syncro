@@ -17,6 +17,7 @@ import syncro.app.game.SimulationEngineImpl
 import syncro.app.game.initialSessionState
 import syncro.app.util.GameLogger
 import syncro.domain.city.HardCodedCityGenerator
+import syncro.domain.city.ProceduralCityGenerator
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
@@ -36,7 +37,7 @@ class MainActivity : ComponentActivity() {
         GameLogger.output = { tag, msg -> System.err.println("[$tag] $msg") }
         val platformIO = PlatformIOImpl(this)
         val config = BalanceConfig()
-        val cityGenerator = HardCodedCityGenerator()
+        val cityGenerator = ProceduralCityGenerator(config)
         val initialSession = initialSessionState(cityGenerator, config)
         val clock = RealGameClock(startTime = initialSession.time, config = config)
         val orchestrator = DayCycleOrchestrator(
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
             logger = NoOpGameLogger,
             scope = lifecycleScope,
             config = config,
+            initialCity = initialSession.city,
         )
         val random = Random(initialSession.randomSeed)
         val engine = SimulationEngineImpl(

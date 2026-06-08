@@ -24,13 +24,15 @@ class DayCycleOrchestrator(
     @Suppress("UnusedPrivateProperty") private val scope: CoroutineScope,
     private val config: BalanceConfig,
     private val random: Random = Random.Default,
+    initialCity: City = cityGenerator.generate(random),
 ) {
     internal var currentPhase: DayPhase = DayPhase.EARLY_MORNING
         private set
     private var vehicleCounter: Int = 0
-    private var currentCity: City = cityGenerator.generate(random)
+    private var currentCity: City = initialCity
     private var currentDay: Int = 1
     private var _pendingEvolution: CityEvolution? = null
+    private var _pendingCityForResult: City? = null
     private var pendingMorningVehicles: List<Vehicle> =
         createVehicles(config.vehicleCountBase.roundToInt(), currentCity)
 
@@ -46,6 +48,8 @@ class DayCycleOrchestrator(
         // Drain any pending morning vehicles accumulated since last tick.
         val morningVehicles = pendingMorningVehicles
         pendingMorningVehicles = emptyList()
+        val evolvedCity = _pendingCityForResult
+        _pendingCityForResult = null
 
         return when {
             // Case 1: midnight crossing — enter NIGHT, force-park, generate evolution
@@ -66,11 +70,11 @@ class DayCycleOrchestrator(
             newPhase != currentPhase -> {
                 logger.log(GameLogEvent.DayPhaseChange(currentPhase, newPhase))
                 currentPhase = newPhase
-                OrchestratorResult(emptyList(), morningVehicles)
+                OrchestratorResult(emptyList(), morningVehicles, newCity = evolvedCity)
             }
             // Case 4: no change (includes mid-NIGHT ticks while player manages upgrades)
             else -> {
-                OrchestratorResult(emptyList(), morningVehicles)
+                OrchestratorResult(emptyList(), morningVehicles, newCity = evolvedCity)
             }
         }
     }
@@ -80,6 +84,7 @@ class DayCycleOrchestrator(
 
         val evolution = _pendingEvolution ?: CityEvolution.empty()
         currentCity = currentCity.applyEvolution(evolution, config)
+        _pendingCityForResult = currentCity
         currentDay++
 
         val rngFactor = 1f - config.vehicleCountRngVariance +
@@ -139,4 +144,5 @@ class DayCycleOrchestrator(
 data class OrchestratorResult(
     val vehiclesToPark: List<VehicleId>,
     val vehiclesToCreate: List<Vehicle>,
+    val newCity: City? = null,
 )

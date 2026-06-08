@@ -1185,6 +1185,7 @@ fun pendingEvolution(): CityEvolution?
 data class OrchestratorResult(
     val vehiclesToPark: List<VehicleId>,    // force-parked when clock crosses 00:00
     val vehiclesToCreate: List<Vehicle>,    // new vehicles released on EARLY_MORNING transition
+    val newCity: City? = null,              // non-null when evolution was applied; SimulationEngineImpl must update SessionState.city
 )
 ```
 
@@ -1194,6 +1195,7 @@ data class OrchestratorResult(
 - `endNight()` MUST be a no-op (return `false`) unless the internal phase is `NIGHT`.
 - `endNight()` in production MUST only be called from `onTick()` on the `NIGHT → EARLY_MORNING` crossing.
 - `CityGenerator.generateEvolution()` MUST be called exactly once per midnight crossing (when `time.phase` transitions to `NIGHT`). It MUST NOT be called during daytime ticks or multiple times per night.
+- When `OrchestratorResult.newCity` is non-null, `SimulationEngineImpl` MUST update `SessionState.city`, refresh its cached `topology` reference, and initialise `intersectionControl`, `signalOutput`, and `phaseSchedulerState` entries for any new intersections added by the evolution. Existing entries for T→X promotions MUST be preserved (they are automatically retained because `IntersectionId` is position-keyed).
 
 **`onTick()` transition cases**:
 
@@ -1377,11 +1379,30 @@ data class BalanceConfig(
     val cellsInternalRight: Int = 3,
     val cellsInternalLeft: Int = 4,
 
-    // City and vehicle growth
+    // Vehicle growth
     val vehicleCountBase: Float = 20f,
     val vehicleCountGrowthPerDay: Float = 5f,
     val vehicleCountRngVariance: Float = 0.15f,
-    val newTilesPerNight: Int = 2,
+
+    // City generation — initial minimums
+    val initialMinIntersections: Int = 10,
+    val initialMinXIntersections: Int = 2,
+    val initialMinResidential: Int = 5,
+    val initialMinDealerships: Int = 1,
+    val initialMinFunctional: Int = 5,    // Office + ShoppingMall combined
+
+    // Max tile depth from nearest road a building footprint may extend
+    val buildingBlockDepth: Int = 3,
+
+    // Nightly additive growth (Int = added every night; Float = Bernoulli trial probability)
+    val newIntersectionsPerNight: Int = 1,
+    val newResidentialPerNight: Int = 1,
+    val newOfficeProbabilityPerNight: Float = 0.5f,        // ≈ every 2 nights
+    val newShoppingMallProbabilityPerNight: Float = 0.33f, // ≈ every 3 nights
+    val newGarageProbabilityPerNight: Float = 0.25f,       // ≈ every 4 nights
+
+    // Reconstruction
+    val reconstructionProbabilityPerNight: Float = 0.1f,
 
     // Economy — trip rewards and end-of-day penalties
     val baseTripReward: Float = 10f,      // base currency earned per successful vehicle arrival; scaled by travel-time efficiency
@@ -1435,6 +1456,7 @@ data class BalanceConfig(
 | All `TopologyGraph` query methods are thread-safe by immutability | domain |
 | Simulation determinism: same `SessionState` + same `Random` seed → same output | domain |
 | `TopologyIntersection` is purely structural after `City.create()`; all signal runtime state lives in `SessionState` maps | domain |
+| T→X tile promotions automatically preserve `SessionState.intersectionControl` entries after topology rebuild — `IntersectionId` is position-keyed (`TilePos`), so the key is unchanged when the tile type changes | domain/app |
 | `cyclePhase ∈ [0.0, 1.0)` is scale-independent: changing `cycleLength` or `split` mid-cycle requires no position remapping | domain |
 | Every intersection internal path appears in at least one `SignalPhase`; phases are NOT a strict partition | domain |
 | No phase switch until `ticksInCurrentPhase ≥ round(minGreenFraction × cycleLength)`, unless `split[currentIdx] == 0f` | domain |

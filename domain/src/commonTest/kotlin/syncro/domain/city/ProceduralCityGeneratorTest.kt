@@ -131,23 +131,173 @@ class ProceduralCityGeneratorTest {
 
     // ── generateEvolution ─────────────────────────────────────────────────────
 
+    private val noReconstructionConfig = syncro.domain.simulation.BalanceConfig(reconstructionProbabilityPerNight = 0.0f)
+    private val genNoReconstruction = ProceduralCityGenerator(noReconstructionConfig)
+
     @Test
-    fun `generateEvolution returns empty CityEvolution`() {
+    fun `generateEvolution newTiles keys do not overlap current tiles`() {
         val evo = gen.generateEvolution(city, Random(1))
-        assertTrue(evo.newTiles.isEmpty())
-        assertTrue(evo.newBuildings.isEmpty())
-        assertTrue(evo.modifiedTiles.isEmpty())
+        for (pos in evo.newTiles.keys) {
+            assertTrue(pos !in city.tiles, "newTiles key $pos already exists in current.tiles")
+        }
+    }
+
+    @Test
+    fun `generateEvolution modifiedTiles keys are all present in current tiles`() {
+        val evo = gen.generateEvolution(city, Random(1))
+        for (pos in evo.modifiedTiles.keys) {
+            assertTrue(pos in city.tiles, "modifiedTiles key $pos not in current.tiles")
+        }
+    }
+
+    @Test
+    fun `generateEvolution never produces removedTiles or removedBuildings`() {
+        val base = genNoReconstruction.generate(Random(42))
+        val evo = genNoReconstruction.generateEvolution(base, Random(1))
         assertTrue(evo.removedTiles.isEmpty())
         assertTrue(evo.removedBuildings.isEmpty())
         assertTrue(evo.removedIntersections.isEmpty())
     }
 
     @Test
-    fun `applyEvolution with result of generateEvolution leaves city unchanged`() {
+    fun `generateEvolution result satisfies connectivity invariant after applyEvolution`() {
         val evo = gen.generateEvolution(city, Random(1))
         val evolved = city.applyEvolution(evo)
-        assertEquals(city.tiles, evolved.tiles)
-        assertEquals(city.buildings, evolved.buildings)
+        val dangling = verifyArmConsistency(evolved.tiles)
+        assertTrue(dangling.isEmpty(), "Dangling arms after evolution: $dangling")
+        val roadTiles = evolved.tiles.entries
+            .filter { (_, t) -> t != TileType.BuildingPart && t != TileType.Empty }
+            .map { it.key }.toSet()
+        if (roadTiles.isNotEmpty()) {
+            val visited = mutableSetOf<TilePos>()
+            val queue = ArrayDeque(listOf(roadTiles.first()))
+            while (queue.isNotEmpty()) {
+                val pos = queue.removeFirst()
+                if (!visited.add(pos)) continue
+                CardinalDir.entries.map { pos.step(it) }.filter { it in roadTiles }.forEach { queue += it }
+            }
+            assertEquals(roadTiles.size, visited.size, "Disconnected road tiles after evolution")
+        }
+    }
+
+    @Test
+    fun `generateEvolution passes connectivity invariant over 10 nights`() {
+        var current = genNoReconstruction.generate(Random(42))
+        val random = Random(99)
+        repeat(10) { night ->
+            val evo = genNoReconstruction.generateEvolution(current, random)
+            current = current.applyEvolution(evo)
+            val dangling = verifyArmConsistency(current.tiles)
+            assertTrue(dangling.isEmpty(), "Night ${night + 1}: dangling arms at $dangling")
+            val roadTiles = current.tiles.entries
+                .filter { (_, t) -> t != TileType.BuildingPart && t != TileType.Empty }
+                .map { it.key }.toSet()
+            if (roadTiles.isNotEmpty()) {
+                val visited = mutableSetOf<TilePos>()
+                val queue = ArrayDeque(listOf(roadTiles.first()))
+                while (queue.isNotEmpty()) {
+                    val pos = queue.removeFirst()
+                    if (!visited.add(pos)) continue
+                    CardinalDir.entries.map { pos.step(it) }.filter { it in roadTiles }.forEach { queue += it }
+                }
+                assertEquals(roadTiles.size, visited.size, "Night ${night + 1}: disconnected road tiles")
+            }
+        }
+    }
+
+    // ── placeBuildingsEvolution ───────────────────────────────────────────────
+
+    @Test
+    fun `placeBuildingsEvolution places buildings with valid entrances and footprints`() {
+        val combinedTiles = city.tiles.toMutableMap()
+        val placed = gen.placeBuildingsEvolution(
+            combinedTiles,
+            newTileKeys = city.tiles.keys.toSet(),
+            existingBuildings = city.buildings.values,
+            centre = TilePos(0, 0),
+            random = Random(1),
+        )
+        for (b in placed) {
+            for (entrance in b.entrances) {
+                assertTrue(
+                    combinedTiles[entrance]?.isStraightRoadTile() == true,
+                    "Building ${b.id}: entrance $entrance is not on a straight road tile",
+                )
+            }
+            for (pos in b.occupiedTiles) {
+                assertEquals(
+                    TileType.BuildingPart, combinedTiles[pos],
+                    "Building ${b.id}: tile at $pos should be BuildingPart",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `placeBuildingsEvolution returns empty list when no buildable space remains`() {
+        // Fill every possible area by running placement repeatedly until nothing is left
+        val combinedTiles = city.tiles.toMutableMap()
+        val allBuildings = city.buildings.values.toMutableList()
+        var iteration = 0
+        while (iteration++ < 20) {
+            val placed = gen.placeBuildingsEvolution(
+                combinedTiles,
+                newTileKeys = city.tiles.keys.toSet(),
+                existingBuildings = allBuildings,
+                centre = TilePos(0, 0),
+                random = Random(iteration.toLong()),
+            )
+            if (placed.isEmpty()) break
+            allBuildings += placed
+        }
+        // Once saturated, a further call must return an empty list without throwing
+        val result = gen.placeBuildingsEvolution(
+            combinedTiles,
+            newTileKeys = city.tiles.keys.toSet(),
+            existingBuildings = allBuildings,
+            centre = TilePos(0, 0),
+            random = Random(99),
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun `placeBuildingsEvolution prefers areas adjacent to new tile keys`() {
+        // Construct a city with two separate straight-road strips separated by empty space.
+        // Mark only the eastern strip as "new". Buildings should land on the eastern side first.
+        //
+        // Layout (col, row):
+        //   Western strip:  IntersectionT(-3,0), StraightH(-2,0), StraightH(-1,0), IntersectionT(0,0) [missingArm=S]
+        //   Eastern strip:  IntersectionT(2,0),  StraightH(3,0),  StraightH(4,0),  IntersectionT(5,0) [missingArm=S]
+        //   (No connection between strips — two isolated segments to produce two isolated building areas.)
+        val tiles = mutableMapOf(
+            TilePos(-3, 0) to TileType.IntersectionT(CardinalDir.S),
+            TilePos(-2, 0) to TileType.StraightH,
+            TilePos(-1, 0) to TileType.StraightH,
+            TilePos( 0, 0) to TileType.IntersectionT(CardinalDir.S),
+            TilePos( 2, 0) to TileType.IntersectionT(CardinalDir.S),
+            TilePos( 3, 0) to TileType.StraightH,
+            TilePos( 4, 0) to TileType.StraightH,
+            TilePos( 5, 0) to TileType.IntersectionT(CardinalDir.S),
+        )
+        val newTileKeys = setOf(
+            TilePos(2, 0), TilePos(3, 0), TilePos(4, 0), TilePos(5, 0),
+        )
+        val placed = gen.placeBuildingsEvolution(
+            tiles, newTileKeys, emptyList(), TilePos(0, 0), Random(42)
+        )
+        if (placed.isNotEmpty()) {
+            // At least the first placed building must be adjacent to the eastern (new) strip
+            val newAdjacentPositions = newTileKeys
+                .flatMap { pos -> CardinalDir.entries.map { pos.step(it) } }
+                .toSet()
+            val firstBuilding = placed.first()
+            assertTrue(
+                firstBuilding.occupiedTiles.any { it in newAdjacentPositions },
+                "First placed building should be adjacent to new tile keys, " +
+                "but footprint ${firstBuilding.occupiedTiles} has no tile in $newAdjacentPositions",
+            )
+        }
     }
 
     // ── Building type placement ───────────────────────────────────────────────

@@ -5,7 +5,6 @@ import syncro.domain.simulation.BalanceConfig
 
 class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig()) : CityGenerator {
 
-    private data class GrowthHook(val pos: TilePos, val dir: CardinalDir)
     private data class BuildableArea(val tiles: Set<TilePos>, val frontage: Set<TilePos>)
 
     override fun generate(random: Random): City {
@@ -16,7 +15,97 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         error("ProceduralCityGenerator: generation failed after 50 attempts (base seed $baseSeed)")
     }
 
-    override fun generateEvolution(current: City, random: Random): CityEvolution = CityEvolution.empty()
+    override fun generateEvolution(current: City, random: Random): CityEvolution {
+        val centre = cityBoundingCentre(current.tiles)
+        val hooks = findGrowthHooks(current.tiles)
+        if (hooks.isEmpty()) return CityEvolution.empty()
+
+        // Try hooks in quadrant-weighted order until one produces a valid extension.
+        val remaining = hooks.toMutableList()
+        while (remaining.isNotEmpty()) {
+            val counts = intersectionsPerQuadrant(current.tiles, centre)
+            val minCount = remaining.minOf { counts[quadrant(it.pos, centre)] }
+            val candidates = remaining.filter { counts[quadrant(it.pos, centre)] == minCount }
+            val h = candidates[random.nextInt(candidates.size)]
+            remaining.remove(h)
+            tryExtendHook(current, centre, h, random)?.let { return it }
+        }
+        return CityEvolution.empty()
+    }
+
+    private fun cityBoundingCentre(tiles: Map<TilePos, TileType>): TilePos {
+        val road = tiles.entries
+            .filter { (_, t) -> t != TileType.BuildingPart && t != TileType.Empty }
+            .map { it.key }
+        if (road.isEmpty()) return TilePos(0, 0)
+        return TilePos((road.minOf { it.col } + road.maxOf { it.col }) / 2,
+                       (road.minOf { it.row } + road.maxOf { it.row }) / 2)
+    }
+
+    private fun tryExtendHook(current: City, centre: TilePos, h: GrowthHook, random: Random): CityEvolution? {
+        val L = 2 + random.nextInt(3)
+        val terminal = stepN(h.pos, h.dir, L + 1)
+        if (terminal in current.tiles) return null
+
+        val segType = inferTileType(setOf(h.dir.opposite(), h.dir))
+
+        // Cross-street scan: perpendicular straight tiles can be promoted; anything else blocks.
+        for (i in 1..L) {
+            val existing = current.tiles[stepN(h.pos, h.dir, i)]
+            if (existing != null && !existing.isPerpendicularStraight(h.dir)) return null
+        }
+
+        val newSegmentTiles = mutableMapOf<TilePos, TileType>()
+        for (i in 1..L) {
+            val p = stepN(h.pos, h.dir, i)
+            newSegmentTiles[p] = if (current.tiles[p] == null) segType else TileType.IntersectionX
+        }
+
+        val naturalArms = mutableSetOf(h.dir.opposite())
+        for (d in CardinalDir.entries) {
+            if (d != h.dir.opposite() && terminal.step(d) in current.tiles) naturalArms += d
+        }
+        val terminalArms: Set<CardinalDir> = if (naturalArms.size >= 3) naturalArms
+            else CardinalDir.entries.toSet() - h.dir
+        newSegmentTiles[terminal] = inferTileType(terminalArms)
+
+        val combinedTiles = current.tiles.toMutableMap()
+        combinedTiles += newSegmentTiles
+
+        retypeAll(combinedTiles)
+        stripDanglingArms(combinedTiles)
+
+        if (verifyArmConsistency(combinedTiles).isNotEmpty()) return null
+        if (!bfsConnected(combinedTiles)) return null
+
+        // Capture road keys before building placement so the BFS inside placeBuildingsEvolution
+        // seeds from road tiles only, not from BuildingPart tiles that will be added next.
+        val newRoadTileKeys = combinedTiles.keys.filterTo(HashSet()) { it !in current.tiles }
+
+        val newBuildings = placeBuildingsEvolution(
+            combinedTiles, newRoadTileKeys, current.buildings.values, centre, random,
+        )
+
+        // Compute after placement so BuildingPart tiles for new footprints are included in
+        // newTiles. Without this, those positions are absent from the evolved City.tiles,
+        // and the next evolution treats them as empty space — laying roads through buildings.
+        val modifiedTiles = current.tiles.entries
+            .filter { (pos, type) -> combinedTiles[pos] != null && combinedTiles[pos] != type }
+            .associate { (pos, _) -> pos to combinedTiles.getValue(pos) }
+        val newTiles = combinedTiles.entries
+            .filter { (pos, _) -> pos !in current.tiles }
+            .associate { it.key to it.value }
+
+        return CityEvolution(
+            id = "night-${current.day}",
+            newTiles = newTiles,
+            newBuildings = newBuildings,
+            modifiedTiles = modifiedTiles,
+            removedTiles = emptySet(),
+            removedBuildings = emptySet(),
+            removedIntersections = emptySet(),
+        )
+    }
 
     private fun tryGenerate(random: Random): City? {
         val tiles = mutableMapOf<TilePos, TileType>()
@@ -279,11 +368,6 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             return dx * dx + dy * dy
         }
 
-        fun maxFootprintSize(type: BuildingType) = when (type) {
-            BuildingType.Office, BuildingType.ShoppingMall, BuildingType.MultiLevelGarage -> 2
-            else -> 1
-        }
-
         val entranceCount = mutableMapOf<TilePos, Int>()
         val maxPerEntrance = config.cellsRoadStraight - 1
         val result = mutableListOf<Building>()
@@ -325,6 +409,109 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         return result
     }
 
+    private fun maxFootprintSize(type: BuildingType): Int = when (type) {
+        BuildingType.Office, BuildingType.ShoppingMall, BuildingType.MultiLevelGarage -> 2
+        else -> 1
+    }
+
+    // Places buildings into all currently available buildable areas (old and new), ranked by
+    // proximity to newTileKeys (primary) then distance² from city centre (secondary).
+    // Modifies combinedTiles in-place (marks footprints as BuildingPart).
+    internal fun placeBuildingsEvolution(
+        combinedTiles: MutableMap<TilePos, TileType>,
+        newTileKeys: Set<TilePos>,
+        existingBuildings: Collection<Building>,
+        centre: TilePos,
+        random: Random,
+    ): List<Building> {
+        val areas = findBuildableAreas(combinedTiles)
+        val occupiedByExisting = existingBuildings.flatMapTo(HashSet()) { it.occupiedTiles }
+        val available = areas.flatMapTo(HashSet()) { it.tiles } - occupiedByExisting
+        val frontage  = areas.flatMapTo(HashSet()) { it.frontage } - occupiedByExisting
+
+        // BFS from newTileKeys into available positions.
+        // An available position adjacent to a new road tile gets distance 1; positions
+        // reachable only via other available tiles get distance 2, 3, etc.
+        // Positions not reachable from newTileKeys at all get Int.MAX_VALUE.
+        val newDist = mutableMapOf<TilePos, Int>()
+        val bfsQueue = ArrayDeque<TilePos>()
+        for (newTile in newTileKeys) {
+            for (dir in CardinalDir.entries) {
+                val adj = newTile.step(dir)
+                if (adj in available && adj !in newDist) {
+                    newDist[adj] = 1
+                    bfsQueue += adj
+                }
+            }
+        }
+        while (bfsQueue.isNotEmpty()) {
+            val p = bfsQueue.removeFirst()
+            val d = newDist.getValue(p)
+            for (dir in CardinalDir.entries) {
+                val n = p.step(dir)
+                if (n in available && n !in newDist) {
+                    newDist[n] = d + 1
+                    bfsQueue += n
+                }
+            }
+        }
+
+        fun newDistOf(pos: TilePos): Int = newDist[pos] ?: Int.MAX_VALUE
+        fun tileDist2(pos: TilePos): Double {
+            val dx = (pos.col - centre.col).toDouble()
+            val dy = (pos.row - centre.row).toDouble()
+            return dx * dx + dy * dy
+        }
+
+        val typeSeq = buildList {
+            repeat(config.newResidentialPerNight) { add(BuildingType.Residential) }
+            if (random.nextFloat() < config.newOfficeProbabilityPerNight)        add(BuildingType.Office)
+            if (random.nextFloat() < config.newShoppingMallProbabilityPerNight)  add(BuildingType.ShoppingMall)
+            if (random.nextFloat() < config.newGarageProbabilityPerNight)        add(BuildingType.MultiLevelGarage)
+        }
+
+        val entranceCount = existingBuildings
+            .flatMap { b -> b.entrances }
+            .groupingBy { it }
+            .eachCount()
+            .toMutableMap()
+        val maxPerEntrance = config.cellsRoadStraight - 1
+        val mutableAvailable = available.toMutableSet()
+        val result = mutableListOf<Building>()
+        var idCounter = existingBuildings.size
+
+        for (type in typeSeq) {
+            val isCommercial = type != BuildingType.Residential
+            val candidates = (mutableAvailable intersect frontage).let { pool ->
+                if (isCommercial) pool.sortedWith(compareBy({ newDistOf(it) }, { tileDist2(it) }))
+                else pool.sortedWith(compareBy({ newDistOf(it) }, { -tileDist2(it) }))
+            }
+            var placed = false
+            for (anchor in candidates) {
+                val footprint = growFootprint(anchor, maxFootprintSize(type), mutableAvailable)
+                val entrance = footprint
+                    .flatMap { pos -> CardinalDir.entries.map { dir -> pos.step(dir) } }
+                    .filter { it !in footprint }
+                    .filter { p -> combinedTiles[p]?.isStraightRoadTile() == true }
+                    .sortedWith(compareBy({ it.col }, { it.row }))
+                    .firstOrNull { (entranceCount[it] ?: 0) < maxPerEntrance }
+                    ?: continue
+                entranceCount[entrance] = (entranceCount[entrance] ?: 0) + 1
+                for (pos in footprint) {
+                    combinedTiles[pos] = TileType.BuildingPart
+                    mutableAvailable -= pos
+                }
+                result += Building(BuildingId("b${++idCounter}"), type, listOf(entrance), footprint)
+                placed = true
+                break
+            }
+            // No valid candidate for this type this night — skip silently.
+            if (!placed) continue
+        }
+
+        return result
+    }
+
     // Largest square of up to maxSize × maxSize containing anchor with all tiles in available.
     // Falls back to 1×1 (anchor alone) which always succeeds.
     private fun growFootprint(anchor: TilePos, maxSize: Int, available: Set<TilePos>): Set<TilePos> {
@@ -360,6 +547,7 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             val snapshot = tiles.toMap()
             for (pos in snapshot.keys) {
                 val current = snapshot[pos]!!
+                if (current == TileType.BuildingPart || current == TileType.Empty) continue
                 val backed = CardinalDir.entries.filter { dir ->
                     val neighbour = snapshot[pos.step(dir)] ?: return@filter false
                     val arms = neighbour.allConnectedArms()
