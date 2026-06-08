@@ -702,6 +702,30 @@ sealed interface GamePhase {
 
 ---
 
+## Randomness Model
+
+**What**: All stochastic behaviour in the simulation is driven by four named `Random` streams, each a separate `kotlin.random.Random` instance, all seeded from `SessionState.randomSeed`. **Why**: A single shared `Random` would entangle city-layout reproducibility with per-tick vehicle behaviour. Separating the streams means each concern is reproducible independently: city evolution is unaffected by traffic patterns, and NS dawdling is unaffected by departure decisions.
+
+### Streams
+
+| Name | Seeded as | Owner | Advanced when |
+|---|---|---|---|
+| `cityGenRandom` | `Random(randomSeed)` | `CityGenerator` | Session start (`generate`) and each midnight crossing (`generateEvolution`) |
+| `orchestratorRandom` | `Random(randomSeed)` | `DayCycleOrchestrator` | Dawn transition (vehicle count variance, home-building assignment) |
+| `departureRandom` | `Random(randomSeed)` | `VehicleDepartureScheduler` + `VehicleDestinationSelector` | Every tick, once per eligible building (Bernoulli trial + destination draw) |
+| `movementRandom` | `Random(randomSeed)` | `VehicleMovementEngineImpl` | Every tick, once per `Moving` vehicle (NS dawdle step) |
+
+A fifth stream (`eventsRandom`) is reserved for event spawning (emergency vehicles, accidents) but not yet wired.
+
+### Rules
+
+- All four instances are created at the **wiring point** (`Main.kt` / `MainActivity.kt`) immediately after `initialSessionState` returns, from `initialSession.randomSeed`. No stream is created inside a domain or app component.
+- No component MUST instantiate `kotlin.random.Random` itself or call `Random.Default`.
+- `cityGenRandom` MUST NOT be referenced from any per-tick call path. It is only advanced at session start and at midnight/dawn phase transitions. A reviewer seeing it passed into a tick-level call MUST treat this as a bug.
+- Streams are not salted. All four start from the same seed value; isolation is enforced by object identity, not seed divergence.
+
+---
+
 ## Core Interfaces
 ### GameClock
 
@@ -766,9 +790,9 @@ interface SimulationEngine {
 ```
 
 **Constraints**:
-- `tick()` MUST be a pure function given the same `SessionState` and `Random` seed.
+- `tick()` MUST be a pure function given the same `SessionState` and the same `departureRandom` + `movementRandom` stream positions.
 - `tick()` MUST NOT perform I/O, network calls, or blocking operations.
-- All randomness MUST be sourced from the injected `Random` instance stored in `SessionState`.
+- All randomness MUST be sourced from the `departureRandom` and `movementRandom` streams (see Randomness Model). `tick()` MUST NOT touch `cityGenRandom` or `orchestratorRandom`.
 - `tick()` MUST NOT mutate its input; it returns a new `SessionState`.
 - `tick()` MUST append one `computeMetrics(result)` sample to `performanceHistory`, capped to the latest `config.performanceHistorySize` entries (rolling window).
 - `tick()` MUST be called from `Dispatchers.Default` only; never from `Dispatchers.Main`.
@@ -807,6 +831,7 @@ interface VehicleMovementEngine {
 ```
 
 **Constraints**:
+- The `random` parameter MUST be the `movementRandom` stream (see Randomness Model). MUST NOT receive `cityGenRandom`, `orchestratorRandom`, or `departureRandom`.
 - All vehicles' tick-N positions MUST be computed from tick-(N-1) state. No vehicle's final position may depend on another vehicle's tick-N movement (fully atomic pass).
 - Intersection cell-conflict admission is implemented: before advancing into any cell of an internal path, the engine checks `TopologyIntersection.cellConflicts` for that `CellPos` and blocks the vehicle if any conflicting cell is currently occupied. The check applies to every cell of an internal path, not only cell 0.
 - Signal-phase gating is implemented: at `cell == 0` of an internal path, if the path is not in `state.signalOutput[intersectionId].currentPhase.greenPaths`, the vehicle stops unless committed (`velocity − gap_to_stop_line ≥ goOnRedVelocityThreshold`). Greenway conflict-matrix checks are NOT yet implemented; the code MUST retain a clearly marked TODO at that point inside `computeGap`.
@@ -850,7 +875,7 @@ interface CityGenerator {
 
 **Constraints**:
 - `generate()` MUST be deterministic: same `Random` state → equivalent `City` (same tiles, topology, buildings).
-- `generate()` MUST use only the injected `Random`. MUST NOT instantiate its own `Random`, call `kotlin.random.Random.Default`, `GameClock`, write to files, or read from the network.
+- `generate()` and `generateEvolution()` MUST use only the `cityGenRandom` stream passed by the caller (see Randomness Model). MUST NOT instantiate their own `Random`, call `kotlin.random.Random.Default`, `GameClock`, write to files, or read from the network.
 - The returned `City` MUST have a fully constructed `TopologyGraph`, a non-empty `buildings` map, and all road tiles connected (BFS-reachable from any road tile).
 - Every `Building.occupiedTiles` entry MUST correspond to a `BuildingPart` tile in `city.tiles`.
 - Every `Building.entrances` entry MUST be a straight road tile (`isStraightRoadTile() == true`) directly neighbouring the building footprint. Turn tiles, intersections, and dead ends are forbidden as entrances.
@@ -1147,8 +1172,9 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
 - Buildings absent from `parkedVehiclesByBuilding` or with an empty list MUST be skipped entirely — no trial, no log event.
 - `departureProbabilityPerBuilding == 0.0` MUST produce an empty result on every call.
 - `DepartureDecision.destinationCellPos` MUST be taken verbatim from `ShortestPathResult.destination`. Re-deriving it from `buildingEntrancesMap` may select a different entrance cell than the route was computed for, causing the vehicle to never detect arrival.
-- Both `VehicleDepartureScheduler` and `VehicleDestinationSelector` MUST be stateless between calls — no instance fields mutated during `schedule()` or `select()`.
-- Deterministic for a given `Random` seed.
+- Both `VehicleDepartureScheduler` and `VehicleDestinationSelector` MUST be constructed with the `departureRandom` stream (see Randomness Model). MUST NOT instantiate their own `Random` or call `Random.Default`.
+- Both components MUST be stateless between calls — no instance fields mutated during `schedule()` or `select()`.
+- Deterministic for a given `departureRandom` stream position.
 - When no exit has a valid route: log `DepartureAbortReason.NO_ROUTE`. When at least one routable exit exists but all are occupied: log `DepartureAbortReason.EXITS_OCCUPIED`.
 
 **Test contract**:
@@ -1190,6 +1216,7 @@ data class OrchestratorResult(
 ```
 
 **Constraints**:
+- `DayCycleOrchestrator` MUST be constructed with the `orchestratorRandom` stream (see Randomness Model). It passes the `cityGenRandom` stream to `CityGenerator.generateEvolution()`. MUST NOT use `Random.Default` or instantiate its own `Random`.
 - `onTick()` MUST complete and its results MUST be applied to `SessionState` before `VehicleMovementEngine.tick()` within every game-loop iteration. This guarantees vehicles created as departures on tick N participate in tick N's NS pass with velocity 1.
 - `onTick()` MUST run every tick, including during `NIGHT`. Mid-NIGHT ticks (after force-park, before dawn) produce empty `vehiclesToPark` and `vehiclesToCreate`. There is no tick suspension.
 - `endNight()` MUST be a no-op (return `false`) unless the internal phase is `NIGHT`.

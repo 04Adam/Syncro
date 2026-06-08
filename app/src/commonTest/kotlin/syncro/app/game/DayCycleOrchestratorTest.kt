@@ -46,7 +46,8 @@ class DayCycleOrchestratorTest {
             logger = NoOpGameLogger,
             scope = scope,
             config = config,
-            random = Random(seed),
+            cityGenRandom = Random(seed),
+            orchestratorRandom = Random(seed),
             initialCity = testCity,
         )
 
@@ -285,6 +286,9 @@ class DayCycleOrchestratorTest {
             logger = NoOpGameLogger,
             scope = this,
             config = config,
+            cityGenRandom = Random(0),
+            orchestratorRandom = Random(0),
+            initialCity = testCity,
         )
         orch.onTick(timeAt(6), emptyList())  // drain Day 1
 
@@ -307,6 +311,9 @@ class DayCycleOrchestratorTest {
             logger = log,
             scope = this,
             config = config,
+            cityGenRandom = Random(0),
+            orchestratorRandom = Random(0),
+            initialCity = NoDealershipGenerator().generate(Random(0)),
         )
         assertTrue(log.events.any { it is GameLogEvent.NoDealershipBuildingsWarning },
             "Expected NoDealershipBuildingsWarning during Day 1 init")
@@ -331,6 +338,9 @@ class DayCycleOrchestratorTest {
             logger = log,
             scope = this,
             config = config,
+            cityGenRandom = Random(0),
+            orchestratorRandom = Random(0),
+            initialCity = testCity,
         )
         val day1Event = log.events.filterIsInstance<GameLogEvent.VehiclesCreated>().single()
         assertEquals(config.vehicleCountBase.roundToInt(), day1Event.count)
@@ -355,6 +365,9 @@ class DayCycleOrchestratorTest {
             logger = log,
             scope = this,
             config = config,
+            cityGenRandom = Random(0),
+            orchestratorRandom = Random(0),
+            initialCity = NoResidentialGenerator().generate(Random(0)),
         )
         assertTrue(log.events.any { it is GameLogEvent.NoResidentialBuildingsWarning },
             "Expected NoResidentialBuildingsWarning during Day 1 init")

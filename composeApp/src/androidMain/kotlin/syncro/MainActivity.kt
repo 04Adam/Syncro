@@ -40,24 +40,29 @@ class MainActivity : ComponentActivity() {
         val cityGenerator = ProceduralCityGenerator(config)
         val initialSession = initialSessionState(cityGenerator, config)
         val clock = RealGameClock(startTime = initialSession.time, config = config)
+        val cityGenRandom      = Random(initialSession.randomSeed)
+        val orchestratorRandom = Random(initialSession.randomSeed)
+        val departureRandom    = Random(initialSession.randomSeed)
+        val movementRandom     = Random(initialSession.randomSeed)
         val orchestrator = DayCycleOrchestrator(
             cityGenerator = cityGenerator,
             logger = NoOpGameLogger,
             scope = lifecycleScope,
             config = config,
+            cityGenRandom = cityGenRandom,
+            orchestratorRandom = orchestratorRandom,
             initialCity = initialSession.city,
         )
-        val random = Random(initialSession.randomSeed)
         val engine = SimulationEngineImpl(
             clock = clock,
             orchestrator = orchestrator,
             movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
             topology = initialSession.city.topology,
-            random = random,
+            random = movementRandom,
             departureScheduler = VehicleDepartureScheduler(
-                destinationSelector = VehicleDestinationSelector(NoOpGameLogger, random),
+                destinationSelector = VehicleDestinationSelector(NoOpGameLogger, departureRandom),
                 logger = NoOpGameLogger,
-                random = random,
+                random = departureRandom,
                 config = config,
             ),
             splitProvider = SplitProviderImpl(),

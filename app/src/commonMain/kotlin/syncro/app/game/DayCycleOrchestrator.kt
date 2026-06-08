@@ -23,8 +23,9 @@ class DayCycleOrchestrator(
     private val logger: GameLogger,
     @Suppress("UnusedPrivateProperty") private val scope: CoroutineScope,
     private val config: BalanceConfig,
-    private val random: Random = Random.Default,
-    initialCity: City = cityGenerator.generate(random),
+    private val cityGenRandom: Random,
+    private val orchestratorRandom: Random,
+    initialCity: City,
 ) {
     internal var currentPhase: DayPhase = DayPhase.EARLY_MORNING
         private set
@@ -55,7 +56,7 @@ class DayCycleOrchestrator(
             // Case 1: midnight crossing — enter NIGHT, force-park, generate evolution
             newPhase == DayPhase.NIGHT && currentPhase != DayPhase.NIGHT -> {
                 val vehiclesToPark = vehicles.filter { it.state is VehicleState.Moving }.map { it.id }
-                _pendingEvolution = cityGenerator.generateEvolution(currentCity, random)
+                _pendingEvolution = cityGenerator.generateEvolution(currentCity, cityGenRandom)
                 currentPhase = DayPhase.NIGHT
                 OrchestratorResult(vehiclesToPark, emptyList())
             }
@@ -88,7 +89,7 @@ class DayCycleOrchestrator(
         currentDay++
 
         val rngFactor = 1f - config.vehicleCountRngVariance +
-            random.nextFloat() * 2f * config.vehicleCountRngVariance
+            orchestratorRandom.nextFloat() * 2f * config.vehicleCountRngVariance
         val count = ((config.vehicleCountBase + config.vehicleCountGrowthPerDay * currentDay) * rngFactor)
             .roundToInt()
         pendingMorningVehicles = createVehicles(count, currentCity)
@@ -122,7 +123,7 @@ class DayCycleOrchestrator(
         dealerships.forEachIndexed { index, dealership ->
             val vehicleCount = basePerBuilding + if (index < remainder) 1 else 0
             repeat(vehicleCount) {
-                val home     = residentials[random.nextInt(residentials.size)]
+                val home     = residentials[orchestratorRandom.nextInt(residentials.size)]
                 val homeCellPos = city.topology.buildingEntrancesMap[home.id]?.firstOrNull()
                     ?: DUMMY_CELL
                 result += Vehicle(

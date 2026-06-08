@@ -23,7 +23,15 @@ class RenderFrameTest {
         val config = initialSession.config
         return SimulationEngineImpl(
             clock = RealGameClock(initialSession.time, config),
-            orchestrator = DayCycleOrchestrator(cityGenerator, NoOpGameLogger, scope, config),
+            orchestrator = DayCycleOrchestrator(
+                cityGenerator = cityGenerator,
+                logger = NoOpGameLogger,
+                scope = scope,
+                config = config,
+                cityGenRandom = Random(0),
+                orchestratorRandom = Random(0),
+                initialCity = initialSession.city,
+            ),
             movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
             topology = initialSession.city.topology,
             random = Random(0),
