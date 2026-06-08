@@ -22,6 +22,23 @@ sealed class GameLogEvent {
     data class DestinationReached(
         val vehicleId: VehicleId,
         val destinationBuildingId: BuildingId,
+        val perfectTravelTicks: Int,   // scheduledPerfectTravelTicks at arrival
+        val elapsedTicks: Int,         // Moving.elapsedTicks at arrival
+    ) : GameLogEvent()
+
+    // Emitted once per vehicle arrival, immediately after DestinationReached.
+    data class CurrencyEarned(
+        val vehicleId: VehicleId,
+        val amount: Float,       // reward added this arrival
+        val newTotal: Float,     // wallet value after adding
+    ) : GameLogEvent()
+
+    // Emitted once at end-of-day force-park, only when totalPenalty > 0.
+    data class ForceParkPenaltyApplied(
+        val vehicleCount: Int,      // number of force-parked vehicles
+        val totalPenalty: Float,    // forceParkPenalty × vehicleCount (before clamping)
+        val actualDeducted: Float,  // amount actually removed; ≤ totalPenalty; clamped at wallet floor 0
+        val newTotal: Float,        // wallet value after deduction
     ) : GameLogEvent()
 
     data class DeparturePlanned(

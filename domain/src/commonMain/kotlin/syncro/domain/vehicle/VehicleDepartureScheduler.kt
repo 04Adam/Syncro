@@ -8,17 +8,20 @@ import syncro.domain.city.CellPos
 import syncro.domain.city.TopologyGraph
 import syncro.domain.city.ShortestPathResult
 import syncro.domain.city.shortestPath
+import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.DepartureAbortReason
 import syncro.domain.simulation.DepartureParameters
 import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.GaussianSpatialMap
+import syncro.domain.simulation.perfectTravelTime
 
 class VehicleDepartureScheduler(
     private val destinationSelector: VehicleDestinationSelector,
     private val logger: GameLogger,
     private val random: Random,
+    private val config: BalanceConfig,
 ) {
     fun schedule(
         dayPhase: DayPhase,
@@ -87,6 +90,12 @@ class VehicleDepartureScheduler(
                     destinationBuildingId = destination,
                     destinationCellPos   = pathResult.destination,
                     route                = pathResult.route,
+                    scheduledPerfectTravelTicks = topology.perfectTravelTime(
+                        from   = exitCell,
+                        to     = pathResult.destination,
+                        path   = pathResult.route,
+                        config = config,
+                    ),
                 )
             )
         }

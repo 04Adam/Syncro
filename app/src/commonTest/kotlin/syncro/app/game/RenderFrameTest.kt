@@ -31,9 +31,11 @@ class RenderFrameTest {
                 destinationSelector = VehicleDestinationSelector(NoOpGameLogger, Random(0)),
                 logger = NoOpGameLogger,
                 random = Random(0),
+                config = config,
             ),
             splitProvider = SplitProviderImpl(),
             phaseScheduler = PhaseSchedulerImpl(config),
+            logger = NoOpGameLogger,
         )
     }
 

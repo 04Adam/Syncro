@@ -2,7 +2,6 @@ package syncro.domain.simulation
 
 import kotlin.random.Random
 import syncro.domain.city.CellPos
-import syncro.domain.city.EdgeId
 import syncro.domain.city.IntersectionId
 import syncro.domain.city.TopologyGraph
 import syncro.domain.city.VehicleId
@@ -48,18 +47,42 @@ class VehicleMovementEngineImpl(
         return stateAfterArrivals.copy(vehicles = updated)
     }
 
-    /** Park any Moving vehicle already sitting on its destination entrance cell. */
+    /**
+     * Park any Moving vehicle already sitting on its destination entrance cell, awarding the
+     * travel-time-ratio reward (§5). The wallet update happens in the same pass as the state
+     * change so [SessionState] stays internally consistent.
+     */
     private fun parkArrivals(state: SessionState, topology: TopologyGraph): SessionState {
         var changed = false
+        var currency = state.inventory.currency
         val updated = state.vehicles.map { v ->
             val moving = v.state as? VehicleState.Moving ?: return@map v
             if (moving.position != v.currentDestination) return@map v
             val buildingId = topology.entranceMap[moving.position] ?: return@map v
             changed = true
-            logger.log(GameLogEvent.DestinationReached(v.id, buildingId))
+
+            val perfectTicks = moving.scheduledPerfectTravelTicks
+            val elapsed = moving.elapsedTicks
+            // efficiency ∈ (0, 1]. perfectTicks == 0 (vehicle spawned on its destination cell) → 1.0.
+            // min(…, 1.0) guards the theoretically impossible elapsed < perfect case.
+            val efficiency = if (perfectTicks == 0) {
+                1.0f
+            } else {
+                minOf(perfectTicks.toFloat() / elapsed.toFloat(), 1.0f)
+            }
+            val reward = config.baseTripReward * efficiency
+            currency += reward
+
+            logger.log(GameLogEvent.DestinationReached(v.id, buildingId, perfectTicks, elapsed))
+            logger.log(GameLogEvent.CurrencyEarned(v.id, reward, currency))
+
             v.copy(state = VehicleState.Parked(buildingId, dwellRemainingTicks = 0))
         }
-        return if (changed) state.copy(vehicles = updated) else state
+        return if (changed) {
+            state.copy(vehicles = updated, inventory = state.inventory.copy(currency = currency))
+        } else {
+            state
+        }
     }
 
     /** Apply the four NS steps from FR-002 and pick the vehicle's tentative destination cell. */
@@ -86,7 +109,7 @@ class VehicleMovementEngineImpl(
         // stop the vehicle one cell short of the car ahead, creating the one-cell queue gap
         // (Bug 2). Only dawdle when gap > v, i.e., the car has slack it can safely give up.
         if (v > 0 && v < gap && random.nextFloat() < config.dawdlingProbability) v -= 1
-        val target = advancePosition(moving.position, moving.remainingRoute, v, topology)  // 4. Movement
+        val target = advancePosition(moving.position, moving.remainingRoute, v, topology)  // 4. Movement (shared with perfectTravelTime)
         return MoveIntent(target, v)
     }
 
@@ -122,6 +145,8 @@ class VehicleMovementEngineImpl(
                 stationaryTicks = if (advanced) 0 else moving.stationaryTicks + 1,
                 remainingRoute = newRoute,
                 wholeRoute = moving.wholeRoute,
+                scheduledPerfectTravelTicks = moving.scheduledPerfectTravelTicks,
+                elapsedTicks = moving.elapsedTicks + 1,
             ),
         )
     }
@@ -131,6 +156,8 @@ class VehicleMovementEngineImpl(
             state = moving.copy(
                 velocity = 0,
                 stationaryTicks = moving.stationaryTicks + 1,
+                // Conflict-losers stay Moving this tick; elapsed time counts (T-ECO-04).
+                elapsedTicks = moving.elapsedTicks + 1,
             ),
         )
 
@@ -215,29 +242,6 @@ class VehicleMovementEngineImpl(
             cell++
         }
         return gap
-    }
-
-    /** Advance [distance] cells forward from [start] along [route], crossing edges as needed. */
-    private fun advancePosition(
-        start: CellPos,
-        route: List<EdgeId>,
-        distance: Int,
-        topology: TopologyGraph,
-    ): CellPos {
-        if (distance == 0) return start
-        var edgeIdx = 0
-        var cell = start.cell + distance
-        while (true) {
-            val edgeId = route[edgeIdx]
-            val edge = topology.edges[edgeId]
-                ?: error("VehicleMovementEngine: route references missing edge $edgeId")
-            if (cell < edge.cellCount) return CellPos(edgeId, cell)
-            cell -= edge.cellCount
-            edgeIdx++
-            check(edgeIdx < route.size) {
-                "VehicleMovementEngine: vehicle ran off end of route at edge ${edge.id}"
-            }
-        }
     }
 
     private data class MoveIntent(val targetPos: CellPos, val velocity: Int)

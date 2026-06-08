@@ -93,12 +93,8 @@ data class BalanceConfig(
 
     // ── Economy ──────────────────────────────────────────────────────────────
 
-    val baseTripValue: Float = 10f,
-    val metricEfficiencyWeight: Float = 0.5f,
-    val dailyIncomeCap: Float = 500f,
-    val escalationDampeningFactor: Float = 0.8f,
-    val homeReturnBonus: Float = 5.0f,
-    val rushHourSpawnMultiplier: Float = 3.0f,
+    val baseTripReward: Float = 10f,      // base currency earned per successful vehicle arrival
+    val forceParkPenalty: Float = 0f,     // currency deducted per vehicle force-parked at end of day
 
     // ── Upgrade costs ────────────────────────────────────────────────────────
 
