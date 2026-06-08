@@ -20,13 +20,9 @@ data class BalanceConfig(
     // (2/4/6/8-cell paths take 2/4/6/8 ticks) and prevents artificial speed-up on long arcs.
     val vMaxRoundabout: Int = 1,
 
-    // Economy
-    val baseTripValue: Float = 10f,
-    val metricEfficiencyWeight: Float = 0.5f,
-    val dailyIncomeCap: Float = 500f,
-    val escalationDampeningFactor: Float = 0.8f,
-    val homeReturnBonus: Float = 5.0f,
-    val rushHourSpawnMultiplier: Float = 3.0f,
+    // Economy — trip rewards and end-of-day penalties
+    val baseTripReward: Float = 10f,      // base currency earned per successful vehicle arrival
+    val forceParkPenalty: Float = 0f,     // currency deducted per vehicle force-parked at end of day
 
     // Gridlock detection
     val gridlockCityThresholdPercent: Float = 0.6f,

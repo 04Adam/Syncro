@@ -5,8 +5,6 @@
 **Status**: In progress
 **Scope**: `domain/` (primary), `app/` (force-park penalty wiring only), `composeApp/desktopMain` (StderrGameLogger only).
 
-> ⚠️ **Agent instruction — read before implementing**: Before writing any code, ask the developer numbered clarification questions for any decision that is missing, conflicts with `core_architecture.md`, or is ambiguous enough that two engineers would make different choices. Do not proceed to implementation until the developer has answered. Remove this note once clarification is complete and implementation begins.
-
 > **Rendering scope**: Economy state is intentionally **not** rendered in any HUD or UI panel in this feature. The player sees economy feedback exclusively through `StderrGameLogger` (stderr output). Presenting wallet state and trip rewards in the game HUD is deferred to a future feature.
 
 ---
@@ -15,13 +13,32 @@
 
 | § | Description | Status |
 |---|---|---|
-| 1 | BalanceConfig — strip relic economy constants; add `baseTripReward` + `forceParkPenalty` | 🔲 Planned |
-| 2 | `perfectTravelTime` — new pure domain function | 🔲 Planned |
-| 3 | `VehicleState.Moving` + `DepartureDecision` — add `scheduledPerfectTravelTicks` and `elapsedTicks` | 🔲 Planned |
-| 4 | `GameLogEvent` — modify `DestinationReached`; add `CurrencyEarned` and `ForceParkPenaltyApplied` | 🔲 Planned |
-| 5 | Economy wiring in `VehicleMovementEngineImpl` — compute and apply reward on arrival | 🔲 Planned |
-| 6 | Force-park penalty wiring in app layer — deduct penalty at end of day | 🔲 Planned |
-| 7 | `StderrGameLogger` — handle new events | 🔲 Planned |
+| 1 | BalanceConfig — strip relic economy constants; add `baseTripReward` + `forceParkPenalty` | ✅ Done |
+| 2 | `perfectTravelTime` — new pure domain function | ✅ Done |
+| 3 | `VehicleState.Moving` + `DepartureDecision` — add `scheduledPerfectTravelTicks` and `elapsedTicks` | ✅ Done |
+| 4 | `GameLogEvent` — modify `DestinationReached`; add `CurrencyEarned` and `ForceParkPenaltyApplied` | ✅ Done |
+| 5 | Economy wiring in `VehicleMovementEngineImpl` — compute and apply reward on arrival | ✅ Done |
+| 6 | Force-park penalty wiring in app layer — deduct penalty at end of day | ✅ Done |
+| 7 | `StderrGameLogger` — handle new events | ✅ Done |
+
+### Implementation decisions & deviations from the draft above
+
+- **§2 — `perfectTravelTime` returns 2 (not 3) for T-PTT-01.** The §2 pseudo-code returns `ticks`
+  at the top of the loop *before* the increment; tracing it for the 3-cell `(e,0)→(e,2)` route
+  yields **2**, which also matches the real engine's stored `elapsedTicks` at arrival (§5 timing:
+  `parkArrivals` does not increment on the parking tick). The "return 3" in the original T-PTT-01
+  trace was an off-by-one; the test asserts **2**. (Developer-confirmed.)
+- **§2 — `advancePosition` extracted** to a top-level `internal fun` in `TravelTimeCalculator.kt`,
+  shared by `perfectTravelTime` and `VehicleMovementEngineImpl` (its private copy was removed).
+- **§3 — `VehicleDepartureScheduler` gained `config` via its constructor** (it did not previously
+  receive `config`, contrary to the draft note); `scheduledPerfectTravelTicks` is computed in
+  `schedule()`.
+- **§5 — `elapsedTicks` also increments in `loseConflict`**, not only `applyMove`, so a vehicle that
+  loses an output-node conflict still accrues time that tick (satisfies T-ECO-04's "regardless of
+  whether the vehicle moved").
+- **§6 — penalty wiring lives in `SimulationEngineImpl.applyOrchestratorResult`** (where
+  `vehiclesToPark` is actually applied), not `GameLoop`. `SimulationEngineImpl` gained an injected
+  `GameLogger` (it had none); `config` is read from `state.config`.
 
 ---
 
@@ -369,8 +386,10 @@ player cannot eliminate, so it should not penalise the reward ceiling.
 ### `TravelTimeCalculatorTest.kt` (new, § 2)
 
 **T-PTT-01**: straight 3-cell edge, `from=(e,0)`, `to=(e,2)`, `vMax=5`.
-Trace manually: tick 1 gap=2 → v=1 → pos=(e,1); tick 2 gap=1 → v=1 → pos=(e,2); tick 3 pos==to → return 3.
-Assert `perfectTravelTime(...) == 3`.
+Trace: tick 1 gap=2 → v=1 → pos=(e,1); tick 2 gap=1 → v=1 → pos=(e,2); next loop iteration sees
+`position == to` and returns `ticks` (before any further increment) → **2**.
+Assert `perfectTravelTime(...) == 2`. (See decisions table above: the loop returns at the top, and
+this matches the real engine's stored `elapsedTicks` at arrival.)
 
 **T-PTT-02**: multi-edge route, `vMax` larger than any single edge's cellCount.
 Vehicle accelerates freely; assert result matches a hand-traced NS simulation.

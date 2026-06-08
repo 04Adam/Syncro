@@ -82,6 +82,7 @@ class VehicleDepartureSchedulerTest {
             destinationSelector = VehicleDestinationSelector(logger, Random(seed)),
             logger = logger,
             random = Random(seed),
+            config = config,
         )
 
     // ────────────────────────────────────────────────────────────────────────
@@ -124,6 +125,7 @@ class VehicleDepartureSchedulerTest {
             destinationSelector = VehicleDestinationSelector(logger, Random(0)),
             logger = logger,
             random = Random(0),  // seed 0: first nextFloat() < 1.0 → trial fires
+            config = config,
         )
         val decisions = sched.schedule(
             dayPhase = DayPhase.MORNING_RUSH,
@@ -154,6 +156,7 @@ class VehicleDepartureSchedulerTest {
             destinationSelector = VehicleDestinationSelector(logger, Random(0)),
             logger = logger,
             random = Random(0),
+            config = config,
         )
         // Empty type-weights → every weight = 0f → selector returns null
         val decisions = sched.schedule(
@@ -195,6 +198,7 @@ class VehicleDepartureSchedulerTest {
             destinationSelector = VehicleDestinationSelector(logger, Random(0)),
             logger = logger,
             random = Random(0),
+            config = config,
         )
         val decisions = sched.schedule(
             dayPhase = DayPhase.MORNING_RUSH,
@@ -258,6 +262,7 @@ class VehicleDepartureSchedulerTest {
             destinationSelector = VehicleDestinationSelector(logger, Random(0)),
             logger = logger,
             random = Random(0),
+            config = config,
         )
         val decisions = sched.schedule(
             dayPhase = DayPhase.MORNING_RUSH,

@@ -67,6 +67,7 @@ class SplitProviderTest {
                 stationaryTicks = 0,
                 remainingRoute = route,
                 wholeRoute = route,
+                scheduledPerfectTravelTicks = 0,
             ),
         )
     }
@@ -301,6 +302,7 @@ class SplitProviderTest {
                 stationaryTicks = 0,
                 remainingRoute = route,
                 wholeRoute = route,
+                scheduledPerfectTravelTicks = 0,
             ),
         )
 

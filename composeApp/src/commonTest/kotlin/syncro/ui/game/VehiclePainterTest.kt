@@ -36,7 +36,7 @@ class VehiclePainterTest {
         )
 
     private fun moving(edgeId: EdgeId, cell: Int, velocity: Int, route: List<EdgeId>) =
-        VehicleState.Moving(CellPos(edgeId, cell), velocity = velocity, remainingRoute = route, wholeRoute = route)
+        VehicleState.Moving(CellPos(edgeId, cell), velocity = velocity, remainingRoute = route, wholeRoute = route, scheduledPerfectTravelTicks = 0)
 
     // T035: when both states share the same arc-length position (velocity=0, same cell),
     //       arcLengthHermite must return the same frame at all t values — no lunge-and-return.

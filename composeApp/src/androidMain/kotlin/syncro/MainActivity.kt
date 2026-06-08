@@ -56,9 +56,11 @@ class MainActivity : ComponentActivity() {
                 destinationSelector = VehicleDestinationSelector(NoOpGameLogger, random),
                 logger = NoOpGameLogger,
                 random = random,
+                config = config,
             ),
             splitProvider = SplitProviderImpl(),
             phaseScheduler = PhaseSchedulerImpl(config),
+            logger = NoOpGameLogger,
         )
         viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope)
         gameLoop = GameLoop(engine = engine, viewModel = viewModel)

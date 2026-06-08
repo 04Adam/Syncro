@@ -7,6 +7,8 @@ import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.DepartureParameters
 import syncro.domain.simulation.GameClock
+import syncro.domain.simulation.GameLogEvent
+import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.GameTourPhase
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.VehicleMovementEngine
@@ -27,6 +29,7 @@ class SimulationEngineImpl(
     private val departureScheduler: VehicleDepartureScheduler,
     private val splitProvider: SplitProvider,
     private val phaseScheduler: PhaseScheduler,
+    private val logger: GameLogger,
 ) : SimulationEngine {
 
     private var pendingDepartures: List<DepartureDecision> = emptyList()
@@ -91,7 +94,27 @@ class SimulationEngineImpl(
                 }
             }
         }
-        return state.copy(vehicles = updatedExisting + result.vehiclesToCreate)
+
+        // §6: deduct end-of-day force-park penalty. Inert at the default forceParkPenalty = 0f,
+        // and emits ForceParkPenaltyApplied only once balance tuning raises the value above 0.
+        val penalty = state.config.forceParkPenalty * result.vehiclesToPark.size
+        val inventory = if (penalty > 0f) {
+            val actualDeducted = minOf(penalty, state.inventory.currency)  // wallet floor 0
+            val newTotal = state.inventory.currency - actualDeducted
+            logger.log(
+                GameLogEvent.ForceParkPenaltyApplied(
+                    vehicleCount = result.vehiclesToPark.size,
+                    totalPenalty = penalty,
+                    actualDeducted = actualDeducted,
+                    newTotal = newTotal,
+                ),
+            )
+            state.inventory.copy(currency = newTotal)
+        } else {
+            state.inventory
+        }
+
+        return state.copy(vehicles = updatedExisting + result.vehiclesToCreate, inventory = inventory)
     }
 
     private fun applyDepartures(state: SessionState, decisions: List<DepartureDecision>): SessionState {
@@ -110,6 +133,8 @@ class SimulationEngineImpl(
                     stationaryTicks = 0,
                     remainingRoute = decision.route,
                     wholeRoute = decision.route,
+                    scheduledPerfectTravelTicks = decision.scheduledPerfectTravelTicks,
+                    elapsedTicks = 0,
                 ),
             )
         }
