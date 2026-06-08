@@ -131,23 +131,78 @@ class ProceduralCityGeneratorTest {
 
     // ── generateEvolution ─────────────────────────────────────────────────────
 
+    private val noReconstructionConfig = syncro.domain.simulation.BalanceConfig(reconstructionProbabilityPerNight = 0.0f)
+    private val genNoReconstruction = ProceduralCityGenerator(noReconstructionConfig)
+
     @Test
-    fun `generateEvolution returns empty CityEvolution`() {
+    fun `generateEvolution newTiles keys do not overlap current tiles`() {
         val evo = gen.generateEvolution(city, Random(1))
-        assertTrue(evo.newTiles.isEmpty())
-        assertTrue(evo.newBuildings.isEmpty())
-        assertTrue(evo.modifiedTiles.isEmpty())
+        for (pos in evo.newTiles.keys) {
+            assertTrue(pos !in city.tiles, "newTiles key $pos already exists in current.tiles")
+        }
+    }
+
+    @Test
+    fun `generateEvolution modifiedTiles keys are all present in current tiles`() {
+        val evo = gen.generateEvolution(city, Random(1))
+        for (pos in evo.modifiedTiles.keys) {
+            assertTrue(pos in city.tiles, "modifiedTiles key $pos not in current.tiles")
+        }
+    }
+
+    @Test
+    fun `generateEvolution never produces removedTiles or removedBuildings`() {
+        val base = genNoReconstruction.generate(Random(42))
+        val evo = genNoReconstruction.generateEvolution(base, Random(1))
         assertTrue(evo.removedTiles.isEmpty())
         assertTrue(evo.removedBuildings.isEmpty())
         assertTrue(evo.removedIntersections.isEmpty())
     }
 
     @Test
-    fun `applyEvolution with result of generateEvolution leaves city unchanged`() {
+    fun `generateEvolution result satisfies connectivity invariant after applyEvolution`() {
         val evo = gen.generateEvolution(city, Random(1))
         val evolved = city.applyEvolution(evo)
-        assertEquals(city.tiles, evolved.tiles)
-        assertEquals(city.buildings, evolved.buildings)
+        val dangling = verifyArmConsistency(evolved.tiles)
+        assertTrue(dangling.isEmpty(), "Dangling arms after evolution: $dangling")
+        val roadTiles = evolved.tiles.entries
+            .filter { (_, t) -> t != TileType.BuildingPart && t != TileType.Empty }
+            .map { it.key }.toSet()
+        if (roadTiles.isNotEmpty()) {
+            val visited = mutableSetOf<TilePos>()
+            val queue = ArrayDeque(listOf(roadTiles.first()))
+            while (queue.isNotEmpty()) {
+                val pos = queue.removeFirst()
+                if (!visited.add(pos)) continue
+                CardinalDir.entries.map { pos.step(it) }.filter { it in roadTiles }.forEach { queue += it }
+            }
+            assertEquals(roadTiles.size, visited.size, "Disconnected road tiles after evolution")
+        }
+    }
+
+    @Test
+    fun `generateEvolution passes connectivity invariant over 10 nights`() {
+        var current = genNoReconstruction.generate(Random(42))
+        val random = Random(99)
+        repeat(10) { night ->
+            val evo = genNoReconstruction.generateEvolution(current, random)
+            current = current.applyEvolution(evo)
+            val dangling = verifyArmConsistency(current.tiles)
+            assertTrue(dangling.isEmpty(), "Night ${night + 1}: dangling arms at $dangling")
+            val roadTiles = current.tiles.entries
+                .filter { (_, t) -> t != TileType.BuildingPart && t != TileType.Empty }
+                .map { it.key }.toSet()
+            if (roadTiles.isNotEmpty()) {
+                val visited = mutableSetOf<TilePos>()
+                val queue = ArrayDeque(listOf(roadTiles.first()))
+                while (queue.isNotEmpty()) {
+                    val pos = queue.removeFirst()
+                    if (!visited.add(pos)) continue
+                    CardinalDir.entries.map { pos.step(it) }.filter { it in roadTiles }.forEach { queue += it }
+                }
+                assertEquals(roadTiles.size, visited.size, "Night ${night + 1}: disconnected road tiles")
+            }
+        }
     }
 
     // ── placeBuildingsEvolution ───────────────────────────────────────────────

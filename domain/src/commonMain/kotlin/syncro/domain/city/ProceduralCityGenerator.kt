@@ -15,7 +15,90 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         error("ProceduralCityGenerator: generation failed after 50 attempts (base seed $baseSeed)")
     }
 
-    override fun generateEvolution(current: City, random: Random): CityEvolution = CityEvolution.empty()
+    override fun generateEvolution(current: City, random: Random): CityEvolution {
+        val centre = cityBoundingCentre(current.tiles)
+        val hooks = findGrowthHooks(current.tiles)
+        if (hooks.isEmpty()) return CityEvolution.empty()
+
+        // Try hooks in quadrant-weighted order until one produces a valid extension.
+        val remaining = hooks.toMutableList()
+        while (remaining.isNotEmpty()) {
+            val counts = intersectionsPerQuadrant(current.tiles, centre)
+            val minCount = remaining.minOf { counts[quadrant(it.pos, centre)] }
+            val candidates = remaining.filter { counts[quadrant(it.pos, centre)] == minCount }
+            val h = candidates[random.nextInt(candidates.size)]
+            remaining.remove(h)
+            tryExtendHook(current, centre, h, random)?.let { return it }
+        }
+        return CityEvolution.empty()
+    }
+
+    private fun cityBoundingCentre(tiles: Map<TilePos, TileType>): TilePos {
+        val road = tiles.entries
+            .filter { (_, t) -> t != TileType.BuildingPart && t != TileType.Empty }
+            .map { it.key }
+        if (road.isEmpty()) return TilePos(0, 0)
+        return TilePos((road.minOf { it.col } + road.maxOf { it.col }) / 2,
+                       (road.minOf { it.row } + road.maxOf { it.row }) / 2)
+    }
+
+    private fun tryExtendHook(current: City, centre: TilePos, h: GrowthHook, random: Random): CityEvolution? {
+        val L = 2 + random.nextInt(3)
+        val terminal = stepN(h.pos, h.dir, L + 1)
+        if (terminal in current.tiles) return null
+
+        val segType = inferTileType(setOf(h.dir.opposite(), h.dir))
+
+        // Cross-street scan: perpendicular straight tiles can be promoted; anything else blocks.
+        for (i in 1..L) {
+            val existing = current.tiles[stepN(h.pos, h.dir, i)]
+            if (existing != null && !existing.isPerpendicularStraight(h.dir)) return null
+        }
+
+        val newSegmentTiles = mutableMapOf<TilePos, TileType>()
+        for (i in 1..L) {
+            val p = stepN(h.pos, h.dir, i)
+            newSegmentTiles[p] = if (current.tiles[p] == null) segType else TileType.IntersectionX
+        }
+
+        val naturalArms = mutableSetOf(h.dir.opposite())
+        for (d in CardinalDir.entries) {
+            if (d != h.dir.opposite() && terminal.step(d) in current.tiles) naturalArms += d
+        }
+        val terminalArms: Set<CardinalDir> = if (naturalArms.size >= 3) naturalArms
+            else CardinalDir.entries.toSet() - h.dir
+        newSegmentTiles[terminal] = inferTileType(terminalArms)
+
+        val combinedTiles = current.tiles.toMutableMap()
+        combinedTiles += newSegmentTiles
+
+        retypeAll(combinedTiles)
+        stripDanglingArms(combinedTiles)
+
+        val modifiedTiles = current.tiles.entries
+            .filter { (pos, type) -> combinedTiles[pos] != null && combinedTiles[pos] != type }
+            .associate { (pos, _) -> pos to combinedTiles.getValue(pos) }
+        val newTiles = combinedTiles.entries
+            .filter { (pos, _) -> pos !in current.tiles }
+            .associate { it.key to it.value }
+
+        if (verifyArmConsistency(combinedTiles).isNotEmpty()) return null
+        if (!bfsConnected(combinedTiles)) return null
+
+        val newBuildings = placeBuildingsEvolution(
+            combinedTiles, newTiles.keys, current.buildings.values, centre, random,
+        )
+
+        return CityEvolution(
+            id = "night-${current.day}",
+            newTiles = newTiles,
+            newBuildings = newBuildings,
+            modifiedTiles = modifiedTiles,
+            removedTiles = emptySet(),
+            removedBuildings = emptySet(),
+            removedIntersections = emptySet(),
+        )
+    }
 
     private fun tryGenerate(random: Random): City? {
         val tiles = mutableMapOf<TilePos, TileType>()
@@ -457,6 +540,7 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
             val snapshot = tiles.toMap()
             for (pos in snapshot.keys) {
                 val current = snapshot[pos]!!
+                if (current == TileType.BuildingPart || current == TileType.Empty) continue
                 val backed = CardinalDir.entries.filter { dir ->
                     val neighbour = snapshot[pos.step(dir)] ?: return@filter false
                     val arms = neighbour.allConnectedArms()
