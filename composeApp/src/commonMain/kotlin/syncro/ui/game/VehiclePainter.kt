@@ -28,13 +28,13 @@ fun DrawScope.drawVehicle(
 ) {
     when {
         prevState != null && nextState != null -> {
-            val frame = if (renderedPath != null) {
-                val prevIdx = renderedPath.routeSignature.indexOf(prevState.position.edgeId)
-                val nextIdx = renderedPath.routeSignature.indexOf(nextState.position.edgeId)
-                if (prevIdx != -1 && nextIdx != -1)
-                    arcLengthHermite(prevState, nextState, prevIdx, nextIdx, t, renderedPath, geometry)
-                else
-                    frameForSingleState(nextState, topology, geometry)
+            val frame = if (renderedPath != null &&
+                renderedPath.routeSignature === prevState.wholeRoute &&
+                renderedPath.routeSignature === nextState.wholeRoute
+            ) {
+                val prevIdx = prevState.wholeRoute.size - prevState.remainingRoute.size
+                val nextIdx = nextState.wholeRoute.size - nextState.remainingRoute.size
+                arcLengthHermite(prevState, nextState, prevIdx, nextIdx, t, renderedPath, geometry)
             } else {
                 frameForSingleState(nextState, topology, geometry)
             } ?: return

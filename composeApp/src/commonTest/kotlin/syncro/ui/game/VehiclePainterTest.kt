@@ -146,6 +146,64 @@ class VehiclePainterTest {
         }
     }
 
+    // T039: near-full-cycle route — first and last edges share the same EdgeId.
+    //       indexOf returns the first occurrence (index 0) for the last edge, causing
+    //       sNext < sN and the Hermite to sweep the vehicle backward through the whole route.
+    //       The fix: wholeRoute.size - remainingRoute.size gives the correct last-occurrence index.
+    @Test
+    fun nearFullCycleRouteUsesCorrectRouteIndex() {
+        val e1 = EdgeId("e1")
+        val e2 = EdgeId("e2")
+        // Route [e1, e2, e1]: e1 appears at index 0 and index 2 (near-full-cycle).
+        val wholeRoute = listOf(e1, e2, e1)
+        // e1: x ∈ [0,3] at y=0 (arc=3); e2: x ∈ [3,7] at y=0 (arc=4).
+        // edgeStartArcLengths=[0,3,7,10]; arcLengthPerCell: e1→1, e2→4/3, e1→1.
+        val geomE1 = hLane(e1, 0f, 3f, yConst = 0f)
+        val geomE2 = hLane(e2, 3f, 4f, yConst = 0f)
+        val geometry = GeometryCache(mapOf(e1 to geomE1, e2 to geomE2), emptyMap())
+        val path = VehicleRenderedPath(
+            routeSignature = wholeRoute,
+            edgeStartArcLengths = floatArrayOf(0f, 3f, 7f, 10f),
+            arcLengthPerCell = floatArrayOf(1f, 4f / 3f, 1f),
+            totalArcLength = 10f,
+        )
+        // prevState: on e2 (index 1), cell=2 → sN ≈ 6.33; remainingRoute=[e2,e1].
+        val prevState = VehicleState.Moving(
+            position = CellPos(e2, 2),
+            velocity = 1,
+            remainingRoute = listOf(e2, e1),
+            wholeRoute = wholeRoute,
+            scheduledPerfectTravelTicks = 0,
+        )
+        // nextState: on LAST e1 (index 2), cell=0 → sNext_correct=7.5; remainingRoute=[e1].
+        val nextState = VehicleState.Moving(
+            position = CellPos(e1, 0),
+            velocity = 1,
+            remainingRoute = listOf(e1),
+            wholeRoute = wholeRoute,
+            scheduledPerfectTravelTicks = 0,
+        )
+
+        // Correct index = wholeRoute.size - remainingRoute.size; indexOf returns first occurrence (0).
+        val nextIdx_correct = nextState.wholeRoute.size - nextState.remainingRoute.size  // 2
+        val nextIdx_wrong   = path.routeSignature.indexOf(nextState.position.edgeId)      // 0
+
+        assertEquals(2, nextIdx_correct, "correct next index must be last occurrence (2)")
+        assertEquals(0, nextIdx_wrong,   "indexOf returns first occurrence (0) — the bug")
+
+        // prevIdx is unambiguous (e2 appears only once).
+        val prevIdx = prevState.wholeRoute.size - prevState.remainingRoute.size  // 1
+
+        // At t=0.5: with correct indices sNext>sN (forward); with wrong nextIdx sNext<sN (backward).
+        // Forward: vehicle has advanced past prevState x≈6.33, so x > 6 on e2 near its end.
+        // Backward (bug): vehicle swept back to near the start of e2, so x < 4.
+        val correctFrame = arcLengthHermite(prevState, nextState, prevIdx, nextIdx_correct, 0.5f, path, geometry)
+        val wrongFrame   = arcLengthHermite(prevState, nextState, prevIdx, nextIdx_wrong,   0.5f, path, geometry)
+
+        assertTrue(correctFrame.x > 6f, "correct index: vehicle must have advanced past prevState (x>6), got ${correctFrame.x}")
+        assertTrue(wrongFrame.x   < 4f, "wrong index (indexOf): vehicle is swept backward to near route start (x<4), got ${wrongFrame.x}")
+    }
+
     // T038: fritschCarlsonClamp with large tangents (sum would exceed 3×secant) reduces them,
     //       and the resulting hermite1D stays within [s0, s1].
     @Test
