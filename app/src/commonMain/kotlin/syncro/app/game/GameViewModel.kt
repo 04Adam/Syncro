@@ -60,10 +60,11 @@ class GameViewModel(
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
 
     fun dispatch(action: PlayerAction) {
-        // Pause/Resume are app-layer flow control: handled here, never forwarded to GameLoop.
+        // App-layer flow control: handled here, never forwarded to GameLoop.
         when (action) {
             PlayerAction.Pause -> return setPaused(true)
             PlayerAction.Resume -> return setPaused(false)
+            PlayerAction.SkipToMorning -> return toggleSkippingToMorning()
             else -> {}
         }
         // Apply eagerly to the optimistic mirror so the UI responds before the next game-loop tick.
@@ -84,11 +85,21 @@ class GameViewModel(
         _renderFrame.update { it.copy(nextSnapshot = derived) }
     }
 
+    private fun toggleSkippingToMorning() {
+        if (_currentSession.time.phase != DayPhase.NIGHT) return
+        _appControl.update { it.copy(isSkippingToMorning = !it.isSkippingToMorning) }
+        val derived = toGameState(_currentSession, _appControl.value)
+        _renderFrame.update { it.copy(nextSnapshot = derived) }
+    }
+
     internal fun isPaused(): Boolean = _appControl.value.isPaused
 
     internal fun tryReceiveAction(): PlayerAction? = actions.tryReceive().getOrNull()
 
     internal fun onTick(session: SessionState, tickNs: Long, tickIntervalNs: Long) {
+        if (_appControl.value.isSkippingToMorning && session.time.phase != DayPhase.NIGHT) {
+            _appControl.update { it.copy(isSkippingToMorning = false) }
+        }
         val derived = toGameState(session, _appControl.value)
         _renderFrame.update { old ->
             RenderFrame(
@@ -113,6 +124,7 @@ class GameViewModel(
         )
         val phase = when {
             appControl.isPaused -> GamePhase.Paused
+            appControl.isSkippingToMorning && session.time.phase == DayPhase.NIGHT -> GamePhase.SkippingToMorning
             engine.isGridlocked(session, session.config) -> GamePhase.GameOver(score)
             else -> GamePhase.Playing
         }

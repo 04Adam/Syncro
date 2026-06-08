@@ -5,11 +5,11 @@ import syncro.domain.city.TopologyGraph
 import syncro.domain.metrics.PerformanceSnapshot
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
+import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.DepartureParameters
 import syncro.domain.simulation.GameClock
 import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameLogger
-import syncro.domain.simulation.GameTourPhase
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.VehicleMovementEngine
 import syncro.domain.traffic.PhaseScheduler
@@ -169,8 +169,8 @@ class SimulationEngineImpl(
     }
 
     private fun scheduleDepartures(state: SessionState, result: OrchestratorResult): List<DepartureDecision> {
-        val dayPhase = (result.newTourPhase as? GameTourPhase.DaySimulation)?.dayPhase
-            ?: return emptyList()
+        if (state.time.phase == DayPhase.NIGHT) return emptyList()
+        val dayPhase = state.time.phase
 
         val departureParams = state.config.departureParamsByPhase[dayPhase]
             ?: DepartureParameters(0f)

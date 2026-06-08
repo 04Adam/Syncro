@@ -51,6 +51,9 @@ object StderrGameLogger : GameLogger {
             is GameLogEvent.DayPhaseChange ->
                 "${BMAG}${BOLD}━━━ PHASE $MAGENTA${event.oldDayPhase}$RST $DIM→$RST $BMAG${BOLD}${event.newDayPhase} ━━━ $RST"
 
+            is GameLogEvent.VehiclesCreated ->
+                "${BOLD}FLEET ▲$RST  ${DIM}day ${event.day}$RST  ${GREEN}+${event.count} vehicles$RST"
+
             GameLogEvent.NoDealershipBuildingsWarning ->
                 "${YELLOW}${BOLD}WARN $RST  ${YELLOW}no dealership buildings$RST"
 

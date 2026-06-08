@@ -527,9 +527,9 @@ data class Greenway(
 
 ## Time and Day Cycle
 
-**What**: `DayPhase` divides the 24-hour in-game day into named windows with different traffic characteristics. `GameTime` is a pure domain snapshot of the current in-game moment — tick index, derived hour, and phase. `GameTourPhase` is the coarser session-level phase that tracks whether the player is in active daytime simulation, the night city-generation pause, or the night infrastructure upgrade window. **Why**: Two separate phase enums serve two different purposes. `DayPhase` drives spawn rates and destination weights within a running simulation day. `GameTourPhase` drives the game loop's outer structure — whether simulation ticks are being issued at all, and whether the player is in an upgrade menu.
+**What**: `DayPhase` divides the 24-hour in-game day into named windows with different traffic characteristics. `GameTime` is a pure domain snapshot of the current in-game moment — tick index, derived hour, and phase. **Why**: `DayPhase.of(hourOfDay)` is a pure function used by the domain simulation to derive spawn probabilities and destination weights. `DayPhase.NIGHT` (00:00–06:00) is the first-class infrastructure upgrade window — the clock runs continuously through it; no new vehicles spawn; `DayCycleOrchestrator` auto-transitions to `EARLY_MORNING` at dawn.
 
-> **Deep dive**: `specs/components/day-cycle.md` — `DayPhase.of()` hour-to-phase mapping, departure probability table per phase, `GameTourPhase` state machine transitions, force-park at midnight, `DayCycleOrchestrator` contract and integration ordering requirement.
+> **Deep dive**: `specs/components/day-cycle.md` — `DayPhase.of()` hour-to-phase mapping, departure probability table per phase, force-park at midnight, `DayCycleOrchestrator` contract and integration ordering requirement.
 
 ```kotlin
 enum class DayPhase {
@@ -540,7 +540,7 @@ enum class DayPhase {
     AFTERNOON,       // 16:00–17:00  moderate spawns
     EVENING_RUSH,    // 17:00–21:00  high spawns; heavy homeward traffic
     LATE_EVENING,    // 21:00–00:00  zero spawns; vehicles finishing journeys
-    NIGHT;           // retained for backward compat; not used in tour flow
+    NIGHT;           // 00:00–06:00  infrastructure upgrade window; clock runs continuously; no new spawns
 }
 
 // Pure domain time record. Contains no real-world time; no speed multiplier.
@@ -550,13 +550,6 @@ data class GameTime(
     val hourOfDay: Float,   // 0.0–24.0; derived from tick / ticksPerInGameDay * 24
     val phase: DayPhase,
 )
-
-// Coarse session-level phase controlling whether the game loop issues simulation ticks.
-sealed class GameTourPhase {
-    data class DaySimulation(val dayPhase: DayPhase) : GameTourPhase()
-    data object NightGeneration : GameTourPhase()   // city expansion being generated; no ticks
-    data object NightUpgrade : GameTourPhase()       // player managing infrastructure; no ticks
-}
 ```
 
 ---
@@ -938,6 +931,7 @@ sealed class GameLogEvent {
 
     // DayCycleOrchestrator
     data class DayPhaseChange(val oldDayPhase: DayPhase, val newDayPhase: DayPhase) : GameLogEvent()
+    data class VehiclesCreated(val count: Int, val day: Int) : GameLogEvent()  // emitted after createVehicles() at init and each endNight()
 
     data object NoDealershipBuildingsWarning : GameLogEvent()
     data object NoResidentialBuildingsWarning : GameLogEvent()
@@ -960,7 +954,7 @@ sealed class GameLogEvent {
 sealed interface PlayerAction {
     data object Pause : PlayerAction
     data object Resume : PlayerAction
-    data object SkipToMorning : PlayerAction         // valid only during NightUpgrade tour phase
+    data object SkipToMorning : PlayerAction         // valid only when time.phase == DayPhase.NIGHT
 
     data class UpgradeSignalTier(val intersectionId: IntersectionId, val targetTier: SignalTierType) : PlayerAction
     data class AddAutomation(val intersectionId: IntersectionId, val automation: IntersectionAutomationRequest) : PlayerAction
@@ -991,7 +985,7 @@ Business-rule violations (currency, tier order, ownership) are enforced in the a
 | `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current (`ManualControl → FixedTime → InductiveLoop → TrafficCamera`) |
 | `AddAutomation` | Intersection already has `FixedTime` or higher tier |
 | `DrawGreenway` | All listed intersections are `FixedTime` or higher; they form a connected path |
-| `SkipToMorning` | Current `GameTourPhase` is `NightUpgrade` |
+| `SkipToMorning` | `time.phase == DayPhase.NIGHT` |
 | `PurchaseGlobalUpgrade` | Upgrade not already owned; `inventory.currency >= cost` |
 | `ActivateAccidentCleaning` | `GlobalUpgrade.AccidentCleaning` is owned |
 
@@ -1178,48 +1172,51 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
 **Layer boundary**: `app` (owns `DayCycleOrchestrator`); calls into `domain` (`CityGenerator`, `GameClock`)
 **Module**: `app/src/commonMain/kotlin/syncro/app/game/`
 
-**What**: App-layer component that owns the `GameTourPhase` state machine and produces per-tick decisions about vehicle creation and forced parking. Calls `CityGenerator.generateEvolution()` exactly once per night crossing. **Why**: The orchestrator sits in app (not domain) because it holds mutable `StateFlow` state and coordinates between the clock, generators, and the simulation loop. The domain itself is tick-by-tick stateless; this component provides the stateful outer scaffolding.
+**What**: App-layer component that drives per-tick decisions about vehicle creation and forced parking. Calls `CityGenerator.generateEvolution()` exactly once per midnight crossing and applies it automatically at dawn. **Why**: The orchestrator sits in app (not domain) because it holds mutable phase state and coordinates between the clock, generators, and the simulation loop. The domain itself is tick-by-tick stateless; this component provides the stateful outer scaffolding.
 
 > **Deep dive**: `specs/components/day-cycle.md`
 
 ```kotlin
 // syncro.app.game.DayCycleOrchestrator
-val tourPhase: StateFlow<GameTourPhase>
 fun onTick(time: GameTime, vehicles: List<Vehicle>): OrchestratorResult
-fun endNight(): Boolean            // transitions NightUpgrade → DaySimulation(EARLY_MORNING); no-op otherwise
+fun endNight(): Boolean        // applies pending evolution; called automatically from onTick() on NIGHT→EARLY_MORNING crossing; public for tests only
 fun pendingEvolution(): CityEvolution?
 
 data class OrchestratorResult(
-    val newTourPhase: GameTourPhase,
-    val vehiclesToPark: List<VehicleId>,    // force-parked when clock crosses 0:00
-    val vehiclesToCreate: List<Vehicle>,    // new vehicles introduced on morning transition
+    val vehiclesToPark: List<VehicleId>,    // force-parked when clock crosses 00:00
+    val vehiclesToCreate: List<Vehicle>,    // new vehicles released on EARLY_MORNING transition
 )
 ```
 
 **Constraints**:
 - `onTick()` MUST complete and its results MUST be applied to `SessionState` before `VehicleMovementEngine.tick()` within every game-loop iteration. This guarantees vehicles created as departures on tick N participate in tick N's NS pass with velocity 1.
-- `endNight()` MUST be a no-op (return `false`) unless `tourPhase` is `NightUpgrade`.
-- `CityGenerator.generateEvolution()` MUST be called exactly once per night crossing (when the clock crosses 0:00). It MUST NOT be called during daytime ticks or multiple times per night.
-- No simulation ticks MUST be issued by the game loop during `NightGeneration` or `NightUpgrade` tour phases.
+- `onTick()` MUST run every tick, including during `NIGHT`. Mid-NIGHT ticks (after force-park, before dawn) produce empty `vehiclesToPark` and `vehiclesToCreate`. There is no tick suspension.
+- `endNight()` MUST be a no-op (return `false`) unless the internal phase is `NIGHT`.
+- `endNight()` in production MUST only be called from `onTick()` on the `NIGHT → EARLY_MORNING` crossing.
+- `CityGenerator.generateEvolution()` MUST be called exactly once per midnight crossing (when `time.phase` transitions to `NIGHT`). It MUST NOT be called during daytime ticks or multiple times per night.
 
-**Tour phase state machine**:
+**`onTick()` transition cases**:
 
 ```
-DaySimulation(EARLY_MORNING) → MORNING_RUSH → MIDDAY → MIDDAY_RUSH → AFTERNOON
-  → EVENING_RUSH → LATE_EVENING → NightGeneration [at 0:00, force-park all Moving vehicles]
-  → NightUpgrade [immediately after generateEvolution() completes]
-  → DaySimulation(EARLY_MORNING) [on endNight()]
+Case 1 (midnight crossing):  time.phase == NIGHT && previousPhase != NIGHT
+                               → force-park all Moving vehicles; generateEvolution(); currentPhase = NIGHT
+Case 2 (dawn crossing):      time.phase == EARLY_MORNING && previousPhase == NIGHT
+                               → endNight() (applies evolution, increments day, releases morning vehicles)
+Case 3 (daytime change):     time.phase != previousPhase
+                               → log DayPhaseChange; currentPhase = time.phase
+Case 4 (no change / mid-NIGHT): else → empty result
 ```
 
 **Test contract**:
 
 ```kotlin
 // Required tests:
-// - State machine transitions fire at the correct tick (derived from DayPhase hour boundaries × ticksPerInGameDay).
-// - At the 0:00 crossing, vehiclesToPark contains all currently Moving vehicle IDs.
-// - generateEvolution() is called exactly once per simulated night crossing (no more, no less).
-// - endNight() returns false when tourPhase is DaySimulation or NightGeneration.
-// - endNight() returns true and advances to DaySimulation(EARLY_MORNING) when tourPhase is NightUpgrade.
+// - Phase transitions fire at the correct tick (derived from DayPhase hour boundaries × ticksPerInGameDay).
+// - At the NIGHT crossing, vehiclesToPark contains all currently Moving vehicle IDs.
+// - generateEvolution() is called exactly once per simulated NIGHT crossing (no more, no less).
+// - endNight() returns false when internal phase != NIGHT.
+// - Auto-endNight fires on NIGHT→EARLY_MORNING crossing: vehiclesToCreate is non-empty and currentPhase is EARLY_MORNING.
+// - Mid-NIGHT ticks produce empty vehiclesToCreate and vehiclesToPark.
 // - vehiclesToCreate on morning transition equals the vehicle count prescribed by the growth polynomial.
 ```
 
@@ -1466,7 +1463,7 @@ Each file in `specs/components/` is the organ to this skeleton. Component files 
 | `specs/components/vehicles.md` | The Nagel–Schreckenberg model four steps and what each does to traffic flow; gap computation across edge boundaries; how gridlock emerges and is detected; the departure pipeline decision flow |
 | `specs/components/signal-control.md` | What signal tiers mean for the player's agency; the cycle-position model and why it is robust to mid-cycle parameter changes; fair-share attribution formula; minimum green invariant; go-on-red rule; how greenway offsets interact with phase cycling |
 | `specs/components/greenways.md` | The green-wave coordination idea; the undirected tree structure and why it supersedes the implication list; cyclePhase offset derivation formula; root selection; why crossing greenways are rejected in v1 |
-| `specs/components/day-cycle.md` | How time-of-day shapes spawn pressure and destination choices; the midnight force-park rationale; the `GameTourPhase` state machine and why simulation ticks are suspended at night |
+| `specs/components/day-cycle.md` | How time-of-day shapes spawn pressure and destination choices; the midnight force-park rationale; the `DayCycleOrchestrator` 4-case transition model; why the clock runs continuously through `NIGHT` and auto-endNight fires at dawn |
 | `specs/components/simulation-engine.md` | Tick ordering and why it matters; determinism model; how the NS pass, departure pipeline, and orchestrator fit together within one tick budget |
 | `specs/components/rendering.md` | Why snapshot interpolation decouples render rate from tick rate; why 2D per-edge Hermite fails and how 1D arc-length Hermite fixes it structurally; `VehicleRenderedPath`/`VehiclePathCache` design; `wholeRoute` vs `remainingRoute` distinction and the stutter bug it prevents; roundabout three-segment geometry; building arc animation; Fritsch–Carlson monotone clamp; timing calibration rationale |
 | `specs/components/game-loop.md` | How player actions flow from UI to domain state; validation philosophy; feedback emission semantics |

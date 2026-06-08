@@ -55,6 +55,8 @@ sealed class GameLogEvent {
         val dayPhase: DayPhase,
     ) : GameLogEvent()
 
+    data class VehiclesCreated(val count: Int, val day: Int) : GameLogEvent()
+
     data object NoDealershipBuildingsWarning : GameLogEvent()
     data object NoResidentialBuildingsWarning : GameLogEvent()
 

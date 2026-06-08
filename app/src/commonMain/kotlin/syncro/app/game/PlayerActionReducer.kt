@@ -12,7 +12,9 @@ internal fun applyPlayerAction(action: PlayerAction, state: SessionState): Sessi
     PlayerAction.Pause -> state
     PlayerAction.Resume -> state
     is PlayerAction.AdvancePhase -> applyAdvancePhase(action.intersectionId, state)
-    PlayerAction.SkipToMorning -> throw NotImplementedError("SkipToMorning")
+    // SkipToMorning is app-layer flow control intercepted in GameViewModel.dispatch() and never
+    // forwarded to the reducer; kept here only to satisfy the exhaustive when.
+    PlayerAction.SkipToMorning -> state
     is PlayerAction.UpgradeSignalTier -> throw NotImplementedError("UpgradeSignalTier")
     is PlayerAction.AddAutomation -> throw NotImplementedError("AddAutomation")
     is PlayerAction.SetPhaseDuration -> throw NotImplementedError("SetPhaseDuration")

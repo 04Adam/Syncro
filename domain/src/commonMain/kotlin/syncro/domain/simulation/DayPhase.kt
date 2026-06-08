@@ -8,7 +8,7 @@ enum class DayPhase {
     AFTERNOON,      // 16:00–17:00
     EVENING_RUSH,   // 17:00–21:00
     LATE_EVENING,   // 21:00–00:00
-    NIGHT;          // 00:00–06:00 (retained for backward compatibility)
+    NIGHT;          // 00:00–06:00 (upgrade window; clock runs continuously)
 
     companion object {
         fun of(hourOfDay: Int): DayPhase = when {

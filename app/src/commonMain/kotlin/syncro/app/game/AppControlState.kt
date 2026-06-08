@@ -10,5 +10,5 @@ package syncro.app.game
  */
 data class AppControlState(
     val isPaused: Boolean = false,
-    // Future additions: speedMultiplier, etc.
+    val isSkippingToMorning: Boolean = false,
 )
