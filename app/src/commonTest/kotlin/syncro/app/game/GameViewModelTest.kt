@@ -9,6 +9,8 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import syncro.domain.city.HardCodedCityGenerator
+import syncro.domain.simulation.DayPhase
+import syncro.domain.simulation.GameTime
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.VehicleMovementEngineImpl
@@ -40,6 +42,46 @@ class GameViewModelTest {
             phaseScheduler = PhaseSchedulerImpl(config),
             logger = NoOpGameLogger,
         )
+    }
+
+    private val nightSession = initialSession.copy(
+        time = GameTime(day = 1, tick = 2, hourOfDay = 2f, phase = DayPhase.NIGHT),
+    )
+
+    @Test
+    fun skipToMorningTogglesSkippingPhase() = runTest {
+        val vm = GameViewModel(engine(this), cityGenerator, nightSession, this)
+        assertEquals(GamePhase.Playing, vm.renderFrame.value.nextSnapshot.phase)
+
+        vm.dispatch(PlayerAction.SkipToMorning)
+        assertEquals(GamePhase.SkippingToMorning, vm.renderFrame.value.nextSnapshot.phase)
+
+        vm.dispatch(PlayerAction.SkipToMorning)
+        assertEquals(GamePhase.Playing, vm.renderFrame.value.nextSnapshot.phase)
+        vm.close()
+    }
+
+    @Test
+    fun skipToMorningIsNoOpOutsideNight() = runTest {
+        val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
+        // initialSession is at MORNING_RUSH — dispatch must not change phase
+        vm.dispatch(PlayerAction.SkipToMorning)
+        assertEquals(GamePhase.Playing, vm.renderFrame.value.nextSnapshot.phase)
+        vm.close()
+    }
+
+    @Test
+    fun isSkippingToMorningClearsWhenOnTickDeliversNonNightSession() = runTest {
+        val vm = GameViewModel(engine(this), cityGenerator, nightSession, this)
+        vm.dispatch(PlayerAction.SkipToMorning)
+        assertEquals(GamePhase.SkippingToMorning, vm.renderFrame.value.nextSnapshot.phase)
+
+        val morningSession = nightSession.copy(
+            time = GameTime(day = 2, tick = 0, hourOfDay = 6f, phase = DayPhase.EARLY_MORNING),
+        )
+        vm.onTick(morningSession, tickNs = 1L, tickIntervalNs = 1L)
+        assertEquals(GamePhase.Playing, vm.renderFrame.value.nextSnapshot.phase)
+        vm.close()
     }
 
     @Test
