@@ -75,19 +75,26 @@ class ProceduralCityGenerator(private val config: BalanceConfig = BalanceConfig(
         retypeAll(combinedTiles)
         stripDanglingArms(combinedTiles)
 
+        if (verifyArmConsistency(combinedTiles).isNotEmpty()) return null
+        if (!bfsConnected(combinedTiles)) return null
+
+        // Capture road keys before building placement so the BFS inside placeBuildingsEvolution
+        // seeds from road tiles only, not from BuildingPart tiles that will be added next.
+        val newRoadTileKeys = combinedTiles.keys.filterTo(HashSet()) { it !in current.tiles }
+
+        val newBuildings = placeBuildingsEvolution(
+            combinedTiles, newRoadTileKeys, current.buildings.values, centre, random,
+        )
+
+        // Compute after placement so BuildingPart tiles for new footprints are included in
+        // newTiles. Without this, those positions are absent from the evolved City.tiles,
+        // and the next evolution treats them as empty space — laying roads through buildings.
         val modifiedTiles = current.tiles.entries
             .filter { (pos, type) -> combinedTiles[pos] != null && combinedTiles[pos] != type }
             .associate { (pos, _) -> pos to combinedTiles.getValue(pos) }
         val newTiles = combinedTiles.entries
             .filter { (pos, _) -> pos !in current.tiles }
             .associate { it.key to it.value }
-
-        if (verifyArmConsistency(combinedTiles).isNotEmpty()) return null
-        if (!bfsConnected(combinedTiles)) return null
-
-        val newBuildings = placeBuildingsEvolution(
-            combinedTiles, newTiles.keys, current.buildings.values, centre, random,
-        )
 
         return CityEvolution(
             id = "night-${current.day}",

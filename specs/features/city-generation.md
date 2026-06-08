@@ -351,6 +351,8 @@ fun TileType.isStraightRoadTile(): Boolean =
 >
 > // Nightly additive growth
 > // Int fields: added every night; Float fields: Bernoulli trial probability per night
+> // newIntersectionsPerNight documents the intended rate (1 is optimal); generateEvolution
+> // does not loop over it — it always extends exactly one hook per night. See EC-5.
 > val newIntersectionsPerNight: Int = 1,
 > val newResidentialPerNight: Int = 1,
 > val newOfficeProbabilityPerNight: Float = 0.5f,     // ≈ every 2 nights
@@ -599,22 +601,37 @@ applyEvolvedCity()` updates `state.city`, refreshes its cached `topology` field,
 by the evolution (T→X promotions are automatically preserved because `IntersectionId` is
 position-keyed and unchanged by type change).
 
-### EC-4 — New building footprints missing from `newTiles` (known limitation)
+### EC-4 — New building footprints missing from `newTiles` *(fixed 2026-06-08)*
 
-`newTiles` is computed before `placeBuildingsEvolution` runs. `placeBuildingsEvolution` writes
-`BuildingPart` to `combinedTiles` in-place for new building footprints, but those positions are
-not included in `newTiles`. Consequently, the evolved city's tile map lacks `BuildingPart` at
-new building footprint positions; the `Building` records (with correct `occupiedTiles`) are
-present but the backing tile is absent.
+`newTiles` was computed before `placeBuildingsEvolution` ran. `placeBuildingsEvolution` writes
+`BuildingPart` to `combinedTiles` in-place for new building footprints, but those positions were
+not included in `newTiles`. Consequently, the evolved city's tile map lacked `BuildingPart` at
+new building footprint positions.
 
-**Impact**: purely visual — `drawBuilding` renders buildings via `occupiedTiles` rects directly,
-not via tile type. Vehicle routing and topology are unaffected because `BuildingPart` tiles do
-not contribute to the topology graph.
+**Downstream bug**: on the following night `current.tiles` was missing those `BuildingPart`
+entries, so both `findGrowthHooks` (which checks `pos.step(dir) !in tiles`) and the cross-street
+scan in `tryExtendHook` (which short-circuits only on non-null entries) treated building
+footprints as empty space — allowing road segments to be placed through occupied building tiles.
 
-**Fix** (deferred): compute `newTiles` after `placeBuildingsEvolution` so the new `BuildingPart`
-tiles are included, making the tile map and building records consistent. The `applyEvolution`
-assertion `newTiles.keys.none { it in step2 }` will still hold because the new footprint
-positions were empty in `current.tiles`.
+**Fix**: in `tryExtendHook`, save the new road tile keys into `newRoadTileKeys` before calling
+`placeBuildingsEvolution`, call `placeBuildingsEvolution` first, then recompute `modifiedTiles`
+and `newTiles` from the post-placement `combinedTiles`. The `applyEvolution` assertion
+`newTiles.keys.none { it in step2 }` still holds because building footprints are on positions
+absent from `current.tiles`.
+
+### EC-5 — `newIntersectionsPerNight` is not enforced by a multi-extension loop
+
+`BalanceConfig.newIntersectionsPerNight` was specified as the number of new intersections added
+each night, implying a loop over that many hook extensions. The current implementation in
+`generateEvolution` tries hooks until the first successful extension and then returns — always
+producing exactly one new terminal intersection (plus any cross-street promotions).
+
+**Decision**: one intersection per night is the optimal growth rate for the difficulty curve.
+Implementing a multi-extension loop would require re-deriving hooks from the intermediate
+combined map after each extension and shifting `tryExtendHook` to operate on a mutable map
+rather than the `City` object — added complexity with no gameplay benefit at the default value
+of 1. The field is **retained in `BalanceConfig`** as documentation of the intended rate and to
+allow future tuning without a code change, but `generateEvolution` does not loop over it.
 
 ---
 
