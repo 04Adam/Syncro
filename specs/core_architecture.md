@@ -338,6 +338,8 @@ sealed interface VehicleState {
         val stationaryTicks: Int = 0,      // consecutive ticks without forward movement; resets on any advance
         val remainingRoute: List<EdgeId>,  // non-empty; remainingRoute[0] == position.edgeId always; shrinks as edges are consumed
         val wholeRoute: List<EdgeId>,      // full route assigned at schedule time; same reference as remainingRoute at construction; never mutated within a schedule
+        val scheduledPerfectTravelTicks: Int,  // TopologyGraph.perfectTravelTime at departure; fixed for the trip lifetime; drives efficiency = min(perfect/elapsed, 1.0)
+        val elapsedTicks: Int = 0,             // incremented every NS tick regardless of movement; resets to 0 only on reschedule
     ) : VehicleState
 }
 ```
@@ -619,7 +621,9 @@ enum class Grade { S, A, B, C, D, F }
 
 **What**: The player earns currency from completed vehicle trips and spends it on intersection sensor upgrades, automation modules, and global modifiers. Upgrades are tracked in `UpgradeInventory` keyed by location (for intersection upgrades) or as a set (for global/road upgrades). **Why**: Economy constants live in `BalanceConfig` so balance tuning requires no code changes. Per-intersection upgrade cost is fixed (not location-scaled), meaning city growth organically creates spending pressure by multiplying the number of intersections that need investment.
 
-> **Deep dive**: `specs/components/upgrades-economy.md` — trip value formula and metric efficiency factor, daily income cap, upgrade cost table, upgrade path sequence (ManualControl → FixedTime → InductiveLoop → TrafficCamera), redevelopment refund rules.
+**Trip reward formula**: `reward = baseTripReward × min(perfectTravelTicks / elapsedTicks, 1.0f)`. A vehicle that travels in minimum time earns the full base reward; signal delays and congestion reduce the payout proportionally. The efficiency cap at 1.0 guards against the theoretically impossible case of `elapsed < perfect`. At end of day, force-parked vehicles incur `forceParkPenalty` each (defaulting to 0, inert until balance tuning). The wallet floor is 0: deductions never produce a negative balance.
+
+> **Deep dive**: `specs/components/upgrades-economy.md` — upgrade cost table, upgrade path sequence (ManualControl → FixedTime → InductiveLoop → TrafficCamera), redevelopment refund rules.
 
 ```kotlin
 sealed interface GlobalUpgrade {
@@ -913,6 +917,34 @@ class CapturingGameLogger : GameLogger {
 // - A throwing logger implementation does not propagate the exception to the caller
 ```
 
+**`GameLogEvent` sealed hierarchy** (all subtypes emitted via `GameLogger.log()`):
+
+```kotlin
+sealed class GameLogEvent {
+    // VehicleDestinationSelector: emitted on success / failure of destination selection
+    data class DestinationSelected(val vehicleId: VehicleId, val originBuildingId: BuildingId, val destinationBuildingId: BuildingId, val dayPhase: DayPhase) : GameLogEvent()
+    data class DestinationSelectionFailed(val vehicleId: VehicleId, val originBuildingId: BuildingId, val dayPhase: DayPhase, val reason: SelectionFailureReason) : GameLogEvent()
+
+    // VehicleDepartureScheduler: one of these emitted per building per schedule() call
+    data class DeparturePlanned(val vehicleId: VehicleId, val sourceBuildingId: BuildingId, val exitCellPos: CellPos, val destinationBuildingId: BuildingId, val dayPhase: DayPhase) : GameLogEvent()
+    data class DepartureAborted(val buildingId: BuildingId, val reason: DepartureAbortReason, val dayPhase: DayPhase) : GameLogEvent()
+
+    // VehicleMovementEngineImpl: emitted per vehicle arrival (DestinationReached then CurrencyEarned)
+    data class DestinationReached(val vehicleId: VehicleId, val destinationBuildingId: BuildingId, val perfectTravelTicks: Int, val elapsedTicks: Int) : GameLogEvent()
+    data class CurrencyEarned(val vehicleId: VehicleId, val amount: Float, val newTotal: Float) : GameLogEvent()
+
+    // SimulationEngineImpl: emitted once at midnight force-park, only when totalPenalty > 0
+    data class ForceParkPenaltyApplied(val vehicleCount: Int, val totalPenalty: Float, val actualDeducted: Float, val newTotal: Float) : GameLogEvent()
+
+    // DayCycleOrchestrator
+    data class DayPhaseChange(val oldDayPhase: DayPhase, val newDayPhase: DayPhase) : GameLogEvent()
+
+    data object NoDealershipBuildingsWarning : GameLogEvent()
+    data object NoResidentialBuildingsWarning : GameLogEvent()
+    data class Message(val message: String) : GameLogEvent()
+}
+```
+
 ---
 
 ### PlayerAction
@@ -1112,7 +1144,8 @@ VehicleDepartureScheduler.schedule(dayPhase, departureParams, buildings,
                                                                                exit in occupiedCells: skip
                                                                                else: chosen exit + pathResult
   → DepartureDecision(vehicleId, sourceBuildingId, exitCellPos,
-                       destinationBuildingId, destinationCellPos, route)
+                       destinationBuildingId, destinationCellPos, route,
+                       scheduledPerfectTravelTicks = topology.perfectTravelTime(exitCellPos, destinationCellPos, route, config))
 ```
 
 **Constraints**:
@@ -1277,6 +1310,43 @@ class VehiclePathCache {
 
 ---
 
+## TravelTimeCalculator
+
+**Layer boundary**: `domain` (defines and owns)
+**Module**: `domain/src/commonMain/kotlin/syncro/domain/simulation/`
+
+**What**: A pure extension function on `TopologyGraph` that computes the minimum possible trip time (in NS ticks) for a single vehicle on a known path, with no other traffic and always-green signals. **Why**: The economy reward formula needs a deterministic, per-trip reference time; computing it on the real simulation state would be non-deterministic and order-dependent.
+
+> **Deep dive**: `specs/components/simulation-engine.md`
+
+```kotlin
+fun TopologyGraph.perfectTravelTime(
+    from: CellPos,
+    to: CellPos,
+    path: List<EdgeId>,
+    config: BalanceConfig,
+): Int
+```
+
+**Algorithm**: single-vehicle Nagel–Schreckenberg with `p_dawdle = 0`, empty occupancy, no signal gating. The per-edge `maxVelocity` boundary cap from `VehicleMovementEngineImpl.computeGap` is preserved: vehicles decelerate before entering a lower-speed edge (e.g., `vMaxRoundabout = 1` internal paths). The shared `advancePosition` stepping function is `internal` in `TravelTimeCalculator.kt` and reused by `VehicleMovementEngineImpl`.
+
+**Constraints**:
+- MUST return `0` immediately when `from == to`.
+- MUST be pure: identical arguments always return the same value.
+- MUST NOT consult signal state, occupancy, or `Random`.
+- Called once per departure in `VehicleDepartureScheduler.schedule()`; O(path-length) — no caching needed.
+
+**Test contract**:
+```kotlin
+// T-PTT-01: 3-cell edge (e,0)→(e,2), vMax=5 → 2
+// T-PTT-02: multi-edge route, free acceleration → hand-traced result
+// T-PTT-03: low-maxVelocity mid-route → result > same route without the speed cap
+// T-PTT-04: from == to → 0
+// T-PTT-05: same args called twice → same result (purity)
+```
+
+---
+
 ## BalanceConfig
 
 **What**: The single source of all numeric tuning constants: NS model physics, timing calibration, vehicle growth rates, economy values, spatial Gaussian parameters, cell counts per tile type, and upgrade costs. **Why**: Centralising constants here means balance experimentation — adjusting spawn rates, vehicle counts, gridlock thresholds — requires no changes to simulation logic, only to `BalanceConfig` values. No simulation code may embed a magic number that belongs here.
@@ -1316,13 +1386,9 @@ data class BalanceConfig(
     val vehicleCountRngVariance: Float = 0.15f,
     val newTilesPerNight: Int = 2,
 
-    // Economy
-    val baseTripValue: Float = 10f,
-    val metricEfficiencyWeight: Float = 0.5f,
-    val dailyIncomeCap: Float = 500f,
-    val escalationDampeningFactor: Float = 0.8f,
-    val homeReturnBonus: Float = 5.0f,
-    val rushHourSpawnMultiplier: Float = 3.0f,
+    // Economy — trip rewards and end-of-day penalties
+    val baseTripReward: Float = 10f,      // base currency earned per successful vehicle arrival; scaled by travel-time efficiency
+    val forceParkPenalty: Float = 0f,     // currency deducted per vehicle force-parked at midnight; 0f = inert until balance tuning
 
     // Gridlock detection
     val gridlockCityThresholdPercent: Float = 0.6f,
@@ -1380,6 +1446,11 @@ data class BalanceConfig(
 | `SessionState.performanceHistory` is a bounded rolling window of `config.performanceHistorySize`; one sample appended per `SimulationEngine.tick()` | app |
 | `GameState` is the only simulation-data type crossing the `app → ui` boundary; `SessionState` never appears in `RenderFrame` or `composeApp` | app/ui |
 | Pause lives in `GameViewModel`'s private `AppControlState`, never in `SessionState`; not persisted | app |
+| `Moving.scheduledPerfectTravelTicks` is set once at departure and carried unchanged through every `applyMove` within the trip | domain |
+| `Moving.elapsedTicks` increments exactly once per NS tick regardless of movement; resets only on reschedule | domain |
+| Trip reward efficiency is clamped to `[0, 1]`; `UpgradeInventory.currency` can only increase from rewards, never decrease | domain |
+| `ForceParkPenaltyApplied` is emitted only when `forceParkPenalty × vehicleCount > 0`; wallet floor after deduction is 0 | app |
+| `DestinationReached` is always emitted immediately before `CurrencyEarned` for the same vehicle arrival | domain |
 
 ---
 
