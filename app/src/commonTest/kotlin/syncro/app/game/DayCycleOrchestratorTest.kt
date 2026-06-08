@@ -31,6 +31,7 @@ import kotlin.test.assertTrue
 class DayCycleOrchestratorTest {
 
     private val config = BalanceConfig()
+    private val testCity = HardCodedCityGenerator().generate(Random(0L))
 
     private fun timeAt(hour: Int) = GameTime(
         day = 1,
@@ -46,6 +47,7 @@ class DayCycleOrchestratorTest {
             scope = scope,
             config = config,
             random = Random(seed),
+            initialCity = testCity,
         )
 
     // ── Phase-sequence tests (T023) ───────────────────────────────────────────
@@ -199,7 +201,7 @@ class DayCycleOrchestratorTest {
         val orch = orchestrator(this)
         val result = orch.onTick(timeAt(6), emptyList())
 
-        val city = HardCodedCityGenerator().generate(Random(0L))
+        val city = testCity
         val dealerships = city.buildings.values.filter { it.type == BuildingType.CarDealership }
 
         val n = config.vehicleCountBase.roundToInt()   // 20

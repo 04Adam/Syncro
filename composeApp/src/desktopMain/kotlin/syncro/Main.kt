@@ -36,6 +36,7 @@ fun main() {
         logger = StderrGameLogger,
         scope = scope,
         config = config,
+        initialCity = initialSession.city,
     )
     val random = Random(initialSession.randomSeed)
     val engine = SimulationEngineImpl(

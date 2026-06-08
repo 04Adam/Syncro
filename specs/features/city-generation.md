@@ -556,6 +556,68 @@ updated.
 
 ---
 
+## Edge Cases
+
+### EC-1 — `retypeAll` must skip non-traversable tiles
+
+`retypeAll` iterates every tile position. A `BuildingPart` tile adjacent to a `StraightH` is
+"backed" from the road's east arm, so without a guard `retypeAll` calls `inferTileType({W})` and
+overwrites the `BuildingPart` with `DeadEnd(closedSide=E)`. Those corrupted positions then appear
+in `modifiedTiles`, and `applyEvolution` writes them into the evolved city — erasing building
+footprints and replacing them with road tiles.
+
+**Fix**: `retypeAll` skips tiles whose type is `BuildingPart` or `Empty` before computing the
+backed set.
+
+**Scope**: only affects the evolution path. Initial generation calls `retypeAll` before
+`placeBuildings`, so no `BuildingPart` tiles exist in the map at that point.
+
+### EC-2 — `DayCycleOrchestrator` must not self-generate its city
+
+`DayCycleOrchestrator` previously called `cityGenerator.generate(random)` in its field
+initialiser, using `Random.Default`. `initialSessionState` generates the session city with
+`Random(43L)`. These produce two completely different cities. Once `OrchestratorResult.newCity`
+was wired up to update `SessionState.city`, the session's correct city was silently replaced by
+the orchestrator's unrelated one on the first `endNight()`.
+
+**Fix**: `DayCycleOrchestrator` accepts `initialCity: City` as a constructor parameter
+(defaulting to `cityGenerator.generate(random)` for tests using `HardCodedCityGenerator`).
+`Main.kt` passes `initialSession.city` explicitly, guaranteeing both the orchestrator and the
+session start from — and evolve — the same city.
+
+### EC-3 — `SessionState.city` was never updated after evolution
+
+`DayCycleOrchestrator.endNight()` updated its own `currentCity` field but returned only
+`vehiclesToPark` / `vehiclesToCreate` through `OrchestratorResult`. `SimulationEngineImpl`
+never forwarded the evolved city to `SessionState`, so the UI kept rendering the original
+pre-evolution city.
+
+**Fix**: `OrchestratorResult` gained a `newCity: City?` field. `endNight()` stores the evolved
+city in `_pendingCityForResult`; `onTick()` drains it into the result. `SimulationEngineImpl.
+applyEvolvedCity()` updates `state.city`, refreshes its cached `topology` field, and initialises
+`intersectionControl` / `signalOutput` / `phaseSchedulerState` for any new intersections added
+by the evolution (T→X promotions are automatically preserved because `IntersectionId` is
+position-keyed and unchanged by type change).
+
+### EC-4 — New building footprints missing from `newTiles` (known limitation)
+
+`newTiles` is computed before `placeBuildingsEvolution` runs. `placeBuildingsEvolution` writes
+`BuildingPart` to `combinedTiles` in-place for new building footprints, but those positions are
+not included in `newTiles`. Consequently, the evolved city's tile map lacks `BuildingPart` at
+new building footprint positions; the `Building` records (with correct `occupiedTiles`) are
+present but the backing tile is absent.
+
+**Impact**: purely visual — `drawBuilding` renders buildings via `occupiedTiles` rects directly,
+not via tile type. Vehicle routing and topology are unaffected because `BuildingPart` tiles do
+not contribute to the topology graph.
+
+**Fix** (deferred): compute `newTiles` after `placeBuildingsEvolution` so the new `BuildingPart`
+tiles are included, making the tile map and building records consistent. The `applyEvolution`
+assertion `newTiles.keys.none { it in step2 }` will still hold because the new footprint
+positions were empty in `current.tiles`.
+
+---
+
 ## TODOs for Future Branches
 
 ```kotlin
@@ -875,6 +937,9 @@ round-trip test passes. Arm-consistency utility returns empty list for `HardCode
 ---
 
 ### Stage 3 — Nightly evolution: additive growth + tile promotions `[domain]`
+
+> **Status**: S3-1 and S3-3 implemented prior to this session. S3-2 implemented (2026-06-08).
+> Three bugs discovered during integration and fixed in the same session; see §Edge Cases below.
 
 **Delivers:**
 - `generateEvolution(current, random)` — additive growth path:
