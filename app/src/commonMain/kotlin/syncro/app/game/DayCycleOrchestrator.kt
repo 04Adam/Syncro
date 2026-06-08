@@ -3,9 +3,6 @@ package syncro.app.game
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import syncro.domain.city.BuildingType
 import syncro.domain.city.CellPos
 import syncro.domain.city.City
@@ -18,7 +15,6 @@ import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.GameTime
-import syncro.domain.simulation.GameTourPhase
 import syncro.domain.vehicle.Vehicle
 import syncro.domain.vehicle.VehicleState
 
@@ -29,12 +25,8 @@ class DayCycleOrchestrator(
     private val config: BalanceConfig,
     private val random: Random = Random.Default,
 ) {
-    private val _tourPhase = MutableStateFlow<GameTourPhase>(
-        GameTourPhase.DaySimulation(DayPhase.EARLY_MORNING)
-    )
-    val tourPhase: StateFlow<GameTourPhase> = _tourPhase.asStateFlow()
-
-    private var currentPhase: DayPhase = DayPhase.EARLY_MORNING
+    internal var currentPhase: DayPhase = DayPhase.EARLY_MORNING
+        private set
     private var vehicleCounter: Int = 0
     private var currentCity: City = cityGenerator.generate(random)
     private var currentDay: Int = 1
@@ -45,42 +37,42 @@ class DayCycleOrchestrator(
     // ── Public API ────────────────────────────────────────────────────────────
 
     fun onTick(time: GameTime, vehicles: List<Vehicle>): OrchestratorResult {
-        val phase = _tourPhase.value
-        if (phase !is GameTourPhase.DaySimulation) {
-            return OrchestratorResult(phase, emptyList(), emptyList())
-        }
+        val newPhase = time.phase
 
-        // Drain pending morning vehicles (Day 1 init or post-endNight) on any DaySimulation tick.
+        // Drain any pending morning vehicles accumulated since last tick.
         val morningVehicles = pendingMorningVehicles
         pendingMorningVehicles = emptyList()
 
-        val newPhase = DayPhase.of(time.hourOfDay.toInt())
-
         return when {
+            // Case 1: midnight crossing — enter NIGHT, force-park, generate evolution
             newPhase == DayPhase.NIGHT && currentPhase != DayPhase.NIGHT -> {
-                // Midnight crossing: force-park all in-transit vehicles, generate evolution.
                 val vehiclesToPark = vehicles.filter { it.state is VehicleState.Moving }.map { it.id }
                 _pendingEvolution = cityGenerator.generateEvolution(currentCity, random)
                 currentPhase = DayPhase.NIGHT
-                val upgraded = GameTourPhase.NightUpgrade
-                _tourPhase.value = upgraded
-                OrchestratorResult(upgraded, vehiclesToPark, emptyList())
+                OrchestratorResult(vehiclesToPark, emptyList())
             }
+            // Case 2: dawn crossing — auto-endNight, emit morning vehicles
+            newPhase == DayPhase.EARLY_MORNING && currentPhase == DayPhase.NIGHT -> {
+                endNight()
+                val created = pendingMorningVehicles
+                pendingMorningVehicles = emptyList()
+                OrchestratorResult(emptyList(), created)
+            }
+            // Case 3: daytime phase change
             newPhase != currentPhase -> {
                 logger.log(GameLogEvent.DayPhaseChange(currentPhase, newPhase))
                 currentPhase = newPhase
-                val updated = GameTourPhase.DaySimulation(newPhase)
-                _tourPhase.value = updated
-                OrchestratorResult(updated, emptyList(), morningVehicles)
+                OrchestratorResult(emptyList(), morningVehicles)
             }
+            // Case 4: no change (includes mid-NIGHT ticks while player manages upgrades)
             else -> {
-                OrchestratorResult(phase, emptyList(), morningVehicles)
+                OrchestratorResult(emptyList(), morningVehicles)
             }
         }
     }
 
     fun endNight(): Boolean {
-        if (_tourPhase.value != GameTourPhase.NightUpgrade) return false
+        if (currentPhase != DayPhase.NIGHT) return false
 
         val evolution = _pendingEvolution ?: CityEvolution.empty()
         currentCity = currentCity.applyEvolution(evolution, config)
@@ -93,7 +85,6 @@ class DayCycleOrchestrator(
         pendingMorningVehicles = createVehicles(count, currentCity)
 
         currentPhase = DayPhase.EARLY_MORNING
-        _tourPhase.value = GameTourPhase.DaySimulation(DayPhase.EARLY_MORNING)
         return true
     }
 
@@ -141,7 +132,6 @@ class DayCycleOrchestrator(
 }
 
 data class OrchestratorResult(
-    val newTourPhase: GameTourPhase,
     val vehiclesToPark: List<VehicleId>,
     val vehiclesToCreate: List<Vehicle>,
 )

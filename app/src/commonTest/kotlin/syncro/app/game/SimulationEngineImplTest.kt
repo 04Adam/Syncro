@@ -88,6 +88,32 @@ class SimulationEngineImplTest {
         assertEquals(state.time.tick, state.performanceHistory.last().time.tick)
     }
 
+    // ── NIGHT phase: no departures scheduled ────────────────────────────────
+
+    @Test
+    fun `no vehicle departs during NIGHT phase`() = runTest {
+        val nightStart = GameTime(day = 1, tick = 2, hourOfDay = 2f, phase = DayPhase.NIGHT)
+        val engine = buildEngine(this, clockStart = nightStart)
+        val base = initialSessionState(cityGenerator, config)
+        val edgeId = base.city.topology.edges.keys.first()
+        val buildingId = base.city.buildings.keys.first()
+        val parkedVehicle = Vehicle(
+            id = VehicleId("parked"),
+            homeBuilding = buildingId,
+            currentDestination = CellPos(edgeId, 0),
+            state = VehicleState.Parked(buildingId, 0),
+        )
+        val nightSession = base.copy(
+            time = nightStart,
+            vehicles = listOf(parkedVehicle),
+        )
+        val result = engine.tick(nightSession)
+        assertTrue(
+            result.vehicles.none { it.state is VehicleState.Moving },
+            "No vehicle should depart during NIGHT phase",
+        )
+    }
+
     // ── §6: end-of-day force-park penalty ─────────────────────────────────────
 
     // T-ECO-06: forceParkPenalty = 5f; 3 vehicles force-parked at midnight; wallet was 8f.

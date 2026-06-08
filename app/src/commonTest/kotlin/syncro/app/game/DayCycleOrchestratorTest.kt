@@ -20,7 +20,6 @@ import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.GameTime
-import syncro.domain.simulation.GameTourPhase
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.vehicle.Vehicle
 import syncro.domain.vehicle.VehicleState
@@ -52,32 +51,32 @@ class DayCycleOrchestratorTest {
     // ── Phase-sequence tests (T023) ───────────────────────────────────────────
 
     @Test
-    fun `phase sequence advances through all 7 DaySimulation phases in order`() = runTest {
+    fun `phase sequence advances through all 7 daytime phases in order`() = runTest {
         val orch = orchestrator(this)
 
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.EARLY_MORNING), orch.tourPhase.value)
+        assertEquals(DayPhase.EARLY_MORNING, orch.currentPhase)
 
         orch.onTick(timeAt(7), emptyList())
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.MORNING_RUSH), orch.tourPhase.value)
+        assertEquals(DayPhase.MORNING_RUSH, orch.currentPhase)
 
         orch.onTick(timeAt(9), emptyList())
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.MIDDAY), orch.tourPhase.value)
+        assertEquals(DayPhase.MIDDAY, orch.currentPhase)
 
         orch.onTick(timeAt(14), emptyList())
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.MIDDAY_RUSH), orch.tourPhase.value)
+        assertEquals(DayPhase.MIDDAY_RUSH, orch.currentPhase)
 
         orch.onTick(timeAt(16), emptyList())
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.AFTERNOON), orch.tourPhase.value)
+        assertEquals(DayPhase.AFTERNOON, orch.currentPhase)
 
         orch.onTick(timeAt(17), emptyList())
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.EVENING_RUSH), orch.tourPhase.value)
+        assertEquals(DayPhase.EVENING_RUSH, orch.currentPhase)
 
         orch.onTick(timeAt(21), emptyList())
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.LATE_EVENING), orch.tourPhase.value)
+        assertEquals(DayPhase.LATE_EVENING, orch.currentPhase)
     }
 
     @Test
-    fun `each phase boundary fires exactly one tourPhase transition`() = runTest {
+    fun `each phase boundary fires exactly one phase transition`() = runTest {
         val orch = orchestrator(this)
 
         val boundaries = listOf(
@@ -90,20 +89,16 @@ class DayCycleOrchestratorTest {
         )
 
         for ((hour, expectedPhase) in boundaries) {
-            val before = orch.tourPhase.value
+            val before = orch.currentPhase
 
             orch.onTick(timeAt(hour), emptyList())
-            val after = orch.tourPhase.value
+            val after = orch.currentPhase
 
-            assertEquals(
-                GameTourPhase.DaySimulation(expectedPhase),
-                after,
-                "Expected transition to $expectedPhase at hour $hour",
-            )
+            assertEquals(expectedPhase, after, "Expected transition to $expectedPhase at hour $hour")
             assertTrue(before != after, "Expected phase change at hour $hour")
 
             orch.onTick(timeAt(hour), emptyList())
-            assertEquals(after, orch.tourPhase.value, "Unexpected extra transition at hour $hour")
+            assertEquals(after, orch.currentPhase, "Unexpected extra transition at hour $hour")
         }
     }
 
@@ -133,28 +128,57 @@ class DayCycleOrchestratorTest {
     // ── T035: Night-cycle tests ───────────────────────────────────────────────
 
     @Test
-    fun `onTick during NightUpgrade is a no-op`() = runTest {
+    fun `onTick during NIGHT is a no-op`() = runTest {
         val orch = orchestrator(this)
 
-        orch.onTick(timeAt(21), emptyList())         // LATE_EVENING
-        orch.onTick(timeAt(0), emptyList())          // midnight → NightUpgrade
-        assertEquals(GameTourPhase.NightUpgrade, orch.tourPhase.value)
+        orch.onTick(timeAt(21), emptyList())
+        orch.onTick(timeAt(0), emptyList())   // midnight → NIGHT
+        assertEquals(DayPhase.NIGHT, orch.currentPhase)
 
-        val before = orch.tourPhase.value
-        val result = orch.onTick(timeAt(0), emptyList())
+        val result = orch.onTick(timeAt(1), emptyList())
 
-        assertEquals(before, orch.tourPhase.value,   "tourPhase must not change during NightUpgrade")
-        assertTrue(result.vehiclesToCreate.isEmpty(), "NightUpgrade tick must produce no vehicles")
-        assertTrue(result.vehiclesToPark.isEmpty(),   "NightUpgrade tick must park no vehicles")
+        assertEquals(DayPhase.NIGHT, orch.currentPhase, "phase must not change during mid-NIGHT ticks")
+        assertTrue(result.vehiclesToCreate.isEmpty(), "NIGHT tick must produce no vehicles")
+        assertTrue(result.vehiclesToPark.isEmpty(),   "NIGHT tick must park no vehicles")
     }
 
     @Test
-    fun `endNight returns false when not in NightUpgrade`() = runTest {
+    fun `endNight returns false when not in NIGHT phase`() = runTest {
         val orch = orchestrator(this)
-        assertFalse(orch.endNight(), "endNight must return false during DaySimulation")
+        assertFalse(orch.endNight(), "endNight must return false during EARLY_MORNING")
 
         orch.onTick(timeAt(21), emptyList())
-        assertFalse(orch.endNight(), "endNight must return false during DaySimulation(LATE_EVENING)")
+        assertFalse(orch.endNight(), "endNight must return false during LATE_EVENING")
+    }
+
+    @Test
+    fun `auto-endNight fires when clock crosses into EARLY_MORNING`() = runTest {
+        val orch = orchestrator(this)
+        orch.onTick(timeAt(6), emptyList())   // drain Day 1
+        orch.onTick(timeAt(21), emptyList())  // LATE_EVENING
+        orch.onTick(timeAt(0), emptyList())   // midnight → NIGHT
+        assertEquals(DayPhase.NIGHT, orch.currentPhase)
+
+        val result = orch.onTick(timeAt(6), emptyList())  // dawn → auto-endNight
+
+        assertEquals(DayPhase.EARLY_MORNING, orch.currentPhase)
+        assertTrue(result.vehiclesToCreate.isNotEmpty(), "auto-endNight must produce morning vehicles")
+        assertTrue(result.vehiclesToPark.isEmpty())
+    }
+
+    @Test
+    fun `mid-NIGHT ticks produce no vehicles or parks`() = runTest {
+        val orch = orchestrator(this)
+        orch.onTick(timeAt(6), emptyList())   // drain Day 1
+        orch.onTick(timeAt(21), emptyList())  // LATE_EVENING
+        orch.onTick(timeAt(0), emptyList())   // midnight → NIGHT
+
+        for (hour in 1..5) {
+            val result = orch.onTick(timeAt(hour), emptyList())
+            assertTrue(result.vehiclesToCreate.isEmpty(), "hour $hour must produce no vehicles")
+            assertTrue(result.vehiclesToPark.isEmpty(),   "hour $hour must park no vehicles")
+            assertEquals(DayPhase.NIGHT, orch.currentPhase, "phase must stay NIGHT at hour $hour")
+        }
     }
 
     @Test
@@ -207,7 +231,7 @@ class DayCycleOrchestratorTest {
         orch.onTick(timeAt(21), emptyList())
         orch.onTick(timeAt(0), emptyList())
         assertTrue(orch.endNight())
-        assertEquals(GameTourPhase.DaySimulation(DayPhase.EARLY_MORNING), orch.tourPhase.value)
+        assertEquals(DayPhase.EARLY_MORNING, orch.currentPhase)
 
         val result = orch.onTick(timeAt(6), emptyList())
         val count = result.vehiclesToCreate.size
@@ -244,7 +268,7 @@ class DayCycleOrchestratorTest {
 
         val result = orch.onTick(timeAt(0), listOf(movingVehicle, parkedVehicle))
 
-        assertEquals(GameTourPhase.NightUpgrade, orch.tourPhase.value)
+        assertEquals(DayPhase.NIGHT, orch.currentPhase)
         assertTrue(movingVehicle.id in result.vehiclesToPark,
             "Moving vehicle must be force-parked at midnight")
         assertFalse(parkedVehicle.id in result.vehiclesToPark,

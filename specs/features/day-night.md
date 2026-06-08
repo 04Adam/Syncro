@@ -194,3 +194,54 @@ The button must NOT block pointer input for the game canvas underneath — use `
 - **SkipToMorning dispatched when not in NIGHT**: guard in `GameViewModel.dispatch()` — if `time.phase != NIGHT`, `SkipToMorning` is a no-op (do not set flag, do not recompose).
 - **Multiple `endNight()` calls**: `endNight()` is only called from `onTick()` Case 2. The `NIGHT → EARLY_MORNING` crossing can only fire once per day. No guard needed beyond the phase-transition check in `onTick()`.
 - **`_pendingEvolution` is null when endNight fires**: already handled — `endNight()` falls back to `CityEvolution.empty()`.
+
+---
+
+## Implementation steps
+
+Three PRs, each independently buildable and testable. TDD order within each step: tests first, then implementation.
+
+### Step 1 — `[domain + app]` Drop `GameTourPhase`; wire auto-endNight
+
+The only step that touches two modules. Deleting `GameTourPhase.kt` from `domain` forces every `app` call-site to update in the same commit (Principle IV).
+
+**Files changed:**
+- `domain/…/simulation/GameTourPhase.kt` — **delete**
+- `domain/…/simulation/DayPhase.kt` — remove the `// retained for backward compat` comment from `NIGHT`
+- `app/…/game/DayCycleOrchestrator.kt` — remove `_tourPhase`/`tourPhase` `StateFlow`; replace the early-return guard with the 4-case `when` (midnight crossing, dawn auto-endNight, daytime phase change, mid-NIGHT no-op); `endNight()` guards on `currentPhase != DayPhase.NIGHT`
+- `app/…/game/OrchestratorResult` — remove `newTourPhase: GameTourPhase` field
+- `app/…/game/SimulationEngineImpl.kt` — `scheduleDepartures()`: replace `(result.newTourPhase as? GameTourPhase.DaySimulation)?.dayPhase ?: return emptyList()` with `if (state.time.phase == DayPhase.NIGHT) return emptyList() else state.time.phase`
+
+**Tests written/updated:**
+- `DayCycleOrchestratorTest` — strip all `orch.tourPhase` / `GameTourPhase` assertions (≈8 lines); replace phase-sequence assertions with `OrchestratorResult`-based checks; add: auto-endNight fires on `NIGHT → EARLY_MORNING` crossing (morning vehicles in result); mid-NIGHT ticks produce empty `vehiclesToCreate` and `vehiclesToPark`
+- `SimulationEngineImplTest` — add: no vehicle departs when `time.phase == NIGHT`
+
+**Pitfall:** `DayCycleOrchestratorTest` has ~8 lines asserting `orch.tourPhase.value == GameTourPhase.*`. The property is gone — rewrite assertions to use the returned `OrchestratorResult` or side effects (vehicles created/parked). Do not delete the coverage, only the assertion mechanism.
+
+---
+
+### Step 2 — `[app]` SkipToMorning app-layer wiring
+
+Pure app-layer. No `domain` or `composeApp` changes needed.
+
+**Files changed:**
+- `app/…/game/AppControlState.kt` — add `val isSkippingToMorning: Boolean = false`
+- `app/…/game/PlayerActionReducer.kt` — `SkipToMorning -> state` (was `throw NotImplementedError`; action is flow-control only, no session mutation)
+- `app/…/game/GameViewModel.kt`:
+  - `dispatch()`: handle `SkipToMorning` before the action channel (like Pause/Resume) — guard `if (time.phase != NIGHT) return`; toggle `isSkippingToMorning`; update `_renderFrame`
+  - `onTick()`: after `_currentSession = session`, auto-clear: `if (isSkippingToMorning && session.time.phase != NIGHT) _appControl.update { it.copy(isSkippingToMorning = false) }`
+  - `toGameState()`: add `appControl.isSkippingToMorning && session.time.phase == NIGHT -> GamePhase.SkippingToMorning` before the `GameOver` branch
+
+**Tests written:**
+- `GameViewModelTest` — add: `SkipToMorning` toggles `Playing → SkippingToMorning → Playing`; `SkipToMorning` is a no-op when `phase != NIGHT`; `isSkippingToMorning` clears when `onTick` delivers an `EARLY_MORNING` session
+
+---
+
+### Step 3 — `[composeApp]` "Skip to Morning" HUD button
+
+Pure UI. Depends on Step 2 (`GamePhase.SkippingToMorning` properly emitted).
+
+**Files changed:**
+- `composeApp/…/hud/HUDLayer.kt` — add a private `SkipToMorningButton` composable; render it below `Clock` inside the existing `Column` when `time.phase == NIGHT`; two states: idle (`alpha 0.75f`, label `"Skip to Morning →"`) and active (`alpha 0.55f`, label `"Skipping…"`); dispatches `PlayerAction.SkipToMorning` on click
+
+**No automated tests** — attach a screenshot with the button visible at night and absent during daytime as the PR checklist item. Verify with `./gradlew :composeApp:run`.
