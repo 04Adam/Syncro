@@ -1,14 +1,27 @@
 package syncro.ui.hud
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import syncro.app.game.GamePhase
 import syncro.app.game.GameViewModel
+import syncro.domain.simulation.DayPhase
+import syncro.domain.simulation.PlayerAction
 
 @Composable
 fun HUDLayer (
@@ -29,10 +42,36 @@ fun HUDLayer (
                 .align(Alignment.TopStart)
                 .padding(horizontal = widthPadding, vertical = heightPadding),
         ) {
+            val renderFrame by viewModel.renderFrame.collectAsState()
+            val gameState = renderFrame.nextSnapshot
             Clock(
                 viewModel = viewModel,
                 modifier = Modifier.padding(vertical = heightPadding),
             )
+            if (gameState.time.phase == DayPhase.NIGHT) {
+                SkipToMorningButton(
+                    isActive = gameState.phase == GamePhase.SkippingToMorning,
+                    onClick = { viewModel.dispatch(PlayerAction.SkipToMorning) },
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun SkipToMorningButton(isActive: Boolean, onClick: () -> Unit) {
+    val alpha = if (isActive) 0.55f else 0.75f
+    val label = if (isActive) "Skipping…" else "Skip to Morning →"
+    MaterialTheme(typography = rememberHudTypography()) {
+        Text(
+            text = label,
+            color = HudPalette.DefaultFg,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier
+                .alpha(alpha)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
     }
 }
