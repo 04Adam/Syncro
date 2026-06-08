@@ -12,4 +12,7 @@ data class DepartureDecision(
     val destinationBuildingId: BuildingId,
     val destinationCellPos: CellPos,
     val route: List<EdgeId>,
+    // topology.perfectTravelTime(exitCellPos, destinationCellPos, route, config); carried into
+    // VehicleState.Moving.scheduledPerfectTravelTicks so the builder needn't recompute it.
+    val scheduledPerfectTravelTicks: Int,
 )

@@ -1193,6 +1193,7 @@ class VehicleMovementEngineTest {
             stationaryTicks = 0,
             remainingRoute = route,
             wholeRoute = route,
+            scheduledPerfectTravelTicks = 0,
         ),
     )
 
@@ -1212,6 +1213,7 @@ class VehicleMovementEngineTest {
             stationaryTicks = 0,
             remainingRoute = route,
             wholeRoute = route,
+            scheduledPerfectTravelTicks = 0,
         ),
     )
 
@@ -1307,6 +1309,172 @@ class VehicleMovementEngineTest {
             }
         }
         assertTrue(scenariosRun > 0, "No valid source/destination pairs found — check HardCodedCityGenerator entrances")
+    }
+
+    // ── §5 economy: reward on arrival, elapsedTicks accounting ─────────────────
+
+    /** Moving vehicle already parked on its destination entrance cell, with explicit travel times. */
+    private fun arrivedVehicle(id: String, entrance: CellPos, edgeId: EdgeId, perfect: Int, elapsed: Int) =
+        Vehicle(
+            id = VehicleId(id),
+            homeBuilding = BuildingId("home"),
+            currentDestination = entrance,
+            state = VehicleState.Moving(
+                position = entrance,
+                velocity = 1,
+                stationaryTicks = 0,
+                remainingRoute = listOf(edgeId),
+                wholeRoute = listOf(edgeId),
+                scheduledPerfectTravelTicks = perfect,
+                elapsedTicks = elapsed,
+            ),
+        )
+
+    // T-ECO-01: elapsed == perfect → efficiency 1.0 → full base reward.
+    @Test
+    fun economyFullRewardWhenElapsedEqualsPerfect() {
+        val config = BalanceConfig()
+        val edgeId = EdgeId("eco")
+        val entrance = CellPos(edgeId, 2)
+        val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 3, entranceCellIndex = 2, buildingId = BuildingId("dst"))
+        val logger = CapturingLogger()
+        val engine = VehicleMovementEngineImpl(config, logger)
+
+        val result = engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 10, elapsed = 10)), config), topology, Random(0))
+
+        val earned = logger.events.filterIsInstance<GameLogEvent.CurrencyEarned>().single()
+        assertEquals(config.baseTripReward, earned.amount, 1e-3f)
+        assertEquals(config.baseTripReward, earned.newTotal, 1e-3f)
+        assertEquals(config.baseTripReward, result.inventory.currency, 1e-3f)
+    }
+
+    // T-ECO-02: elapsed == 2× perfect → efficiency 0.5 → half base reward.
+    @Test
+    fun economyHalfRewardAtDoublePerfectTime() {
+        val config = BalanceConfig()
+        val edgeId = EdgeId("eco")
+        val entrance = CellPos(edgeId, 2)
+        val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 3, entranceCellIndex = 2, buildingId = BuildingId("dst"))
+        val logger = CapturingLogger()
+        val engine = VehicleMovementEngineImpl(config, logger)
+
+        engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 10, elapsed = 20)), config), topology, Random(0))
+
+        val earned = logger.events.filterIsInstance<GameLogEvent.CurrencyEarned>().single()
+        assertEquals(config.baseTripReward * 0.5f, earned.amount, 1e-3f)
+    }
+
+    // T-ECO-03: DestinationReached carries the Moving travel-time fields at arrival.
+    @Test
+    fun economyDestinationReachedCarriesTravelTimes() {
+        val config = BalanceConfig()
+        val edgeId = EdgeId("eco")
+        val entrance = CellPos(edgeId, 2)
+        val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 3, entranceCellIndex = 2, buildingId = BuildingId("dst"))
+        val logger = CapturingLogger()
+        val engine = VehicleMovementEngineImpl(config, logger)
+
+        engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 7, elapsed = 13)), config), topology, Random(0))
+
+        val reached = logger.events.filterIsInstance<GameLogEvent.DestinationReached>().single()
+        assertEquals(7, reached.perfectTravelTicks)
+        assertEquals(13, reached.elapsedTicks)
+    }
+
+    // T-ECO-04: elapsedTicks increments exactly once per NS tick.
+    @Test
+    fun economyElapsedTicksIncrementsOncePerTick() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val edgeId = EdgeId("long")
+        val topology = singleEdgeTopology(edgeId, cellCount = 120)
+        val engine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val vehicle = Vehicle(
+            id = VehicleId("v1"),
+            homeBuilding = BuildingId("home"),
+            currentDestination = CellPos(edgeId, 119),
+            state = VehicleState.Moving(
+                position = CellPos(edgeId, 0),
+                velocity = 1,
+                stationaryTicks = 0,
+                remainingRoute = listOf(edgeId),
+                wholeRoute = listOf(edgeId),
+                scheduledPerfectTravelTicks = 0,
+                elapsedTicks = 0,
+            ),
+        )
+
+        var state = sessionWith(listOf(vehicle), config)
+        val n = 5
+        repeat(n) { state = engine.tick(state, topology, Random(0)) }
+
+        val moving = state.vehicles.single().state as VehicleState.Moving
+        assertEquals(n, moving.elapsedTicks)
+    }
+
+    // T-ECO-05: scheduledPerfectTravelTicks is invariant across a trip (tick 1 == arrival).
+    @Test
+    fun economyScheduledPerfectTravelTicksIsInvariantAcrossTrip() {
+        val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
+        val edgeId = EdgeId("eco5")
+        val entrance = CellPos(edgeId, 10)
+        val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 11, entranceCellIndex = 10, buildingId = BuildingId("dst"))
+        val logger = CapturingLogger()
+        val engine = VehicleMovementEngineImpl(config, logger)
+        val vehicle = Vehicle(
+            id = VehicleId("v1"),
+            homeBuilding = BuildingId("home"),
+            currentDestination = entrance,
+            state = VehicleState.Moving(
+                position = CellPos(edgeId, 0),
+                velocity = 1,
+                stationaryTicks = 0,
+                remainingRoute = listOf(edgeId),
+                wholeRoute = listOf(edgeId),
+                scheduledPerfectTravelTicks = 42,
+                elapsedTicks = 0,
+            ),
+        )
+
+        var state = engine.tick(sessionWith(listOf(vehicle), config), topology, Random(0))
+        assertEquals(42, (state.vehicles.single().state as VehicleState.Moving).scheduledPerfectTravelTicks)
+
+        var ticks = 1
+        while (state.vehicles.single().state is VehicleState.Moving && ticks < 100) {
+            state = engine.tick(state, topology, Random(0))
+            ticks++
+        }
+        val reached = logger.events.filterIsInstance<GameLogEvent.DestinationReached>().single()
+        assertEquals(42, reached.perfectTravelTicks)
+    }
+
+    // T-ECO-08: two vehicles arriving in the same tick each earn, wallet accumulates both.
+    @Test
+    fun economyTwoArrivalsSameTickAccumulate() {
+        val config = BalanceConfig()
+        val edgeId = EdgeId("eco")
+        val e1 = CellPos(edgeId, 2)
+        val e2 = CellPos(edgeId, 4)
+        val topology = singleEdgeTopology(edgeId, cellCount = 5).copy(
+            entranceMap = mapOf(e1 to BuildingId("b1"), e2 to BuildingId("b2")),
+            buildingEntrancesMap = mapOf(BuildingId("b1") to listOf(e1), BuildingId("b2") to listOf(e2)),
+        )
+        val logger = CapturingLogger()
+        val engine = VehicleMovementEngineImpl(config, logger)
+        val vehicles = listOf(
+            arrivedVehicle("v1", e1, edgeId, perfect = 10, elapsed = 10),
+            arrivedVehicle("v2", e2, edgeId, perfect = 10, elapsed = 10),
+        )
+
+        val result = engine.tick(sessionWith(vehicles, config), topology, Random(0))
+
+        val earned = logger.events.filterIsInstance<GameLogEvent.CurrencyEarned>()
+        assertEquals(2, earned.size)
+        assertEquals(2f * config.baseTripReward, result.inventory.currency, 1e-3f)
+    }
+
+    private class CapturingLogger : GameLogger {
+        val events = mutableListOf<GameLogEvent>()
+        override fun log(event: GameLogEvent) { events.add(event) }
     }
 }
 

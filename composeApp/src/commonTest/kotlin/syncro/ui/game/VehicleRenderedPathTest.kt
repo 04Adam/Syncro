@@ -108,6 +108,7 @@ class VehicleRenderedPathTest {
                 position = CellPos(e1.id, 0),
                 remainingRoute = route,
                 wholeRoute = route,
+                scheduledPerfectTravelTicks = 0,
             ),
         )
 
@@ -172,6 +173,7 @@ class VehicleRenderedPathTest {
                 position = CellPos(edgeId, cell),
                 remainingRoute = remaining,
                 wholeRoute = whole,
+                scheduledPerfectTravelTicks = 0,
             ),
         )
 

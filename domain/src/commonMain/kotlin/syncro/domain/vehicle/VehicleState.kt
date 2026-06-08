@@ -20,5 +20,11 @@ sealed interface VehicleState {
         // Set once at schedule/reschedule time to the same reference as remainingRoute.
         // Never changes within a schedule lifetime — rendering caches are invalidated only when this reference changes.
         val wholeRoute: List<EdgeId>,
+        // Minimum possible trip time (TopologyGraph.perfectTravelTime); set once at departure,
+        // carried unchanged through applyMove. Drives the economy reward ratio (efficiency).
+        val scheduledPerfectTravelTicks: Int,
+        // Incremented every NS tick the vehicle remains Moving, regardless of whether it moved
+        // (congestion and signal waits count). Resets to 0 only on reschedule (new wholeRoute).
+        val elapsedTicks: Int = 0,
     ) : VehicleState
 }

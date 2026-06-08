@@ -12,7 +12,12 @@ import syncro.domain.city.CellPos
 import syncro.domain.city.EdgeId
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.city.VehicleId
+import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
+import syncro.domain.simulation.DayPhase
+import syncro.domain.simulation.GameLogEvent
+import syncro.domain.simulation.GameLogger
+import syncro.domain.simulation.GameTime
 import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.VehicleMovementEngineImpl
 import syncro.domain.traffic.PhaseSchedulerImpl
@@ -83,28 +88,118 @@ class SimulationEngineImplTest {
         assertEquals(state.time.tick, state.performanceHistory.last().time.tick)
     }
 
+    // ── §6: end-of-day force-park penalty ─────────────────────────────────────
+
+    // T-ECO-06: forceParkPenalty = 5f; 3 vehicles force-parked at midnight; wallet was 8f.
+    // The wallet floor is 0, so the 15f penalty is clamped to the 8f available.
+    @Test
+    fun forceParkPenaltyClampsAtWalletFloorAndEmitsEvent() = runTest {
+        val cfg = config.copy(forceParkPenalty = 5f)
+        val logger = CapLog()
+        val state = nearMidnightSession(cfg, movingVehicleCount = 3, currency = 8f)
+        val engine = buildEngine(this, cfg, logger, clockStart = state.time)
+
+        val result = engine.tick(state)
+
+        assertEquals(0f, result.inventory.currency, "wallet floors at 0")
+        val event = logger.events.filterIsInstance<GameLogEvent.ForceParkPenaltyApplied>().single()
+        assertEquals(3, event.vehicleCount)
+        assertEquals(15f, event.totalPenalty)
+        assertEquals(8f, event.actualDeducted)
+        assertEquals(0f, event.newTotal)
+    }
+
+    // T-ECO-07: forceParkPenalty = 0f → no event emitted, wallet unchanged.
+    @Test
+    fun forceParkPenaltyZeroEmitsNoEvent() = runTest {
+        val cfg = config.copy(forceParkPenalty = 0f)
+        val logger = CapLog()
+        val state = nearMidnightSession(cfg, movingVehicleCount = 3, currency = 8f)
+        val engine = buildEngine(this, cfg, logger, clockStart = state.time)
+
+        val result = engine.tick(state)
+
+        assertEquals(8f, result.inventory.currency, "wallet unchanged at zero penalty")
+        assertTrue(
+            logger.events.none { it is GameLogEvent.ForceParkPenaltyApplied },
+            "no ForceParkPenaltyApplied event at forceParkPenalty = 0f",
+        )
+    }
+
+    /**
+     * Session positioned one tick before the day wrap (tick = ticksPerInGameDay − 1). The next
+     * clock tick wraps to hour 0 (NIGHT), triggering the orchestrator's midnight force-park of all
+     * Moving vehicles.
+     */
+    private fun nearMidnightSession(
+        cfg: BalanceConfig,
+        movingVehicleCount: Int,
+        currency: Float,
+    ): SessionState {
+        val base = initialSessionState(cityGenerator, cfg)
+        val edgeId = base.city.topology.edges.keys.first()
+        val moving = (0 until movingVehicleCount).map { idx ->
+            Vehicle(
+                id = VehicleId("mv$idx"),
+                homeBuilding = BuildingId("home"),
+                currentDestination = CellPos(edgeId, 0),
+                state = VehicleState.Moving(
+                    position = CellPos(edgeId, idx),
+                    velocity = 1,
+                    stationaryTicks = 0,
+                    remainingRoute = listOf(edgeId),
+                    wholeRoute = listOf(edgeId),
+                    scheduledPerfectTravelTicks = 0,
+                ),
+            )
+        }
+        val lastTick = cfg.ticksPerInGameDay - 1
+        return base.copy(
+            time = GameTime(
+                day = 1,
+                tick = lastTick,
+                hourOfDay = lastTick.toFloat() / cfg.ticksPerInGameDay * 24f,
+                phase = DayPhase.LATE_EVENING,
+            ),
+            vehicles = moving,
+            inventory = base.inventory.copy(currency = currency),
+        )
+    }
+
+    private class CapLog : GameLogger {
+        val events = mutableListOf<GameLogEvent>()
+        override fun log(event: GameLogEvent) { events.add(event) }
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private fun buildEngine(scope: TestScope): SimulationEngineImpl {
-        val session = initialSessionState(cityGenerator, config)
+    private fun buildEngine(
+        scope: TestScope,
+        cfg: BalanceConfig = config,
+        logger: GameLogger = NoOpGameLogger,
+        clockStart: GameTime? = null,
+    ): SimulationEngineImpl {
+        val session = initialSessionState(cityGenerator, cfg)
         return SimulationEngineImpl(
-            clock = RealGameClock(session.time, config),
+            clock = RealGameClock(clockStart ?: session.time, cfg),
             orchestrator = DayCycleOrchestrator(
                 cityGenerator = cityGenerator,
                 logger = NoOpGameLogger,
                 scope = scope,
-                config = config,
+                config = cfg,
             ),
-            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
+            movementEngine = VehicleMovementEngineImpl(cfg, NoOpGameLogger),
             topology = session.city.topology,
             random = Random(0),
             departureScheduler = VehicleDepartureScheduler(
                 destinationSelector = VehicleDestinationSelector(NoOpGameLogger, Random(0)),
                 logger = NoOpGameLogger,
                 random = Random(0),
+                config = cfg,
             ),
             splitProvider = SplitProviderImpl(),
-            phaseScheduler = PhaseSchedulerImpl(config),
+            phaseScheduler = PhaseSchedulerImpl(cfg),
+            logger = logger,
         )
     }
 
@@ -122,6 +217,7 @@ class SimulationEngineImplTest {
                     stationaryTicks = stationaryFn(idx),
                     remainingRoute = route,
                     wholeRoute = route,
+                    scheduledPerfectTravelTicks = 0,
                 ),
             )
         }

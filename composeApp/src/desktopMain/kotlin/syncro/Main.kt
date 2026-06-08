@@ -48,9 +48,11 @@ fun main() {
             destinationSelector = VehicleDestinationSelector(StderrGameLogger, random),
             logger = StderrGameLogger,
             random = random,
+            config = config,
         ),
         splitProvider = SplitProviderImpl(),
         phaseScheduler = PhaseSchedulerImpl(config),
+        logger = StderrGameLogger,
     )
     val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope)
     val gameLoop = GameLoop(engine = engine, viewModel = viewModel)
