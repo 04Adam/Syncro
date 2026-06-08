@@ -34,6 +34,10 @@ class DayCycleOrchestrator(
     private var pendingMorningVehicles: List<Vehicle> =
         createVehicles(config.vehicleCountBase.roundToInt(), currentCity)
 
+    init {
+        logger.log(GameLogEvent.VehiclesCreated(pendingMorningVehicles.size, currentDay))
+    }
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     fun onTick(time: GameTime, vehicles: List<Vehicle>): OrchestratorResult {
@@ -83,6 +87,7 @@ class DayCycleOrchestrator(
         val count = ((config.vehicleCountBase + config.vehicleCountGrowthPerDay * currentDay) * rngFactor)
             .roundToInt()
         pendingMorningVehicles = createVehicles(count, currentCity)
+        logger.log(GameLogEvent.VehiclesCreated(pendingMorningVehicles.size, currentDay))
 
         currentPhase = DayPhase.EARLY_MORNING
         return true

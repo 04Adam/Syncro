@@ -322,6 +322,30 @@ class DayCycleOrchestratorTest {
     }
 
     @Test
+    fun `VehiclesCreated is logged at Day 1 init and after endNight`() = runTest {
+        val log = CapturingLogger()
+        val orch = DayCycleOrchestrator(
+            cityGenerator = HardCodedCityGenerator(),
+            logger = log,
+            scope = this,
+            config = config,
+        )
+        val day1Event = log.events.filterIsInstance<GameLogEvent.VehiclesCreated>().single()
+        assertEquals(config.vehicleCountBase.roundToInt(), day1Event.count)
+        assertEquals(1, day1Event.day)
+
+        log.events.clear()
+        orch.onTick(timeAt(6), emptyList())   // drain Day 1
+        orch.onTick(timeAt(21), emptyList())
+        orch.onTick(timeAt(0), emptyList())   // midnight
+        orch.endNight()
+
+        val day2Event = log.events.filterIsInstance<GameLogEvent.VehiclesCreated>().single()
+        assertEquals(2, day2Event.day)
+        assertTrue(day2Event.count > 0)
+    }
+
+    @Test
     fun `no Residential buildings logs NoResidentialBuildingsWarning and creates zero vehicles`() = runTest {
         val log = CapturingLogger()
         val orch = DayCycleOrchestrator(

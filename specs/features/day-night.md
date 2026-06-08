@@ -237,6 +237,38 @@ Pure app-layer. No `domain` or `composeApp` changes needed.
 
 ---
 
+### Step 4 — `[domain + app + composeApp]` Log vehicle fleet creation
+
+**Constitution Check**: touches 3 modules. Justified because `StderrGameLogger.log()` uses an exhaustive `when` expression — adding a new `GameLogEvent` sealed variant without handling it is a compile error in `composeApp`. All three changes are trivial and tightly coupled; splitting would leave the build broken between steps.
+
+**New event** (in `domain/…/simulation/GameLogEvent.kt`):
+
+```kotlin
+data class VehiclesCreated(val count: Int, val day: Int) : GameLogEvent()
+```
+
+**Firing** (in `app/…/game/DayCycleOrchestrator.kt`):
+
+Fire after `createVehicles()` returns in both the constructor init block and `endNight()`:
+
+```kotlin
+pendingMorningVehicles = createVehicles(count, currentCity)
+logger.log(GameLogEvent.VehiclesCreated(pendingMorningVehicles.size, currentDay))
+```
+
+Logging the actual list size (not the requested `count`) correctly reflects 0 when the city has no dealerships.
+
+**Handler** (in `composeApp/…/StderrGameLogger.kt`):
+
+```kotlin
+is GameLogEvent.VehiclesCreated ->
+    "${BOLD}FLEET ▲$RST  ${DIM}day ${event.day}$RST  ${GREEN}+${event.count} vehicles$RST"
+```
+
+**Tests:** Add to `DayCycleOrchestratorTest` — a `CapturingLogger` verifies `VehiclesCreated(count=vehicleCountBase.roundToInt(), day=1)` is emitted at Day 1 init, and a second assertion checks it fires again with the correct count after `endNight()`.
+
+---
+
 ### Step 3 — `[composeApp]` "Skip to Morning" HUD button
 
 Pure UI. Depends on Step 2 (`GamePhase.SkippingToMorning` properly emitted).
