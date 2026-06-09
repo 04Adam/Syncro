@@ -17,7 +17,6 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -40,8 +39,7 @@ private const val POPUP_DURATION_MS = 1000L
 private const val POPUP_DELAY_MS = 150L
 // How far (screen-space dp) the label drifts upward over its lifetime.
 private const val POPUP_RISE_DP = 42f
-// Positive money green, with a dark halo so it stays legible over any building/road colour.
-private val MoneyPositive = Color(0xFF2E9E44)
+// Dark halo so the green label stays legible over any building/road colour.
 private val MONEY_HALO = Shadow(color = HudPalette.TextHalo, offset = Offset.Zero, blurRadius = 5f)
 
 // One live floating label. `anchorWorld` is the world-space point (tile units × tileSizePx) the
@@ -123,7 +121,7 @@ fun MoneyPopupLayer(
                 MaterialTheme(typography = rememberHudTypography()) {
                     Text(
                         text = "+§${popup.amount.roundToInt().coerceAtLeast(1)}",
-                        color = MoneyPositive,
+                        color = HudPalette.MoneyGreen,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelLarge.copy(shadow = MONEY_HALO),
                         modifier = Modifier

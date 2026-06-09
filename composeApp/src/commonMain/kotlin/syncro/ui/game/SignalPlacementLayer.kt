@@ -16,6 +16,7 @@ import syncro.domain.city.IntersectionId
 import syncro.domain.city.TilePos
 import syncro.domain.city.isControllableIntersection
 import syncro.domain.simulation.BalanceConfig
+import syncro.domain.simulation.DayPhase
 import syncro.domain.traffic.SignalTier
 import syncro.domain.traffic.SignalTierType
 
@@ -46,17 +47,27 @@ internal fun signalTierCost(target: SignalTierType, config: BalanceConfig): Int 
     SignalTierType.CAMERA -> config.costTrafficCamera
 }
 
-// True when an intersection should show its evolution marker: a controllable X/T intersection that
-// still has a higher tier to reach (roundabouts and dead-ends are never controllable).
+// The tier an intersection currently is — what its marker glyph depicts.
+internal fun currentTierType(tier: SignalTier): SignalTierType = when (tier) {
+    is SignalTier.ManualControl -> SignalTierType.MANUAL
+    is SignalTier.FixedTime -> SignalTierType.FIXED_TIME
+    SignalTier.InductiveLoop -> SignalTierType.INDUCTIVE_LOOP
+    SignalTier.TrafficCamera -> SignalTierType.CAMERA
+}
+
+// True when an intersection should show its tier marker: any controllable X/T intersection
+// (roundabouts and dead-ends are never controllable). The marker depicts the current tier, so it
+// shows at every tier including the top one — it just stops being holdable there.
 internal fun showsSignalPlus(id: IntersectionId, snapshot: GameState): Boolean {
-    val tier = snapshot.intersectionControl[id]?.signalTier ?: return false
-    if (nextSignalTier(tier) == null) return false
+    if (snapshot.intersectionControl[id] == null) return false
     return snapshot.city.tiles[id.tilePos]?.isControllableIntersection() == true
 }
 
-// True when the player can afford the next tier — only then is the marker holdable (otherwise it is
-// drawn greyed and ignores presses).
+// True when an intersection can actually be upgraded right now: signals are only placed during the
+// night upgrade window, and only when the next tier is affordable. Otherwise the marker is drawn
+// greyed and ignores presses (greyed all through the day, and at night until the player can pay).
 internal fun signalPlusEnabled(id: IntersectionId, snapshot: GameState): Boolean {
+    if (snapshot.time.phase != DayPhase.NIGHT) return false
     val tier = snapshot.intersectionControl[id]?.signalTier ?: return false
     val next = nextSignalTier(tier) ?: return false
     return snapshot.inventory.currency >= signalTierCost(next, snapshot.config)
@@ -75,10 +86,11 @@ internal fun signalMarkerAt(snapshot: GameState, world: Offset, tileSizePx: Floa
     }
 }
 
-// Purely visual layer: draws an evolution marker beside every controllable intersection that can
-// still be upgraded. The disc shows the next tier's glyph, greyed when unaffordable, and fills as it
-// is held. All input (the hold-to-upgrade gesture) lives in GameScreen; this layer only reads the
-// press state it is given. Sits above the vehicle layer so the affordance is never hidden.
+// Purely visual layer: draws a tier marker beside every controllable intersection. The disc shows the
+// glyph of the intersection's current tier (manual / clock / loop / camera), greyed when it cannot be
+// upgraded now, and fills as it is held. All input (the hold-to-upgrade gesture) lives in GameScreen;
+// this layer only reads the press state it is given. Sits above the vehicle layer so it is never
+// hidden.
 @Composable
 fun SignalPlacementLayer(
     viewModel: GameViewModel,
@@ -101,11 +113,10 @@ fun SignalPlacementLayer(
             val discRadius = SIGNAL_PLUS_RADIUS_TILES * tileSizePx
             for ((id, control) in snapshot.intersectionControl) {
                 if (!showsSignalPlus(id, snapshot)) continue
-                val next = nextSignalTier(control.signalTier) ?: continue
                 drawTierMarker(
                     center = signalPlusMarkerCenter(id.tilePos, tileSizePx),
                     discRadius = discRadius,
-                    tier = next,
+                    tier = currentTierType(control.signalTier),
                     progress = if (id == heldMarker) holdProgress else 0f,
                     enabled = signalPlusEnabled(id, snapshot),
                 )

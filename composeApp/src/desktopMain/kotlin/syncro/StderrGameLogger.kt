@@ -39,6 +39,9 @@ object StderrGameLogger : GameLogger {
             is GameLogEvent.CurrencyEarned ->
                 "${YELLOW}${BOLD}EARN  $RST  ${vehicle(event.vehicleId)}  $YELLOW+${fmt1(event.amount)}$RST  ${DIM}total=${fmt1(event.newTotal)}$RST"
 
+            is GameLogEvent.CurrencySpent ->
+                "${RED}${BOLD}SPEND $RST  ${DIM}${event.reason}$RST  $RED−${event.amount}$RST  ${DIM}total=${fmt1(event.newTotal)}$RST"
+
             is GameLogEvent.ForceParkPenaltyApplied ->
                 "${RED}${BOLD}PENALT$RST  ${event.vehicleCount}× force-parked  $RED−${fmt1(event.actualDeducted)}$RST  ${DIM}total=${fmt1(event.newTotal)}$RST"
 

@@ -16,6 +16,7 @@ import syncro.domain.city.isControllableIntersection
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.DayPhase
+import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameTime
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
@@ -30,7 +31,7 @@ class GameViewModel(
     private val cityGenerator: CityGenerator,
     initialSession: SessionState,
     private val scope: CoroutineScope,
-    feedbackLogger: FeedbackGameLogger? = null,
+    private val feedbackLogger: FeedbackGameLogger? = null,
 ) {
     // Shared epoch for interpolation: GameLoop records lastTickNs relative to this mark,
     // and GameScreen computes frameNs against the same mark so their difference is always
@@ -80,7 +81,21 @@ class GameViewModel(
         // Feedback is emitted here (and only here): the GameLoop applies the same action to its
         // authoritative session but ignores feedback, so each action yields exactly one event.
         val outcome = applyPlayerAction(action, _currentSession)
-        outcome.feedback?.let { _feedback.tryEmit(it) }
+        outcome.feedback?.let { feedback ->
+            _feedback.tryEmit(feedback)
+            // Mirror a successful purchase onto the diagnostic log, symmetric to the domain's
+            // CurrencyEarned for trip rewards. The wallet floor is 0, so state.inventory.currency
+            // is the authoritative post-deduction total.
+            if (feedback is UserFeedback.UpgradePurchased) {
+                feedbackLogger?.log(
+                    GameLogEvent.CurrencySpent(
+                        reason = feedback.upgradeName,
+                        amount = feedback.cost,
+                        newTotal = outcome.state.inventory.currency,
+                    )
+                )
+            }
+        }
         val updated = outcome.state
         if (updated !== _currentSession) {
             _currentSession = updated

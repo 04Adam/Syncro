@@ -50,23 +50,33 @@ table:
 
 Costs: `costFixedTimeSignal` / `costInductiveLoop` / `costTrafficCamera`.
 
+**Spend logging**: a successful purchase is mirrored onto the diagnostic log, symmetric to the
+domain's `CurrencyEarned` for trip rewards. New domain event `GameLogEvent.CurrencySpent(reason:
+String, amount: Int, newTotal: Float)`. The reducer stays pure (no logger), so `GameViewModel.dispatch()`
+emits it via its `feedbackLogger` whenever the outcome carries an `UpgradePurchased` feedback (reason
+= `upgradeName`, newTotal = post-deduction `inventory.currency`). `StderrGameLogger` renders it as a
+red `SPEND` line. Adding the variant forces the new branch via the logger's exhaustive `when`.
+
 ---
 
-## § 2 — Evolution marker (`composeApp`)
+## § 2 — Tier marker (`composeApp`)
 
 `SignalPlacementLayer` draws a disc at the top-right corner of every **controllable** (X/T)
-intersection that still has a higher tier to reach (i.e. tier `< CAMERA`). The disc shows the glyph
-of the **next** tier the player would build — the clock / inductive-loop / camera icons translated
-from the SignalTiers SVG set (`SignalTierIcons.kt`, `drawTierMarker`). So the ladder reads
-Manual → (clock) → (loop) → (camera), and the marker disappears once a `TrafficCamera` is reached.
+intersection. The disc shows the glyph of the intersection's **current** tier — what it *is*, not
+what it could become: the tap (ManualControl) / clock (FixedTime) / inductive-loop / camera icons
+translated from the SignalTiers SVG set (`SignalTierIcons.kt`, `drawTierMarker`). The marker is
+present at every tier, including `TrafficCamera`; there it simply stops being holdable. (No rim — an
+earlier red border was removed.)
 
 The marker is **hold-to-upgrade**, not tap:
 - Pressing an affordable marker starts a fill animation (`HOLD_TO_UPGRADE_MS`, bottom-up liquid
   sweep). Holding until the fill completes → `dispatch(UpgradeSignalTier(id, nextTier))`, which the
   reducer charges and validates. Releasing early — or dragging past touch slop — cancels with no
   charge.
-- A marker whose next tier costs more than `inventory.currency` is drawn **greyed and ignores
-  presses** (`signalPlusEnabled()` is false); the press falls through to the city canvas.
+- Upgrading is a **night-only** activity: a marker is holdable only while `time.phase == NIGHT`
+  **and** its next tier is affordable. At any other time — all through the day, or at night before
+  the player can pay — it is drawn **greyed and ignores presses** (`signalPlusEnabled()` is false) and
+  the press falls through to the city canvas. The marker stays visible (just greyed) during the day.
 
 `SignalPlacementLayer` is **purely visual** (no `pointerInput`): it renders the markers from the
 snapshot plus the `heldMarker` / `holdProgress` it is handed. All gesture handling stays in
@@ -85,6 +95,15 @@ intersection's phase. The down is left unconsumed in the tap path so the separat
 
 `nextSignalTier()` mirrors the reducer's private ladder so the UI knows the target tier and cost.
 Roundabouts/dead-ends never show a marker (`isControllableIntersection()` is false).
+
+---
+
+## § 3 — Wallet HUD
+
+The wallet balance moves to the **top-right** (`Alignment.TopEnd`); the clock and the night-only
+skip control stay top-left. The balance (`§` + figure) is rendered in `HudPalette.MoneyGreen` — the
+same green as the `+§reward` trip popups, now a shared palette token referenced by both `Wallet` and
+`MoneyPopupLayer` instead of a layer-private colour.
 
 ---
 

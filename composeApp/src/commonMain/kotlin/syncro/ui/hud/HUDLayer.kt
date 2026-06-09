@@ -39,20 +39,17 @@ fun HUDLayer (
         val widthPadding = minOf(maxWidth * paddingMultiplier, 12.dp)
         val heightPadding = minOf(maxHeight * paddingMultiplier, 12.dp)
 
-        // Clock — top-left.
+        val renderFrame by viewModel.renderFrame.collectAsState()
+        val gameState = renderFrame.nextSnapshot
+
+        // Clock (and the night-only skip control) — top-left.
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = widthPadding, top = heightPadding),
         ) {
-            val renderFrame by viewModel.renderFrame.collectAsState()
-            val gameState = renderFrame.nextSnapshot
             Clock(
                 viewModel = viewModel,
-            )
-            Wallet(
-                viewModel = viewModel,
-                modifier = Modifier.padding(vertical = heightPadding),
             )
             if (gameState.time.phase == DayPhase.NIGHT) {
                 SkipToMorningButton(
@@ -60,6 +57,17 @@ fun HUDLayer (
                     onClick = { viewModel.dispatch(PlayerAction.SkipToMorning) },
                 )
             }
+        }
+
+        // Wallet balance — top-right.
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = widthPadding, top = heightPadding),
+        ) {
+            Wallet(
+                viewModel = viewModel,
+            )
         }
 
         // Statistics graph — bottom-left, behind a minimal toggle so the default

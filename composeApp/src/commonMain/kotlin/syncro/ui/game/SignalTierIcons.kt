@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -64,11 +65,33 @@ private class TierGlyph(
         }
         ds.drawPath(path, color, style = Stroke(w * s, cap = StrokeCap.Round))
     }
+
+    // The closed fingertip-capsule outline of the ManualControl "tap" glyph (rounded top, straight
+    // sides, rounded bottom), traced in icon space from the SVG path.
+    fun fingerOutline(w: Float) {
+        val path = Path().apply {
+            val start = p(25f, 14f)
+            moveTo(start.x, start.y)
+            quad(25f, 7f, 32f, 7f)    // rounded top-left → tip
+            quad(39f, 7f, 39f, 14f)   // tip → top-right
+            p(39f, 37f).let { lineTo(it.x, it.y) } // straight right side
+            quad(39f, 44f, 32f, 44f)  // rounded bottom-right → base
+            quad(25f, 44f, 25f, 37f)  // base → bottom-left
+            close()                   // straight left side back to start
+        }
+        ds.drawPath(path, color, style = Stroke(w * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+
+    private fun Path.quad(cx: Float, cy: Float, x: Float, y: Float) {
+        val c = p(cx, cy)
+        val e = p(x, y)
+        quadraticTo(c.x, c.y, e.x, e.y)
+    }
 }
 
-// Draws a signal-tier evolution marker: the dark disc, an optional bottom-up "filling" sweep that
-// tracks a hold gesture's progress, and the next tier's glyph on top. `enabled` greys the disc when
-// the next tier is unaffordable.
+// Draws a signal-tier marker: the dark disc, an optional bottom-up "filling" sweep that tracks a
+// hold gesture's progress, and the glyph of the intersection's *current* tier on top. `enabled` greys
+// the disc when it cannot be upgraded right now.
 internal fun DrawScope.drawTierMarker(
     center: Offset,
     discRadius: Float,
@@ -96,11 +119,19 @@ internal fun DrawScope.drawTierMarker(
 
     val g = TierGlyph(this, center, discRadius / 32f, fg)
     when (tier) {
+        SignalTierType.MANUAL -> g.drawTap()
         SignalTierType.FIXED_TIME -> g.drawClock()
         SignalTierType.INDUCTIVE_LOOP -> g.drawLoop()
         SignalTierType.CAMERA -> g.drawCamera()
-        SignalTierType.MANUAL -> Unit // never a next-tier target
     }
+}
+
+private fun TierGlyph.drawTap() {
+    fingerOutline(2.5f)                      // tapping fingertip
+    line(26f, 27f, 38f, 27f, 1.5f)           // knuckle crease
+    dot(32f, 52f, 2.5f)                      // contact point
+    arc(24f, 52f, 32f, 58f, 40f, 52f, 2f)    // tap ripple
+    arc(18f, 50f, 32f, 61f, 46f, 50f, 1.5f)  // tap ripple
 }
 
 private fun TierGlyph.drawClock() {

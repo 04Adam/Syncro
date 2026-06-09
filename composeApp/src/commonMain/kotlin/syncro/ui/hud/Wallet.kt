@@ -48,13 +48,13 @@ fun Wallet(currency: Float, modifier: Modifier = Modifier) {
         ) {
             Text(
                 text = "§",
-                color = HudPalette.AccentFg,
+                color = HudPalette.MoneyGreen,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelLarge.copy(shadow = WALLET_HALO),
             )
             Text(
                 text = formatCurrency(currency),
-                color = HudPalette.DefaultFg,
+                color = HudPalette.MoneyGreen,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelLarge.copy(shadow = WALLET_HALO),
                 modifier = Modifier.padding(start = 6.dp),
