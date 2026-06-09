@@ -37,19 +37,18 @@ fun HUDLayer (
     BoxWithConstraints( modifier = modifier ) {
         val paddingMultiplier = 0.02f
         val widthPadding = minOf(maxWidth * paddingMultiplier, 12.dp)
-        val heightPadding = minOf(maxHeight * paddingMultiplier, 6.dp)
+        val heightPadding = minOf(maxHeight * paddingMultiplier, 12.dp)
 
         // Clock — top-left.
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(horizontal = widthPadding, vertical = heightPadding),
+                .padding(start = widthPadding, top = heightPadding),
         ) {
             val renderFrame by viewModel.renderFrame.collectAsState()
             val gameState = renderFrame.nextSnapshot
             Clock(
                 viewModel = viewModel,
-                modifier = Modifier.padding(vertical = heightPadding),
             )
             if (gameState.time.phase == DayPhase.NIGHT) {
                 SkipToMorningButton(
@@ -65,7 +64,7 @@ fun HUDLayer (
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(horizontal = widthPadding, vertical = heightPadding),
+                .padding(start = widthPadding, bottom = heightPadding),
             horizontalAlignment = Alignment.Start,
         ) {
             if (showStats) {
