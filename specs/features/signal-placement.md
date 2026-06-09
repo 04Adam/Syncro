@@ -3,8 +3,10 @@
 **Branch**: `feat/signal-placement`
 **Created**: 2026-06-09
 **Status**: In progress
-**Scope**: `app/` (`PlayerActionReducer`, `GameViewModel`, `GameLoop`) + `composeApp/` (placement
-affordance + tap handling). No `domain/` changes — the signal-cycling machinery already exists.
+**Scope**: `domain/` (`VehicleMovementEngine`, `SimulationEngine`) + `app/` (`PlayerActionReducer`,
+`GameViewModel`, `GameLoop`) + `composeApp/` (placement affordance + tap handling).
+
+> Scope expanded from original: `domain/` changes are required by the architectural fix in § 0.
 
 > Builds on `feat/basic-economy` (income via `baseTripReward`), so paid upgrades are actually
 > affordable. Merge order: economy first, then this branch.
@@ -31,6 +33,132 @@ defaults.
 
 ---
 
+## § 0 — Architectural fix: trip-arrival feedback (FeedbackGameLogger removal)
+
+### Flaw
+
+`FeedbackGameLogger` is an `app`-layer decorator of the `domain` `GameLogger` interface. It
+intercepts `GameLogEvent.DestinationReached` and `GameLogEvent.CurrencyEarned` emitted by
+`VehicleMovementEngineImpl.parkArrivals()` and pairs them into `UserFeedback.TripReward`, which it
+pushes to a mutable `sink` lambda wired by `GameViewModel`.
+
+This is an architectural violation on two counts:
+
+1. **GameLogger is diagnostic-only**. The project invariant is that no game logic may depend on
+   `VehicleMovementEngineImpl` emitting correct `GameLogEvent`s in the right order. Using the
+   logger as a feedback side-channel breaks that invariant silently — no type enforces it.
+2. **Race condition in `pendingBuilding`**. `FeedbackGameLogger` maps `VehicleId → BuildingId`
+   across two separate `log()` calls. Nothing guarantees that the `CurrencyEarned` event paired
+   with a given `pendingBuilding` entry belongs to that vehicle's arrival rather than an unrelated
+   subsequent event. In the current sequential loop the pairing happens to hold, but any future
+   batching or reordering of log calls silently produces wrong popups or drops rewards.
+
+### Solution: richer result types (Option 1)
+
+`parkArrivals` already computes every arrival. The fix is to surface what it computed through the
+return chain rather than leaking it through a diagnostic side-channel.
+
+**New domain types** (added to `domain/src/commonMain/kotlin/syncro/domain/simulation/`):
+
+```kotlin
+data class TripArrival(val vehicleId: VehicleId, val buildingId: BuildingId, val reward: Float)
+
+data class VehicleMovementResult(val state: SessionState, val arrivals: List<TripArrival>)
+
+data class SimulationResult(val state: SessionState, val arrivals: List<TripArrival>)
+```
+
+**Interface changes**:
+
+- `VehicleMovementEngine.tick(…): SessionState` → returns `VehicleMovementResult`
+- `SimulationEngine.tick(current: SessionState): SessionState` → returns `SimulationResult`
+
+`SimulationResult.arrivals` is the pass-through of `VehicleMovementResult.arrivals`; future
+simulation events that need to surface feedback can be appended here.
+
+**`VehicleMovementEngineImpl`**: `parkArrivals()` accumulates `TripArrival` objects and returns
+them alongside the updated `SessionState`; `tick()` wraps both in `VehicleMovementResult`. The
+`GameLogger` constructor parameter is removed — the impl becomes side-effect free. The two
+`logger.log()` calls in `parkArrivals` (`DestinationReached`, `CurrencyEarned`) move to
+`SimulationEngineImpl`, which already holds a `GameLogger` and can log them diagnostically after
+receiving the `VehicleMovementResult`.
+
+**`SimulationEngineImpl`**: receives `VehicleMovementResult` from `movementEngine.tick()`, logs
+arrivals diagnostically, and returns `SimulationResult(state, arrivals)` from its own `tick()`.
+
+**`GameLoop`**: after `val result = engine.tick(session)`, maps each `TripArrival` to
+`UserFeedback.TripReward(it.buildingId, it.reward)` and emits via a new
+`GameViewModel.emitFeedback(f: UserFeedback)` method before calling `onTick()`.
+
+**`GameViewModel`**: add `fun emitFeedback(f: UserFeedback) { _feedback.tryEmit(f) }`. Remove the
+`feedbackLogger: FeedbackGameLogger?` constructor parameter and the `init { feedbackLogger?.sink =
+… }` block. For spend logging, replace `feedbackLogger` with a plain injected `GameLogger` used
+only in `dispatch()` when the outcome carries `UpgradePurchased`.
+
+**Delete** `FeedbackGameLogger.kt` entirely.
+
+### Implementation plan
+
+Ordered — each step must compile and not break existing tests before moving to the next.
+
+1. **Add domain types** — `TripArrival`, `VehicleMovementResult`, `SimulationResult` to
+   `domain/.../simulation/`. No interface changes yet; just data classes.
+
+2. **Change `VehicleMovementEngine.tick()`** signature to return `VehicleMovementResult`. Update
+   `VehicleMovementEngineImpl`:
+   - `parkArrivals()` accumulates `TripArrival` list; returns `Pair<SessionState, List<TripArrival>>`
+     internally.
+   - `tick()` wraps in `VehicleMovementResult` and removes `GameLogger` constructor arg.
+   - Update `VehicleMovementEngineTest` — all call sites now unwrap `.state` or pattern-match
+     `VehicleMovementResult`.
+
+3. **Change `SimulationEngine.tick()`** signature to return `SimulationResult`. Update
+   `SimulationEngineImpl.tick()`:
+   - Receives `VehicleMovementResult`; logs arrivals diagnostically (`DestinationReached` +
+     `CurrencyEarned` via existing `logger`).
+   - Returns `SimulationResult(state, arrivals)`.
+   - Update `SimulationEngineImplTest` and any `SimulationEngine` stub/fake that exists.
+
+4. **Update `GameLoop`** — unwrap `SimulationResult`; emit per-arrival feedback before `onTick()`:
+   ```kotlin
+   val result = engine.tick(session)
+   session = result.state
+   result.arrivals.forEach { viewModel.emitFeedback(UserFeedback.TripReward(it.buildingId, it.reward)) }
+   viewModel.onTick(session, currentTickNs, tickIntervalNs)
+   ```
+
+5. **Update `GameViewModel`**:
+   - Add `fun emitFeedback(f: UserFeedback) { _feedback.tryEmit(f) }`.
+   - Replace `feedbackLogger: FeedbackGameLogger?` with `private val logger: GameLogger` (plain,
+     injected for spend diagnostics only).
+   - Remove `init { feedbackLogger?.sink = … }` block.
+   - In `dispatch()`, replace `feedbackLogger?.log(CurrencySpent(…))` with `logger.log(CurrencySpent(…))`.
+
+6. **Delete `FeedbackGameLogger.kt`**. Update composition roots (`Main.kt`, `MainActivity.kt`) —
+   remove `FeedbackGameLogger` construction; pass `StderrGameLogger` directly to `GameViewModel`
+   as the plain `GameLogger`.
+
+7. **Update `GameViewModelTest`** and any test that constructed `FeedbackGameLogger` or relied on
+   its `sink` mechanism.
+
+### Additional test specifications
+
+`domain/.../simulation/VehicleMovementEngineTest`:
+- Tick with one arriving vehicle → `result.arrivals` contains exactly one `TripArrival` with
+  correct `buildingId` and `reward` proportional to `baseTripReward * efficiency`.
+- Tick with no arrivals → `result.arrivals` is empty.
+- Tick where two vehicles arrive simultaneously → both appear in `result.arrivals`.
+
+`app/.../game/SimulationEngineImplTest`:
+- `tick()` result carries `arrivals` from the movement engine pass-through.
+
+`app/.../game/GameViewModelTest`:
+- After `GameLoop` emits a `TripArrival`, the `feedback` flow carries the corresponding
+  `UserFeedback.TripReward` (use a fake `SimulationEngine` that returns a non-empty `arrivals`
+  list).
+
+---
+
 ## § 1 — `PlayerActionReducer.UpgradeSignalTier`
 
 `applyPlayerAction` now returns `ActionOutcome(state, feedback)` instead of bare `SessionState`, so
@@ -53,8 +181,9 @@ Costs: `costFixedTimeSignal` / `costInductiveLoop` / `costTrafficCamera`.
 **Spend logging**: a successful purchase is mirrored onto the diagnostic log, symmetric to the
 domain's `CurrencyEarned` for trip rewards. New domain event `GameLogEvent.CurrencySpent(reason:
 String, amount: Int, newTotal: Float)`. The reducer stays pure (no logger), so `GameViewModel.dispatch()`
-emits it via its `feedbackLogger` whenever the outcome carries an `UpgradePurchased` feedback (reason
-= `upgradeName`, newTotal = post-deduction `inventory.currency`). `StderrGameLogger` renders it as a
+emits it via its injected plain `GameLogger` (see § 0 — the `FeedbackGameLogger` is replaced with
+a plain `GameLogger`) whenever the outcome carries an `UpgradePurchased` feedback (reason =
+`upgradeName`, newTotal = post-deduction `inventory.currency`). `StderrGameLogger` renders it as a
 red `SPEND` line. Adding the variant forces the new branch via the logger's exhaustive `when`.
 
 ---
@@ -131,6 +260,12 @@ same green as the `+§reward` trip popups, now a shared palette token referenced
 
 ## Graduation notes
 
-On merge: the `PlayerAction.UpgradeSignalTier` validation is already specified in
-`core_architecture.md`; only confirm the `ActionOutcome` feedback seam is reflected in
-`specs/components/game-loop.md`. Delete this spec after graduation.
+On merge:
+- `PlayerAction.UpgradeSignalTier` validation is already in `core_architecture.md` — no change
+  needed there.
+- Promote the updated `VehicleMovementEngine` and `SimulationEngine` interface signatures
+  (`VehicleMovementResult`, `SimulationResult`, `TripArrival`) into `core_architecture.md` under
+  their respective contract entries.
+- Confirm the `ActionOutcome` feedback seam and the new `GameViewModel.emitFeedback()` method are
+  reflected in `specs/components/game-loop.md`.
+- Delete this spec after graduation.
