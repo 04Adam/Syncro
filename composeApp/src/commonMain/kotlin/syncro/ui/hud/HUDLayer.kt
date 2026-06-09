@@ -19,6 +19,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import syncro.app.game.GamePhase
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import syncro.app.game.GameViewModel
 import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.PlayerAction
@@ -34,19 +37,18 @@ fun HUDLayer (
     BoxWithConstraints( modifier = modifier ) {
         val paddingMultiplier = 0.02f
         val widthPadding = minOf(maxWidth * paddingMultiplier, 12.dp)
-        val heightPadding = minOf(maxHeight * paddingMultiplier, 6.dp)
+        val heightPadding = minOf(maxHeight * paddingMultiplier, 12.dp)
 
         // Clock — top-left.
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(horizontal = widthPadding, vertical = heightPadding),
+                .padding(start = widthPadding, top = heightPadding),
         ) {
             val renderFrame by viewModel.renderFrame.collectAsState()
             val gameState = renderFrame.nextSnapshot
             Clock(
                 viewModel = viewModel,
-                modifier = Modifier.padding(vertical = heightPadding),
             )
             if (gameState.time.phase == DayPhase.NIGHT) {
                 SkipToMorningButton(
@@ -54,6 +56,45 @@ fun HUDLayer (
                     onClick = { viewModel.dispatch(PlayerAction.SkipToMorning) },
                 )
             }
+        }
+
+        // Statistics graph — bottom-left, behind a minimal toggle so the default
+        // view stays uncluttered.
+        var showStats by remember { mutableStateOf(false) }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = widthPadding, bottom = heightPadding),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            if (showStats) {
+                StatisticsGraph(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            StatsToggle(expanded = showStats, onToggle = { showStats = !showStats })
+        }
+    }
+}
+
+@Composable
+private fun StatsToggle(expanded: Boolean, onToggle: () -> Unit) {
+    MaterialTheme(typography = rememberHudTypography()) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(HudPalette.StatToggleBackground)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            // Same font as the DayPhase label (labelLarge / Figtree). Active state is only a
+            // weak ink shift (diminished → default) rather than a strong colour flip.
+            Text(
+                text = "STATS",
+                color = if (expanded) HudPalette.StatGraphText else HudPalette.StatGraphTextDim,
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }

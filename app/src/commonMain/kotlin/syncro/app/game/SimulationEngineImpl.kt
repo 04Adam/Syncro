@@ -4,6 +4,7 @@ import kotlin.random.Random
 import syncro.domain.city.City
 import syncro.domain.city.TopologyGraph
 import syncro.domain.metrics.PerformanceSnapshot
+import syncro.domain.metrics.computePerformanceSnapshot
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.DayPhase
@@ -65,17 +66,13 @@ class SimulationEngineImpl(
         val sample = computeMetrics(state)
         val history = (state.performanceHistory + sample).takeLast(state.config.performanceHistorySize)
         state = state.copy(performanceHistory = history)
+        logger.log(GameLogEvent.MetricsRecorded(sample))
 
         return state
     }
 
-    override fun computeMetrics(state: SessionState): PerformanceSnapshot = PerformanceSnapshot(
-        time = state.time,
-        controlDelayTicks = 0f,
-        avgQueueLength = 0f,
-        throughputPerHour = 0f,
-        avgCellOccupancyRatio = 0f,
-    )
+    override fun computeMetrics(state: SessionState): PerformanceSnapshot =
+        computePerformanceSnapshot(state)
 
     override fun isGridlocked(state: SessionState, config: BalanceConfig): Boolean {
         val active = state.vehicles.filter { it.state is VehicleState.Moving }
