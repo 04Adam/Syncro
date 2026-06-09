@@ -12,18 +12,17 @@ import syncro.domain.vehicle.VehicleState
 
 class VehicleMovementEngineImpl(
     private val config: BalanceConfig,
-    private val logger: GameLogger,
 ) : VehicleMovementEngine {
 
     private val vMaxInt: Int = config.vMax.toInt()
 
-    override fun tick(state: SessionState, topology: TopologyGraph, random: Random): SessionState {
+    override fun tick(state: SessionState, topology: TopologyGraph, random: Random): TickResult {
         // FR-012 (pre-pass): park any Moving vehicle whose current position is its destination
         // entrance cell. One tick visible as Moving at the entrance before removal from occupancy.
-        val stateAfterArrivals = parkArrivals(state, topology)
+        val (stateAfterArrivals, arrivals) = parkArrivals(state, topology)
 
         val movingVehicles = stateAfterArrivals.vehicles.filter { it.state is VehicleState.Moving }
-        if (movingVehicles.isEmpty()) return stateAfterArrivals
+        if (movingVehicles.isEmpty()) return TickResult(stateAfterArrivals, arrivals)
 
         // FR-007: cell occupancy snapshot from tick N-1; every NS decision reads only this map.
         val occupancy = HashSet<CellPos>(movingVehicles.size * 2)
@@ -44,44 +43,42 @@ class VehicleMovementEngineImpl(
             val moving = v.state as VehicleState.Moving
             if (v.id in winners) applyMove(v, moving, intent) else loseConflict(v, moving)
         }
-        return stateAfterArrivals.copy(vehicles = updated)
+        return TickResult(stateAfterArrivals.copy(vehicles = updated), arrivals)
     }
 
     /**
      * Park any Moving vehicle already sitting on its destination entrance cell, awarding the
      * travel-time-ratio reward (§5). The wallet update happens in the same pass as the state
-     * change so [SessionState] stays internally consistent.
+     * change so [SessionState] stays internally consistent. Each arrival is returned as a
+     * [TripArrival]; diagnostic logging is the caller's concern (this engine is side-effect free).
      */
-    private fun parkArrivals(state: SessionState, topology: TopologyGraph): SessionState {
-        var changed = false
+    private fun parkArrivals(state: SessionState, topology: TopologyGraph): Pair<SessionState, List<TripArrival>> {
         var currency = state.inventory.currency
+        val arrivals = mutableListOf<TripArrival>()
         val updated = state.vehicles.map { v ->
             val moving = v.state as? VehicleState.Moving ?: return@map v
             if (moving.position != v.currentDestination) return@map v
             val buildingId = topology.entranceMap[moving.position] ?: return@map v
-            changed = true
 
             val perfectTicks = moving.scheduledPerfectTravelTicks
             val elapsed = moving.elapsedTicks
-            // efficiency ∈ (0, 1]. perfectTicks == 0 (vehicle spawned on its destination cell) → 1.0.
-            // min(…, 1.0) guards the theoretically impossible elapsed < perfect case.
-            val efficiency = if (perfectTicks == 0) {
-                1.0f
-            } else {
-                minOf(perfectTicks.toFloat() / elapsed.toFloat(), 1.0f)
-            }
-            val reward = config.baseTripReward * efficiency
+            val reward = tripReward(perfectTicks, elapsed, config)
             currency += reward
 
-            logger.log(GameLogEvent.DestinationReached(v.id, buildingId, perfectTicks, elapsed))
-            logger.log(GameLogEvent.CurrencyEarned(v.id, reward, currency))
+            arrivals += TripArrival(
+                vehicleId = v.id,
+                buildingId = buildingId,
+                reward = reward,
+                perfectTravelTicks = perfectTicks,
+                elapsedTicks = elapsed,
+            )
 
             v.copy(state = VehicleState.Parked(buildingId, dwellRemainingTicks = 0))
         }
-        return if (changed) {
-            state.copy(vehicles = updated, inventory = state.inventory.copy(currency = currency))
+        return if (arrivals.isEmpty()) {
+            state to emptyList()
         } else {
-            state
+            state.copy(vehicles = updated, inventory = state.inventory.copy(currency = currency)) to arrivals
         }
     }
 

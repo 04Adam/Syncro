@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
         val engine = SimulationEngineImpl(
             clock = clock,
             orchestrator = orchestrator,
-            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
+            movementEngine = VehicleMovementEngineImpl(config),
             topology = initialSession.city.topology,
             random = movementRandom,
             departureScheduler = VehicleDepartureScheduler(
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
             phaseScheduler = PhaseSchedulerImpl(config),
             logger = NoOpGameLogger,
         )
-        viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope)
+        viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope, logger = NoOpGameLogger)
         gameLoop = GameLoop(engine = engine, viewModel = viewModel)
         gameLoop.start(scope = lifecycleScope, initialSession = initialSession)
 

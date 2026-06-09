@@ -1,8 +1,13 @@
 package syncro.ui.game
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -10,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +28,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlin.math.floor
@@ -37,6 +44,8 @@ import syncro.domain.traffic.SignalTier
 import syncro.ui.hud.HUDLayer
 
 private const val SCROLL_ZOOM_SPEED = 0.1f
+// How long a signal-tier evolution marker must be held to upgrade to the next tier.
+private const val HOLD_TO_UPGRADE_MS = 700
 
 @Composable
 fun GameScreen(viewModel: GameViewModel) {
@@ -49,6 +58,29 @@ fun GameScreen(viewModel: GameViewModel) {
 
     val density = LocalDensity.current
     val tileSizePx = with(density) { TILE_SIZE_DP.dp.toPx() }
+    val touchSlop = with(density) { 4.dp.toPx() }
+
+    // Hold-to-upgrade state for signal-tier evolution markers: the held intersection and the fill
+    // progress [0,1] driving the animation. SignalPlacementLayer renders these; the gesture below
+    // owns them. heldMarker == null means no active hold.
+    var heldMarker by remember(city) { mutableStateOf<IntersectionId?>(null) }
+    var holdProgress by remember(city) { mutableFloatStateOf(0f) }
+    LaunchedEffect(heldMarker) {
+        val id = heldMarker
+        if (id == null) {
+            holdProgress = 0f
+            return@LaunchedEffect
+        }
+        Animatable(0f).animateTo(1f, tween(HOLD_TO_UPGRADE_MS, easing = LinearEasing)) {
+            holdProgress = value
+        }
+        // Fill completed → evolve to whatever the next tier is right now, then release the hold.
+        val current = viewModel.renderFrame.value.nextSnapshot.intersectionControl[id]?.signalTier
+        current?.let(::nextSignalTier)?.let { next ->
+            viewModel.dispatch(PlayerAction.UpgradeSignalTier(id, next))
+        }
+        heldMarker = null
+    }
 
     val buildingRects = remember(city) {
         city.buildings.values.associate { b ->
@@ -111,6 +143,55 @@ fun GameScreen(viewModel: GameViewModel) {
                     viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
                         .clamp(canvasSize, cityTileBounds, tileSizePx)
                 }
+                .pointerInput(viewportState, city) {
+                    // Single decision point for intersection gestures, so hold and tap never compete
+                    // for the down: a press on an affordable evolution marker runs the hold-to-upgrade
+                    // fill; any other press is a tap that advances a manual intersection's phase. The
+                    // down is left unconsumed in the tap path so detectTransformGestures (separate) can
+                    // still take over for pan/zoom when the pointer moves.
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val vp = viewportState.value
+                        if (vp.scale <= 0f) return@awaitEachGesture
+                        val world = Offset(
+                            (down.position.x - vp.offsetX) / vp.scale,
+                            (down.position.y - vp.offsetY) / vp.scale,
+                        )
+                        val snapshot = viewModel.renderFrame.value.nextSnapshot
+                        val marker = signalMarkerAt(snapshot, world, tileSizePx)
+                        if (marker != null) {
+                            // Hold-to-upgrade: fill while pressed, cancel on release or drag past slop.
+                            down.consume()
+                            heldMarker = marker
+                            var cancelled = false
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break // released
+                                if (change.positionChange().getDistance() > touchSlop) {
+                                    cancelled = true
+                                    break
+                                }
+                                change.consume()
+                            }
+                            // If the fill already completed it cleared heldMarker itself.
+                            if (cancelled || heldMarker == marker) heldMarker = null
+                        } else {
+                            // Tap → advance a manual intersection's phase (null = a pan/zoom took over).
+                            waitForUpOrCancellation() ?: return@awaitEachGesture
+                            val tilePos = TilePos(
+                                col = floor(world.x / tileSizePx).toInt(),
+                                row = floor(world.y / tileSizePx).toInt(),
+                            )
+                            val intersectionId = IntersectionId(tilePos)
+                            val isControllable = city.tiles[tilePos]?.isControllableIntersection() == true
+                            val isManual = snapshot
+                                .intersectionControl[intersectionId]?.signalTier is SignalTier.ManualControl
+                            if (isControllable && isManual) {
+                                viewModel.dispatch(PlayerAction.AdvancePhase(intersectionId))
+                            }
+                        }
+                    }
+                }
                 .pointerInput(city) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
                         val old = viewportState.value
@@ -121,25 +202,6 @@ fun GameScreen(viewModel: GameViewModel) {
                         val newOffsetY = centroid.y * (1f - effectiveZoom) + old.offsetY * effectiveZoom + pan.y
                         viewportState.value = ViewportTransform(newOffsetX, newOffsetY, scaleClamped.scale)
                             .clamp(canvasSize, cityTileBounds, tileSizePx)
-                    }
-                }
-                .pointerInput(viewportState, city) {
-                    detectTapGestures { screenPos ->
-                        val vp = viewportState.value
-                        if (vp.scale <= 0f) return@detectTapGestures
-                        val worldX = (screenPos.x - vp.offsetX) / vp.scale
-                        val worldY = (screenPos.y - vp.offsetY) / vp.scale
-                        val tilePos = TilePos(
-                            col = floor(worldX / tileSizePx).toInt(),
-                            row = floor(worldY / tileSizePx).toInt(),
-                        )
-                        val intersectionId = IntersectionId(tilePos)
-                        val isControllable = city.tiles[tilePos]?.isControllableIntersection() == true
-                        val isManual = viewModel.renderFrame.value.nextSnapshot
-                            .intersectionControl[intersectionId]?.signalTier is SignalTier.ManualControl
-                        if (isControllable && isManual) {
-                            viewModel.dispatch(PlayerAction.AdvancePhase(intersectionId))
-                        }
                     }
                 },
         ) {
@@ -168,6 +230,7 @@ fun GameScreen(viewModel: GameViewModel) {
                 for (building in city.buildings.values) {
                     val rect = buildingRects[building.id] ?: continue
                     drawBuilding(rect, building.type, alpha = 1f)
+                    drawBuildingEntrances(building, tileSizePx)
                 }
             }
         }
@@ -188,6 +251,24 @@ fun GameScreen(viewModel: GameViewModel) {
                 viewport = viewport,
                 frameNs = frameNs,
                 geometry = geometry,
+            )
+        }
+
+        // "+" affordance for placing automatic signals, above vehicles so it is never hidden.
+        if (viewport.scale > 0f) {
+            SignalPlacementLayer(
+                viewModel = viewModel,
+                viewport = viewport,
+                heldMarker = heldMarker,
+                holdProgress = holdProgress,
+            )
+        }
+
+        // Floating "+§reward" labels over buildings as vehicles complete their trips.
+        if (viewport.scale > 0f) {
+            MoneyPopupLayer(
+                viewModel = viewModel,
+                viewport = viewport,
             )
         }
 

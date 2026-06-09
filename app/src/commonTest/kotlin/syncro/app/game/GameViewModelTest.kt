@@ -7,7 +7,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import syncro.domain.city.BuildingId
 import syncro.domain.city.HardCodedCityGenerator
 import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.GameTime
@@ -37,7 +40,7 @@ class GameViewModelTest {
                 orchestratorRandom = Random(0),
                 initialCity = initialSession.city,
             ),
-            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
+            movementEngine = VehicleMovementEngineImpl(config),
             topology = initialSession.city.topology,
             random = Random(0),
             departureScheduler = VehicleDepartureScheduler(
@@ -105,6 +108,25 @@ class GameViewModelTest {
         vm.dispatch(PlayerAction.Resume)
         assertFalse(vm.isPaused())
         assertEquals(GamePhase.Playing, vm.renderFrame.value.nextSnapshot.phase)
+        vm.close()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun emitFeedbackDeliversTripRewardOnFeedbackFlow() = runTest {
+        // GameLoop maps each TickResult.TripArrival to emitFeedback(UserFeedback.TripReward); this
+        // verifies that seam delivers to the public feedback flow.
+        val vm = GameViewModel(engine(this), cityGenerator, initialSession, this)
+        val received = mutableListOf<UserFeedback>()
+        val collector = launch { vm.feedback.collect { received += it } }
+        runCurrent()  // ensure the collector subscribes before emitting (SharedFlow has no replay)
+
+        val reward: UserFeedback = UserFeedback.TripReward(BuildingId("dst"), 12f)
+        vm.emitFeedback(reward)
+        runCurrent()
+
+        assertEquals(listOf(reward), received)
+        collector.cancel()
         vm.close()
     }
 

@@ -16,7 +16,10 @@ import syncro.domain.city.isControllableIntersection
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.DayPhase
+import syncro.domain.simulation.GameLogEvent
+import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.GameTime
+import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.UpgradeInventory
@@ -30,6 +33,7 @@ class GameViewModel(
     private val cityGenerator: CityGenerator,
     initialSession: SessionState,
     private val scope: CoroutineScope,
+    private val logger: GameLogger = NoOpGameLogger,
 ) {
     // Shared epoch for interpolation: GameLoop records lastTickNs relative to this mark,
     // and GameScreen computes frameNs against the same mark so their difference is always
@@ -57,6 +61,12 @@ class GameViewModel(
     private val _feedback = MutableSharedFlow<UserFeedback>(extraBufferCapacity = 8)
     val feedback: SharedFlow<UserFeedback> = _feedback.asSharedFlow()
 
+    // Emit a one-shot UI feedback event. Called by the GameLoop (on Dispatchers.Default) to surface
+    // TickResult.arrivals as "+§reward" labels, matching the feedback emission contract.
+    fun emitFeedback(f: UserFeedback) {
+        _feedback.tryEmit(f)
+    }
+
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
 
     fun dispatch(action: PlayerAction) {
@@ -69,7 +79,25 @@ class GameViewModel(
         }
         // Apply eagerly to the optimistic mirror so the UI responds before the next game-loop tick.
         // Timing fields are preserved — only nextSnapshot is replaced (RenderFrame contract).
-        val updated = applyPlayerAction(action, _currentSession)
+        // Feedback is emitted here (and only here): the GameLoop applies the same action to its
+        // authoritative session but ignores feedback, so each action yields exactly one event.
+        val outcome = applyPlayerAction(action, _currentSession)
+        outcome.feedback?.let { feedback ->
+            _feedback.tryEmit(feedback)
+            // Mirror a successful purchase onto the diagnostic log, symmetric to the domain's
+            // CurrencyEarned for trip rewards. The wallet floor is 0, so state.inventory.currency
+            // is the authoritative post-deduction total.
+            if (feedback is UserFeedback.UpgradePurchased) {
+                logger.log(
+                    GameLogEvent.CurrencySpent(
+                        reason = feedback.upgradeName,
+                        amount = feedback.cost,
+                        newTotal = outcome.state.inventory.currency,
+                    )
+                )
+            }
+        }
+        val updated = outcome.state
         if (updated !== _currentSession) {
             _currentSession = updated
             val derived = toGameState(updated, _appControl.value)

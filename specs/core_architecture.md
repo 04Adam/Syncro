@@ -781,7 +781,8 @@ class FakeGameClock(
 ```kotlin
 interface SimulationEngine {
     // Advance by one NS tick. Pure given same SessionState and Random seed. ≤ 8 ms on reference machine.
-    fun tick(current: SessionState): SessionState
+    // Returns a TickResult: the new authoritative state plus the trip arrivals to surface as UI feedback.
+    fun tick(current: SessionState): TickResult
     // Compute the four traffic metrics from a state snapshot. Pure function; no side effects.
     fun computeMetrics(state: SessionState): PerformanceSnapshot
     // True when ≥ gridlockCityThresholdPercent of active vehicles have stationaryTicks ≥ threshold.
@@ -789,11 +790,37 @@ interface SimulationEngine {
 }
 ```
 
+**Result types** (defined in `domain/src/commonMain/kotlin/syncro/domain/simulation/`):
+
+```kotlin
+// A vehicle reaching its destination this tick. Returned as data from SimulationEngine.tick() so
+// the app layer can emit UI feedback (floating "+§reward" labels) without the domain needing a
+// logger side-channel.
+data class TripArrival(
+    val vehicleId: VehicleId,
+    val buildingId: BuildingId,
+    val reward: Float,
+    val perfectTravelTicks: Int,   // scheduledPerfectTravelTicks at arrival; forwarded to diagnostic log
+    val elapsedTicks: Int,         // Moving.elapsedTicks at arrival; forwarded to diagnostic log
+)
+
+// The result of one simulation tick: the new authoritative state plus transient arrival events.
+// Returning events as data (not via a side-channel logger) keeps tick() a pure function and the
+// domain→app boundary an honest data flow.
+data class TickResult(
+    val state: SessionState,
+    val arrivals: List<TripArrival> = emptyList(),
+)
+
+// Single source of truth for the trip reward formula: baseTripReward × min(perfect/elapsed, 1.0).
+fun tripReward(perfectTravelTicks: Int, elapsedTicks: Int, config: BalanceConfig): Float
+```
+
 **Constraints**:
 - `tick()` MUST be a pure function given the same `SessionState` and the same `departureRandom` + `movementRandom` stream positions.
 - `tick()` MUST NOT perform I/O, network calls, or blocking operations.
 - All randomness MUST be sourced from the `departureRandom` and `movementRandom` streams (see Randomness Model). `tick()` MUST NOT touch `cityGenRandom` or `orchestratorRandom`.
-- `tick()` MUST NOT mutate its input; it returns a new `SessionState`.
+- `tick()` MUST NOT mutate its input; it returns a new `SessionState` inside `TickResult`.
 - `tick()` MUST append one `computeMetrics(result)` sample to `performanceHistory`, capped to the latest `config.performanceHistorySize` entries (rolling window).
 - `tick()` MUST be called from `Dispatchers.Default` only; never from `Dispatchers.Main`.
 
@@ -802,11 +829,12 @@ interface SimulationEngine {
 ```kotlin
 // Determinism — required for every SimulationEngine implementation
 val state0 = initialState(seed = 42L)
-val stateA = engine.tick(state0)
-val stateB = engine.tick(state0)
-assert(stateA == stateB)
+val resultA = engine.tick(state0)
+val resultB = engine.tick(state0)
+assert(resultA == resultB)
 
 // Required tests:
+// - tick() result carries arrivals from the VehicleMovementEngine pass-through
 // - isGridlocked returns false when fewer than gridlockCityThresholdPercent vehicles are stationary
 // - isGridlocked returns true at or above the threshold
 // - computeMetrics returns non-negative values for all four fields on any valid state
@@ -826,7 +854,9 @@ assert(stateA == stateB)
 ```kotlin
 interface VehicleMovementEngine {
     // Execute the 4-step NS pass atomically for all Moving vehicles. Stateless between calls.
-    fun tick(state: SessionState, topology: TopologyGraph, random: Random): SessionState
+    // Returns a TickResult: the new state plus any trip arrivals credited this tick — surfaced as
+    // data rather than leaked through a diagnostic logger side-channel.
+    fun tick(state: SessionState, topology: TopologyGraph, random: Random): TickResult
 }
 ```
 
@@ -947,9 +977,14 @@ sealed class GameLogEvent {
     data class DeparturePlanned(val vehicleId: VehicleId, val sourceBuildingId: BuildingId, val exitCellPos: CellPos, val destinationBuildingId: BuildingId, val dayPhase: DayPhase) : GameLogEvent()
     data class DepartureAborted(val buildingId: BuildingId, val reason: DepartureAbortReason, val dayPhase: DayPhase) : GameLogEvent()
 
-    // VehicleMovementEngineImpl: emitted per vehicle arrival (DestinationReached then CurrencyEarned)
+    // SimulationEngineImpl: emitted per vehicle arrival after receiving TickResult from VME
+    //   (DestinationReached then CurrencyEarned, using TripArrival.perfectTravelTicks/elapsedTicks)
     data class DestinationReached(val vehicleId: VehicleId, val destinationBuildingId: BuildingId, val perfectTravelTicks: Int, val elapsedTicks: Int) : GameLogEvent()
     data class CurrencyEarned(val vehicleId: VehicleId, val amount: Float, val newTotal: Float) : GameLogEvent()
+
+    // GameViewModel.dispatch(): emitted when a successful UpgradePurchased outcome is observed;
+    //   mirrors CurrencyEarned symmetrically for the spend direction.
+    data class CurrencySpent(val reason: String, val amount: Int, val newTotal: Float) : GameLogEvent()
 
     // SimulationEngineImpl: emitted once at midnight force-park, only when totalPenalty > 0
     data class ForceParkPenaltyApplied(val vehicleCount: Int, val totalPenalty: Float, val actualDeducted: Float, val newTotal: Float) : GameLogEvent()
@@ -1048,6 +1083,9 @@ abstract class GameViewModel {
 //   - GameViewModel holds a private AppControlState (pause). Pause/Resume PlayerActions are
 //     intercepted in dispatch() and never forwarded to GameLoop; GamePhase.Paused is derived from it.
 //   - GameLoop reads pause via the internal GameViewModel.isPaused() and drives onTick().
+//   - GameLoop calls emitFeedback(f: UserFeedback) after each SimulationEngine.tick() to surface
+//     TickResult.arrivals as UserFeedback.TripReward events. This is the only path for domain-originated
+//     feedback; dispatch()-originated feedback is emitted directly inside dispatch().
 
 sealed interface UserFeedback {
     data class ValidationError(val message: String) : UserFeedback
@@ -1057,6 +1095,9 @@ sealed interface UserFeedback {
     data class RedevelopmentStarted(val refundedAmount: Int) : UserFeedback
     data class EventTriggered(val event: TrafficEvent) : UserFeedback
     data object GameOverTriggered : UserFeedback
+    // Emitted once per vehicle arrival by GameLoop (via emitFeedback()) after each SimulationEngine.tick().
+    // buildingId positions the floating "+§reward" label in the UI over the arrival building.
+    data class TripReward(val buildingId: BuildingId, val amount: Float) : UserFeedback
 }
 ```
 

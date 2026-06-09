@@ -47,7 +47,7 @@ fun main() {
     val engine = SimulationEngineImpl(
         clock = clock,
         orchestrator = orchestrator,
-        movementEngine = VehicleMovementEngineImpl(config, StderrGameLogger),
+        movementEngine = VehicleMovementEngineImpl(config),
         topology = initialSession.city.topology,
         random = movementRandom,
         departureScheduler = VehicleDepartureScheduler(
@@ -60,7 +60,7 @@ fun main() {
         phaseScheduler = PhaseSchedulerImpl(config),
         logger = StderrGameLogger,
     )
-    val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope)
+    val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope, logger = StderrGameLogger)
     val gameLoop = GameLoop(engine = engine, viewModel = viewModel)
     gameLoop.start(scope = scope, initialSession = initialSession)
 
