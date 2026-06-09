@@ -7,6 +7,9 @@ object HudPalette {
     val DiminishedFg = Color(0xFF8B8478)
     val AccentFg = Color(0xFFC2410C)
 
+    // Positive-money green, shared by the wallet balance and the "+§reward" trip popups.
+    val MoneyGreen = Color(0xFF2E9E44)
+
     // Clock dial surfaces and ink.
     val ClockFace = Color(0xFFE9EDF0)
     val ClockRim  = Color(0xFF2A2F36)

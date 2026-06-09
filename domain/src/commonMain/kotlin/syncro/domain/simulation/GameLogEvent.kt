@@ -33,6 +33,13 @@ sealed class GameLogEvent {
         val newTotal: Float,     // wallet value after adding
     ) : GameLogEvent()
 
+    // Emitted when the player spends currency on a purchase (e.g. a signal-tier upgrade).
+    data class CurrencySpent(
+        val reason: String,      // human-readable description of what was bought
+        val amount: Int,         // cost deducted
+        val newTotal: Float,     // wallet value after the deduction
+    ) : GameLogEvent()
+
     // Emitted once at end-of-day force-park, only when totalPenalty > 0.
     data class ForceParkPenaltyApplied(
         val vehicleCount: Int,      // number of force-parked vehicles

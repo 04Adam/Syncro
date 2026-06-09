@@ -36,19 +36,16 @@ fun HUDLayer (
         val widthPadding = minOf(maxWidth * paddingMultiplier, 12.dp)
         val heightPadding = minOf(maxHeight * paddingMultiplier, 6.dp)
 
-        // Clock — top-left.
+        val renderFrame by viewModel.renderFrame.collectAsState()
+        val gameState = renderFrame.nextSnapshot
+
+        // Clock (and the night-only skip control) — top-left.
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(horizontal = widthPadding, vertical = heightPadding),
         ) {
-            val renderFrame by viewModel.renderFrame.collectAsState()
-            val gameState = renderFrame.nextSnapshot
             Clock(
-                viewModel = viewModel,
-                modifier = Modifier.padding(vertical = heightPadding),
-            )
-            Wallet(
                 viewModel = viewModel,
                 modifier = Modifier.padding(vertical = heightPadding),
             )
@@ -58,6 +55,18 @@ fun HUDLayer (
                     onClick = { viewModel.dispatch(PlayerAction.SkipToMorning) },
                 )
             }
+        }
+
+        // Wallet balance — top-right.
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(horizontal = widthPadding, vertical = heightPadding),
+        ) {
+            Wallet(
+                viewModel = viewModel,
+                modifier = Modifier.padding(vertical = heightPadding),
+            )
         }
     }
 }
