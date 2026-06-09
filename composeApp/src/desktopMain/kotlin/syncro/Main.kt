@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import syncro.app.game.DayCycleOrchestrator
+import syncro.app.game.FeedbackGameLogger
 import syncro.app.game.GameLoop
 import syncro.app.game.GameViewModel
 import syncro.app.game.RealGameClock
@@ -31,6 +32,9 @@ fun main() {
     val cityGenerator = ProceduralCityGenerator(config)
     val initialSession = initialSessionState(cityGenerator, config)
     val clock = RealGameClock(startTime = initialSession.time, config = config)
+    // Bridges vehicle-arrival log events onto the UI feedback channel (floating "+§reward" labels),
+    // while still forwarding everything to the stderr diagnostic logger.
+    val feedbackLogger = FeedbackGameLogger(StderrGameLogger)
     val cityGenRandom      = Random(initialSession.randomSeed)
     val orchestratorRandom = Random(initialSession.randomSeed)
     val departureRandom    = Random(initialSession.randomSeed)
@@ -47,7 +51,7 @@ fun main() {
     val engine = SimulationEngineImpl(
         clock = clock,
         orchestrator = orchestrator,
-        movementEngine = VehicleMovementEngineImpl(config, StderrGameLogger),
+        movementEngine = VehicleMovementEngineImpl(config, feedbackLogger),
         topology = initialSession.city.topology,
         random = movementRandom,
         departureScheduler = VehicleDepartureScheduler(
@@ -60,7 +64,7 @@ fun main() {
         phaseScheduler = PhaseSchedulerImpl(config),
         logger = StderrGameLogger,
     )
-    val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope)
+    val viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = scope, feedbackLogger = feedbackLogger)
     val gameLoop = GameLoop(engine = engine, viewModel = viewModel)
     gameLoop.start(scope = scope, initialSession = initialSession)
 

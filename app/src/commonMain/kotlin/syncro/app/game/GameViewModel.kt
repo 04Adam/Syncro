@@ -30,6 +30,7 @@ class GameViewModel(
     private val cityGenerator: CityGenerator,
     initialSession: SessionState,
     private val scope: CoroutineScope,
+    feedbackLogger: FeedbackGameLogger? = null,
 ) {
     // Shared epoch for interpolation: GameLoop records lastTickNs relative to this mark,
     // and GameScreen computes frameNs against the same mark so their difference is always
@@ -56,6 +57,13 @@ class GameViewModel(
 
     private val _feedback = MutableSharedFlow<UserFeedback>(extraBufferCapacity = 8)
     val feedback: SharedFlow<UserFeedback> = _feedback.asSharedFlow()
+
+    init {
+        // Bridge domain trip-arrival log events onto the transient feedback channel so the UI can
+        // pop a "+§reward" label over the building. log() runs on Dispatchers.Default (engine tick),
+        // matching the feedback emission contract.
+        feedbackLogger?.sink = { _feedback.tryEmit(it) }
+    }
 
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
 

@@ -10,6 +10,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlin.random.Random
 import syncro.app.game.DayCycleOrchestrator
+import syncro.app.game.FeedbackGameLogger
 import syncro.app.game.GameLoop
 import syncro.app.game.GameViewModel
 import syncro.app.game.RealGameClock
@@ -40,6 +41,8 @@ class MainActivity : ComponentActivity() {
         val cityGenerator = ProceduralCityGenerator(config)
         val initialSession = initialSessionState(cityGenerator, config)
         val clock = RealGameClock(startTime = initialSession.time, config = config)
+        // Bridges vehicle-arrival log events onto the UI feedback channel (floating "+§reward" labels).
+        val feedbackLogger = FeedbackGameLogger(NoOpGameLogger)
         val cityGenRandom      = Random(initialSession.randomSeed)
         val orchestratorRandom = Random(initialSession.randomSeed)
         val departureRandom    = Random(initialSession.randomSeed)
@@ -56,7 +59,7 @@ class MainActivity : ComponentActivity() {
         val engine = SimulationEngineImpl(
             clock = clock,
             orchestrator = orchestrator,
-            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
+            movementEngine = VehicleMovementEngineImpl(config, feedbackLogger),
             topology = initialSession.city.topology,
             random = movementRandom,
             departureScheduler = VehicleDepartureScheduler(
@@ -69,7 +72,7 @@ class MainActivity : ComponentActivity() {
             phaseScheduler = PhaseSchedulerImpl(config),
             logger = NoOpGameLogger,
         )
-        viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope)
+        viewModel = GameViewModel(engine = engine, cityGenerator = cityGenerator, initialSession = initialSession, scope = lifecycleScope, feedbackLogger = feedbackLogger)
         gameLoop = GameLoop(engine = engine, viewModel = viewModel)
         gameLoop.start(scope = lifecycleScope, initialSession = initialSession)
 

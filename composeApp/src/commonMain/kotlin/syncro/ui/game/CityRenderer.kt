@@ -7,10 +7,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.Density
+import syncro.domain.city.Building
 import syncro.domain.city.BuildingType
 import syncro.domain.city.CardinalDir
+import syncro.domain.city.TilePos
 import syncro.domain.city.TileType
 
 const val TILE_SIZE_DP = 64f
@@ -238,14 +241,16 @@ fun DrawScope.drawRoundabout(topLeft: Offset, tilePx: Float, @Suppress("UNUSED_P
     )
 }
 
+fun buildingColor(type: BuildingType): Color = when (type) {
+    BuildingType.Residential -> CityPalette.Residential
+    BuildingType.Office -> CityPalette.Office
+    BuildingType.ShoppingMall -> CityPalette.ShoppingMall
+    BuildingType.MultiLevelGarage -> CityPalette.Garage
+    BuildingType.CarDealership -> CityPalette.CarDealership
+}
+
 fun DrawScope.drawBuilding(rect: Rect, type: BuildingType, alpha: Float) {
-    val color = when (type) {
-        BuildingType.Residential -> CityPalette.Residential
-        BuildingType.Office -> CityPalette.Office
-        BuildingType.ShoppingMall -> CityPalette.ShoppingMall
-        BuildingType.MultiLevelGarage -> CityPalette.Garage
-        BuildingType.CarDealership -> CityPalette.CarDealership
-    }
+    val color = buildingColor(type)
     val cornerRadius = 8f
     val shadowOffset = 4f
 
@@ -266,6 +271,64 @@ fun DrawScope.drawBuilding(rect: Rect, type: BuildingType, alpha: Float) {
         cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius),
         alpha = alpha,
     )
+}
+
+/**
+ * Marks every entrance of [building] on the map: a small white notch recessed into the building edge
+ * that faces the entrance road tile the cars drive in through. Drawn after the building fill so it
+ * reads as a carved-out opening. World-space coordinates (tile units × [tilePx]); scales with zoom.
+ */
+fun DrawScope.drawBuildingEntrances(building: Building, tilePx: Float) {
+    val occupied = building.occupiedTiles
+    val depth = tilePx * 0.12f     // how far the notch cuts into the building
+    val width = tilePx * 0.26f     // how wide the opening is along the edge
+    val overlap = tilePx * 0.04f   // nudge across the road boundary so no building strip shows
+    for (e in building.entrances) {
+        // The building sits on whichever side of the entrance tile holds an occupied tile; the notch
+        // is carved into that side, sitting right on the road boundary. `openSide` is the side facing
+        // the road, which is left without a frame.
+        val (rect, openSide) = when {
+            TilePos(e.col + 1, e.row) in occupied -> {  // building to the east
+                val x = (e.col + 1) * tilePx; val cy = (e.row + 0.5f) * tilePx
+                Rect(x - overlap, cy - width / 2f, x - overlap + depth, cy + width / 2f) to Side.LEFT
+            }
+            TilePos(e.col - 1, e.row) in occupied -> {  // building to the west
+                val x = e.col * tilePx; val cy = (e.row + 0.5f) * tilePx
+                Rect(x + overlap - depth, cy - width / 2f, x + overlap, cy + width / 2f) to Side.RIGHT
+            }
+            TilePos(e.col, e.row + 1) in occupied -> {  // building to the south
+                val y = (e.row + 1) * tilePx; val cx = (e.col + 0.5f) * tilePx
+                Rect(cx - width / 2f, y - overlap, cx + width / 2f, y - overlap + depth) to Side.TOP
+            }
+            TilePos(e.col, e.row - 1) in occupied -> {  // building to the north
+                val y = e.row * tilePx; val cx = (e.col + 0.5f) * tilePx
+                Rect(cx - width / 2f, y + overlap - depth, cx + width / 2f, y + overlap) to Side.BOTTOM
+            }
+            else -> continue
+        }
+        drawRoundRect(
+            color = CityPalette.EntranceNotch,
+            topLeft = rect.topLeft,
+            size = rect.size,
+            cornerRadius = CornerRadius(tilePx * 0.03f),
+        )
+        drawNotchFrame(rect, openSide, color = buildingColor(building.type), stroke = tilePx * 0.015f)
+    }
+}
+
+// Which edge of a notch faces the road — the side left without a black frame.
+private enum class Side { LEFT, RIGHT, TOP, BOTTOM }
+
+// Draws the thin [color] frame on the three building-facing edges of [rect], skipping [openSide].
+private fun DrawScope.drawNotchFrame(rect: Rect, openSide: Side, color: Color, stroke: Float) {
+    val tl = Offset(rect.left, rect.top)
+    val tr = Offset(rect.right, rect.top)
+    val bl = Offset(rect.left, rect.bottom)
+    val br = Offset(rect.right, rect.bottom)
+    if (openSide != Side.TOP) drawLine(color, tl, tr, stroke)
+    if (openSide != Side.BOTTOM) drawLine(color, bl, br, stroke)
+    if (openSide != Side.LEFT) drawLine(color, tl, bl, stroke)
+    if (openSide != Side.RIGHT) drawLine(color, tr, br, stroke)
 }
 
 fun Density.tileSizePx(): Float = TILE_SIZE_DP * density
