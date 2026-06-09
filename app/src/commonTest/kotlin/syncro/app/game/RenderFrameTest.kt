@@ -32,7 +32,7 @@ class RenderFrameTest {
                 orchestratorRandom = Random(0),
                 initialCity = initialSession.city,
             ),
-            movementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger),
+            movementEngine = VehicleMovementEngineImpl(config),
             topology = initialSession.city.topology,
             random = Random(0),
             departureScheduler = VehicleDepartureScheduler(

@@ -11,6 +11,7 @@ import syncro.domain.city.BuildingId
 import syncro.domain.city.CellPos
 import syncro.domain.city.EdgeId
 import syncro.domain.city.HardCodedCityGenerator
+import syncro.domain.city.TopologyGraph
 import syncro.domain.city.VehicleId
 import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
@@ -19,6 +20,9 @@ import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.GameTime
 import syncro.domain.simulation.NoOpGameLogger
+import syncro.domain.simulation.TickResult
+import syncro.domain.simulation.TripArrival
+import syncro.domain.simulation.VehicleMovementEngine
 import syncro.domain.simulation.VehicleMovementEngineImpl
 import syncro.domain.traffic.PhaseSchedulerImpl
 import syncro.domain.traffic.SplitProviderImpl
@@ -71,7 +75,7 @@ class SimulationEngineImplTest {
         val engine = buildEngine(this)
         var state = initialSessionState(cityGenerator, config.copy(performanceHistorySize = cap))
         assertEquals(0, state.performanceHistory.size)
-        repeat(5) { state = engine.tick(state) }
+        repeat(5) { state = engine.tick(state).state }
         // min(5 ticks, cap=3) → rolling window keeps the latest 3 samples.
         assertEquals(cap, state.performanceHistory.size)
         // Newest sample is stamped with the latest tick time.
@@ -82,7 +86,7 @@ class SimulationEngineImplTest {
     fun tickAppendsSamplesInChronologicalOrder() = runTest {
         val engine = buildEngine(this)
         var state = initialSessionState(cityGenerator, config)
-        repeat(4) { state = engine.tick(state) }
+        repeat(4) { state = engine.tick(state).state }
         val ticks = state.performanceHistory.map { it.time.tick }
         assertEquals(ticks.sorted(), ticks, "performance history must be in tick order, newest last")
         assertEquals(state.time.tick, state.performanceHistory.last().time.tick)
@@ -107,11 +111,35 @@ class SimulationEngineImplTest {
             time = nightStart,
             vehicles = listOf(parkedVehicle),
         )
-        val result = engine.tick(nightSession)
+        val result = engine.tick(nightSession).state
         assertTrue(
             result.vehicles.none { it.state is VehicleState.Moving },
             "No vehicle should depart during NIGHT phase",
         )
+    }
+
+    // ── TickResult: arrivals pass through from the movement engine ────────────
+
+    @Test
+    fun tickResultCarriesArrivalsFromMovementEngine() = runTest {
+        val arrival = TripArrival(
+            vehicleId = VehicleId("v1"),
+            buildingId = BuildingId("dst"),
+            reward = 12f,
+            perfectTravelTicks = 5,
+            elapsedTicks = 5,
+        )
+        val engine = buildEngine(this, movementEngine = FakeMovementEngine(listOf(arrival)))
+        val state = initialSessionState(cityGenerator, config)
+
+        val result = engine.tick(state)
+
+        assertEquals(listOf(arrival), result.arrivals, "SimulationEngine must pass movement-engine arrivals through")
+    }
+
+    private class FakeMovementEngine(private val arrivals: List<TripArrival>) : VehicleMovementEngine {
+        override fun tick(state: SessionState, topology: TopologyGraph, random: Random): TickResult =
+            TickResult(state, arrivals)
     }
 
     // ── §6: end-of-day force-park penalty ─────────────────────────────────────
@@ -125,7 +153,7 @@ class SimulationEngineImplTest {
         val state = nearMidnightSession(cfg, movingVehicleCount = 3, currency = 8f)
         val engine = buildEngine(this, cfg, logger, clockStart = state.time)
 
-        val result = engine.tick(state)
+        val result = engine.tick(state).state
 
         assertEquals(0f, result.inventory.currency, "wallet floors at 0")
         val event = logger.events.filterIsInstance<GameLogEvent.ForceParkPenaltyApplied>().single()
@@ -143,7 +171,7 @@ class SimulationEngineImplTest {
         val state = nearMidnightSession(cfg, movingVehicleCount = 3, currency = 8f)
         val engine = buildEngine(this, cfg, logger, clockStart = state.time)
 
-        val result = engine.tick(state)
+        val result = engine.tick(state).state
 
         assertEquals(8f, result.inventory.currency, "wallet unchanged at zero penalty")
         assertTrue(
@@ -204,6 +232,7 @@ class SimulationEngineImplTest {
         cfg: BalanceConfig = config,
         logger: GameLogger = NoOpGameLogger,
         clockStart: GameTime? = null,
+        movementEngine: VehicleMovementEngine = VehicleMovementEngineImpl(cfg),
     ): SimulationEngineImpl {
         val session = initialSessionState(cityGenerator, cfg)
         return SimulationEngineImpl(
@@ -217,7 +246,7 @@ class SimulationEngineImplTest {
                 orchestratorRandom = Random(0),
                 initialCity = session.city,
             ),
-            movementEngine = VehicleMovementEngineImpl(cfg, NoOpGameLogger),
+            movementEngine = movementEngine,
             topology = session.city.topology,
             random = Random(0),
             departureScheduler = VehicleDepartureScheduler(
