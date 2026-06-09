@@ -44,7 +44,13 @@ class GameLoop(
                     // GameViewModel.dispatch(), so only the resulting state is taken here.
                     session = applyPlayerAction(action, session).state
                 }
-                session = engine.tick(session)
+                val result = engine.tick(session)
+                session = result.state
+                // Surface each trip arrival as a one-shot "+§reward" feedback event. This is the
+                // sole feedback path for arrivals — driven by TickResult data, not a logger sink.
+                result.arrivals.forEach {
+                    viewModel.emitFeedback(UserFeedback.TripReward(it.buildingId, it.reward))
+                }
                 val currentTickNs = epoch.elapsedNow().inWholeNanoseconds
                 val tickIntervalNs = currentTickNs - prevTickNs
                 prevTickNs = currentTickNs

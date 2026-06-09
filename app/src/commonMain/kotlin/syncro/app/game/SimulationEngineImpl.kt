@@ -13,6 +13,7 @@ import syncro.domain.simulation.GameClock
 import syncro.domain.simulation.GameLogEvent
 import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.SimulationEngine
+import syncro.domain.simulation.TickResult
 import syncro.domain.simulation.VehicleMovementEngine
 import syncro.domain.traffic.IntersectionControl
 import syncro.domain.traffic.PhaseScheduler
@@ -40,7 +41,7 @@ class SimulationEngineImpl(
     private var topology: TopologyGraph = topology
     private var pendingDepartures: List<DepartureDecision> = emptyList()
 
-    override fun tick(current: SessionState): SessionState {
+    override fun tick(current: SessionState): TickResult {
         val newTime = clock.tick()
         var state = current.copy(time = newTime)
 
@@ -59,7 +60,26 @@ class SimulationEngineImpl(
         state = advanceSignals(state)
 
         // NS pass — reads updated SignalOutput; newly applied departures participate with velocity = 1 (FR-013)
-        state = movementEngine.tick(state, topology, random)
+        val currencyBeforeMovement = state.inventory.currency
+        val movementResult = movementEngine.tick(state, topology, random)
+        state = movementResult.state
+
+        // Diagnostic logging of trip arrivals lives here (not in the side-effect-free movement
+        // engine). The running wallet total for CurrencyEarned is reconstructed by accumulating
+        // each arrival's reward onto the pre-movement balance, in arrival order.
+        var runningTotal = currencyBeforeMovement
+        for (arrival in movementResult.arrivals) {
+            logger.log(
+                GameLogEvent.DestinationReached(
+                    arrival.vehicleId,
+                    arrival.buildingId,
+                    arrival.perfectTravelTicks,
+                    arrival.elapsedTicks,
+                ),
+            )
+            runningTotal += arrival.reward
+            logger.log(GameLogEvent.CurrencyEarned(arrival.vehicleId, arrival.reward, runningTotal))
+        }
 
         // Record a bounded performance-history sample for this tick. Rolling window keeps the
         // serialised save and RenderFrame snapshots memory-safe over a long session.
@@ -68,7 +88,7 @@ class SimulationEngineImpl(
         state = state.copy(performanceHistory = history)
         logger.log(GameLogEvent.MetricsRecorded(sample))
 
-        return state
+        return TickResult(state, movementResult.arrivals)
     }
 
     override fun computeMetrics(state: SessionState): PerformanceSnapshot =

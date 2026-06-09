@@ -56,7 +56,7 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val edgeId = EdgeId("corridor_E1")
         val topology = singleEdgeTopology(edgeId, cellCount = 120)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         // Six vehicles spaced one cell apart (gap=1) on a long single edge.
         // Initial: positions [10, 8, 6, 4, 2, 0], all velocity=1.
@@ -92,7 +92,7 @@ class VehicleMovementEngineTest {
 
         var state = sessionWith(vehicles, config)
         for ((tickIdx, expectedRow) in expected.withIndex()) {
-            state = engine.tick(state, topology, Random(0L))
+            state = engine.tick(state, topology, Random(0L)).state
             val moving = state.vehicles.map { v -> (v.state as VehicleState.Moving).position.cell }
             assertEquals(
                 expectedRow,
@@ -109,7 +109,7 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0.1f, vMax = 5f)
         val edgeId = EdgeId("invariant_E1")
         val topology = singleEdgeTopology(edgeId, cellCount = 200)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         // 12 vehicles tightly packed; dawdling can create varied dynamics.
         val initialCells = listOf(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22)
@@ -121,7 +121,7 @@ class VehicleMovementEngineTest {
             }
             var state = sessionWith(vehicles, config)
             repeat(40) { tick ->
-                state = engine.tick(state, topology, random)
+                state = engine.tick(state, topology, random).state
                 val cellPositions = state.vehicles
                     .mapNotNull { v -> (v.state as? VehicleState.Moving)?.position }
                 val distinct = cellPositions.toSet()
@@ -147,7 +147,7 @@ class VehicleMovementEngineTest {
             entranceCellIndex = entranceCellIdx,
             buildingId = buildingId,
         )
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         // Vehicle starts at cell 0, v=1, on its final edge (remainingRoute size 1).
         // It must decelerate so it arrives at cell 12 exactly, never overshoots.
@@ -164,7 +164,7 @@ class VehicleMovementEngineTest {
         val visitedPositions = mutableListOf<Int>()
         var parkedAtTick: Int? = null
         for (tick in 1..15) {
-            state = engine.tick(state, topology, Random(0L))
+            state = engine.tick(state, topology, Random(0L)).state
             val v = state.vehicles.single()
             when (val s = v.state) {
                 is VehicleState.Moving -> {
@@ -198,14 +198,14 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val edgeId = EdgeId("blocked_edge")
         val topology = singleEdgeTopology(edgeId, cellCount = 100)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val blocker = movingVehicle("blocker", CellPos(edgeId, 10), velocity = 0, route = listOf(edgeId))
         var blocked = movingVehicle("blocked", CellPos(edgeId, 9), velocity = 3, route = listOf(edgeId))
 
         // Fresh blocker each iteration keeps it at cell 10, maintaining gap = 0 for blocked.
         repeat(5) { tick ->
-            val result = engine.tick(sessionWith(listOf(blocked, blocker), config), topology, Random(0))
+            val result = engine.tick(sessionWith(listOf(blocked, blocker), config), topology, Random(0)).state
             blocked = result.vehicles.first { it.id.value == "blocked" }
             val ms = blocked.state as VehicleState.Moving
             assertEquals(tick + 1, ms.stationaryTicks, "stationaryTicks after ${tick + 1} blocked ticks")
@@ -214,7 +214,7 @@ class VehicleMovementEngineTest {
         }
 
         // Remove the blocker — vehicle must resume and reset stationaryTicks on the first advance.
-        val result = engine.tick(sessionWith(listOf(blocked), config), topology, Random(0))
+        val result = engine.tick(sessionWith(listOf(blocked), config), topology, Random(0)).state
         val unblocked = result.vehicles.single().state as VehicleState.Moving
         assertTrue(unblocked.position.cell > 9, "position must advance after unblocking")
         assertEquals(0, unblocked.stationaryTicks, "stationaryTicks must reset to 0 on first advance")
@@ -227,10 +227,10 @@ class VehicleMovementEngineTest {
     fun intersectionAdmissionProceedsWhenInternalPathHeadIsFree() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
-        val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0)).state
 
         val state = result.vehicles.single().state as VehicleState.Moving
         assertEquals(fix.internalId, state.position.edgeId, "Vehicle should enter internal path when head is free")
@@ -240,11 +240,11 @@ class VehicleMovementEngineTest {
     fun intersectionAdmissionBlockedWhenInternalPathHeadIsOccupied() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val v1 = movingVehicle("v1", CellPos(fix.approachId, 4), velocity = 1, route = listOf(fix.approachId, fix.internalId, fix.exitId))
         val blocker = movingVehicle("v2", CellPos(fix.internalId, 0), velocity = 1, route = listOf(fix.internalId, fix.exitId))
-        val result = engine.tick(sessionWith(listOf(v1, blocker), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, blocker), config), fix.graph, Random(0)).state
 
         val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
         assertEquals(fix.approachId, v1After.position.edgeId, "V1 should remain on approach when internal-path head is occupied")
@@ -257,13 +257,13 @@ class VehicleMovementEngineTest {
     fun outputNodeConflictExactlyOneVehicleAdvancesWhenTwoTargetSameCell() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = dualInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         // Both vehicles at last cell of their respective internal paths (cellCount=3, cell=2).
         // With v=1 each advances 2 cells → exit_E cell 1; conflict on the same target cell.
         val v1 = movingVehicle("v1", CellPos(fix.internal1Id, 2), velocity = 1, route = listOf(fix.internal1Id, fix.exitId))
         val v2 = movingVehicle("v2", CellPos(fix.internal2Id, 2), velocity = 1, route = listOf(fix.internal2Id, fix.exitId))
-        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0)).state
 
         val onExit = result.vehicles.filter { (it.state as VehicleState.Moving).position.edgeId == fix.exitId }
         val notOnExit = result.vehicles.filter { (it.state as VehicleState.Moving).position.edgeId != fix.exitId }
@@ -278,12 +278,12 @@ class VehicleMovementEngineTest {
     fun roundaboutRingEdgesBlockViaOccupancyIdenticallyToRoadEdges() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = roundaboutRingTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         // V2 directly ahead of V1 (gap = 0) on the roundabout ring (isIntersectionPath = true).
         val v1 = movingVehicle("v1", CellPos(fix.ringId, 2), velocity = 2, route = listOf(fix.ringId, fix.exitId))
         val v2 = movingVehicle("v2", CellPos(fix.ringId, 3), velocity = 2, route = listOf(fix.ringId, fix.exitId))
-        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0)).state
 
         val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
         val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
@@ -309,7 +309,7 @@ class VehicleMovementEngineTest {
     fun roundaboutTransitTimeEqualsPathLengthWithPerEdgeCap() {
         // Road vMax=5 (realistic); per-edge cap on roundabout paths is vMaxRoundabout=1.
         val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         for (cellCount in listOf(2, 4, 6, 8)) {
             val fix = roundaboutSinglePathFixture(cellCount, maxVelocity = config.vMaxRoundabout)
@@ -323,7 +323,7 @@ class VehicleMovementEngineTest {
 
             var ticks = 0
             while (true) {
-                state = engine.tick(state, fix.graph, Random(0))
+                state = engine.tick(state, fix.graph, Random(0)).state
                 ticks++
                 val pos = (state.vehicles.single().state as VehicleState.Moving).position
                 if (pos.edgeId != fix.ringId) break
@@ -347,7 +347,7 @@ class VehicleMovementEngineTest {
     @Test
     fun vehicleApproachingRoundaboutAtHighSpeedEntersAtCellZero() {
         val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         // approach (10 cells) → 8-cell U-turn ring → exit (20 cells)
         val fix = roundaboutApproachFixture(approachCells = 10, ringCells = 8,
@@ -360,7 +360,7 @@ class VehicleMovementEngineTest {
         // Run until the vehicle first appears on the ring edge.
         var entryCell: Int? = null
         for (tick in 1..20) {
-            state = engine.tick(state, fix.graph, Random(0))
+            state = engine.tick(state, fix.graph, Random(0)).state
             val pos = (state.vehicles.single().state as VehicleState.Moving).position
             if (pos.edgeId == fix.ringId) { entryCell = pos.cell; break }
         }
@@ -381,7 +381,7 @@ class VehicleMovementEngineTest {
     @Test
     fun intersectionLookLeftBlocksEntryWhenPriorityVehicleAtEntry() {
         val config = BalanceConfig(vMax = 5f, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         val fix = intersectionLookLeftFixture()
 
         // V1 (N arm, priority): already at cell 0 of path_N (entry).
@@ -391,7 +391,7 @@ class VehicleMovementEngineTest {
         val v2 = movingVehicle("v2", CellPos(fix.approachWId, 0), velocity = 1,
             route = listOf(fix.approachWId, fix.pathWId, fix.exitWId))
 
-        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0)).state
 
         val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
         assertEquals(fix.approachWId, v2After.position.edgeId,
@@ -406,7 +406,7 @@ class VehicleMovementEngineTest {
     @Test
     fun intersectionEntryBlockedByExitCellVehicle() {
         val config = BalanceConfig(vMax = 5f, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         val fix = intersectionLookLeftFixture()
 
         // V1 (N arm, priority): at cell 2 — the last/exit cell of the 3-cell path_N.
@@ -416,7 +416,7 @@ class VehicleMovementEngineTest {
         val v2 = movingVehicle("v2", CellPos(fix.approachWId, 0), velocity = 1,
             route = listOf(fix.approachWId, fix.pathWId, fix.exitWId))
 
-        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0)).state
 
         val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
         assertEquals(fix.approachWId, v2After.position.edgeId,
@@ -429,14 +429,14 @@ class VehicleMovementEngineTest {
     @Test
     fun intersectionEntryAllowedWhenPriorityPathFree() {
         val config = BalanceConfig(vMax = 5f, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         val fix = intersectionLookLeftFixture()
 
         // No vehicle on the N-arm path — W-arm vehicle should enter freely.
         val v2 = movingVehicle("v2", CellPos(fix.approachWId, 0), velocity = 1,
             route = listOf(fix.approachWId, fix.pathWId, fix.exitWId))
 
-        val result = engine.tick(sessionWith(listOf(v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v2), config), fix.graph, Random(0)).state
 
         val v2After = result.vehicles.first { it.id.value == "v2" }.state as VehicleState.Moving
         assertEquals(fix.pathWId, v2After.position.edgeId,
@@ -453,7 +453,7 @@ class VehicleMovementEngineTest {
     @Test
     fun roundaboutCellConflictBlocksAdmissionAtCellZero() {
         val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         val fix = roundaboutConflictFixture()
 
         // V1 at the last approach cell, about to enter ring_A; ring_A cell 0 itself is free.
@@ -463,7 +463,7 @@ class VehicleMovementEngineTest {
         val v2 = movingVehicle("v2", CellPos(fix.ringBId, 2), velocity = 0,
             route = listOf(fix.ringBId, fix.exitBId))
 
-        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0)).state
 
         val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
         assertEquals(fix.approachId, v1After.position.edgeId,
@@ -479,7 +479,7 @@ class VehicleMovementEngineTest {
     @Test
     fun roundaboutAdjacentSegmentConflictBlocksEntry() {
         val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         val fix = roundaboutAdjacentConflictFixture()
 
         // V1 at last approach cell, about to enter ring_A (addr s=1, entry cell addr (1,0)).
@@ -490,7 +490,7 @@ class VehicleMovementEngineTest {
         val v2 = movingVehicle("v2", CellPos(fix.ringBId, 1), velocity = 0,
             route = listOf(fix.ringBId, fix.exitBId))
 
-        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0)).state
 
         val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
         assertEquals(fix.approachId, v1After.position.edgeId,
@@ -507,7 +507,7 @@ class VehicleMovementEngineTest {
     @Test
     fun roundaboutExitCellConflictBlocksMidRingAdvancement() {
         val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         // Re-use the same fixture; ring_A cell 1 conflicts with ring_B cell 2+1=3... actually
         // we need a fixture where ring_A cell 1 conflicts with ring_B LAST CELL (cell 5).
         val fix = roundaboutExitConflictFixture()
@@ -519,7 +519,7 @@ class VehicleMovementEngineTest {
         val v2 = movingVehicle("v2", CellPos(fix.ringBId, 5), velocity = 0,
             route = listOf(fix.ringBId, fix.exitBId))
 
-        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1, v2), config), fix.graph, Random(0)).state
 
         val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
         assertEquals(fix.ringAId, v1After.position.edgeId,
@@ -531,14 +531,14 @@ class VehicleMovementEngineTest {
     @Test
     fun roundaboutAdmissionAllowedWhenConflictCellFree() {
         val config = BalanceConfig(vMax = 5f, vMaxRoundabout = 1, dawdlingProbability = 0f)
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         val fix = roundaboutConflictFixture()
 
         // V1 alone: ring_A cell 0 is free and no conflict cell is occupied.
         val v1 = movingVehicle("v1", CellPos(fix.approachId, 0), velocity = 1,
             route = listOf(fix.approachId, fix.ringAId, fix.exitAId))
 
-        val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0))
+        val result = engine.tick(sessionWith(listOf(v1), config), fix.graph, Random(0)).state
 
         val v1After = result.vehicles.first { it.id.value == "v1" }.state as VehicleState.Moving
         assertEquals(fix.ringAId, v1After.position.edgeId,
@@ -553,7 +553,7 @@ class VehicleMovementEngineTest {
     fun vehicleStopsAtRedLight() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val iid = fix.graph.intersections.keys.single()
         val redPhase = SignalPhase("red", emptySet())  // internal path not in greenPaths → red
@@ -564,7 +564,7 @@ class VehicleMovementEngineTest {
             signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
         )
 
-        val result = engine.tick(state, fix.graph, Random(0))
+        val result = engine.tick(state, fix.graph, Random(0)).state
 
         val after = result.vehicles.single().state as VehicleState.Moving
         assertEquals(0, after.velocity, "Vehicle should stop at red light")
@@ -576,7 +576,7 @@ class VehicleMovementEngineTest {
     fun vehicleProceedsOnGreen() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val iid = fix.graph.intersections.keys.single()
         val greenPhase = SignalPhase("green", setOf(fix.internalId))
@@ -587,7 +587,7 @@ class VehicleMovementEngineTest {
             signalOutput = mapOf(iid to SignalOutput(greenPhase, null, Int.MAX_VALUE))
         )
 
-        val result = engine.tick(state, fix.graph, Random(0))
+        val result = engine.tick(state, fix.graph, Random(0)).state
 
         val after = result.vehicles.single().state as VehicleState.Moving
         assertEquals(fix.internalId, after.position.edgeId, "Vehicle must enter intersection on green")
@@ -601,7 +601,7 @@ class VehicleMovementEngineTest {
     fun goOnRedCommittedVehicleEntersOnRed() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f, goOnRedVelocityThreshold = 2)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val iid = fix.graph.intersections.keys.single()
         val redPhase = SignalPhase("red", emptySet())
@@ -613,7 +613,7 @@ class VehicleMovementEngineTest {
             signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
         )
 
-        val result = engine.tick(state, fix.graph, Random(0))
+        val result = engine.tick(state, fix.graph, Random(0)).state
 
         val after = result.vehicles.single().state as VehicleState.Moving
         assertNotEquals(fix.approachId, after.position.edgeId,
@@ -628,7 +628,7 @@ class VehicleMovementEngineTest {
     fun goOnRedNonCommittedVehicleStops() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f, goOnRedVelocityThreshold = 2)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val iid = fix.graph.intersections.keys.single()
         val redPhase = SignalPhase("red", emptySet())
@@ -641,7 +641,7 @@ class VehicleMovementEngineTest {
             signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
         )
 
-        val result = engine.tick(state, fix.graph, Random(0))
+        val result = engine.tick(state, fix.graph, Random(0)).state
 
         val after = result.vehicles.single().state as VehicleState.Moving
         assertEquals(fix.approachId, after.position.edgeId,
@@ -658,7 +658,7 @@ class VehicleMovementEngineTest {
     fun vehicleAlreadyInsideIntersectionNotReGated() {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val fix = singleInternalPathTopology()
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
 
         val iid = fix.graph.intersections.keys.single()
         val redPhase = SignalPhase("red", emptySet())
@@ -670,7 +670,7 @@ class VehicleMovementEngineTest {
             signalOutput = mapOf(iid to SignalOutput(redPhase, null, Int.MAX_VALUE))
         )
 
-        val result = engine.tick(state, fix.graph, Random(0))
+        val result = engine.tick(state, fix.graph, Random(0)).state
 
         val after = result.vehicles.single().state as VehicleState.Moving
         assertNotEquals(CellPos(fix.internalId, 1), after.position,
@@ -1267,7 +1267,7 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val city = HardCodedCityGenerator().generate(Random(0))
         val topology = city.topology
-        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine: VehicleMovementEngine = VehicleMovementEngineImpl(config)
         val random = Random(0)
 
         var scenariosRun = 0
@@ -1291,7 +1291,7 @@ class VehicleMovementEngineTest {
                 var state = sessionWithCity(listOf(vehicle), config, city)
                 var arrived = false
                 for (tick in 1..800) {
-                    state = engine.tick(state, topology, random)
+                    state = engine.tick(state, topology, random).state
                     val v = state.vehicles.singleOrNull() ?: break
                     if (v.state is VehicleState.Parked) {
                         assertEquals(
@@ -1337,15 +1337,13 @@ class VehicleMovementEngineTest {
         val edgeId = EdgeId("eco")
         val entrance = CellPos(edgeId, 2)
         val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 3, entranceCellIndex = 2, buildingId = BuildingId("dst"))
-        val logger = CapturingLogger()
-        val engine = VehicleMovementEngineImpl(config, logger)
+        val engine = VehicleMovementEngineImpl(config)
 
         val result = engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 10, elapsed = 10)), config), topology, Random(0))
 
-        val earned = logger.events.filterIsInstance<GameLogEvent.CurrencyEarned>().single()
-        assertEquals(config.baseTripReward, earned.amount, 1e-3f)
-        assertEquals(config.baseTripReward, earned.newTotal, 1e-3f)
-        assertEquals(config.baseTripReward, result.inventory.currency, 1e-3f)
+        val arrival = result.arrivals.single()
+        assertEquals(config.baseTripReward, arrival.reward, 1e-3f)
+        assertEquals(config.baseTripReward, result.state.inventory.currency, 1e-3f)
     }
 
     // T-ECO-02: elapsed == 2× perfect → efficiency 0.5 → half base reward.
@@ -1355,30 +1353,28 @@ class VehicleMovementEngineTest {
         val edgeId = EdgeId("eco")
         val entrance = CellPos(edgeId, 2)
         val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 3, entranceCellIndex = 2, buildingId = BuildingId("dst"))
-        val logger = CapturingLogger()
-        val engine = VehicleMovementEngineImpl(config, logger)
+        val engine = VehicleMovementEngineImpl(config)
 
-        engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 10, elapsed = 20)), config), topology, Random(0))
+        val result = engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 10, elapsed = 20)), config), topology, Random(0))
 
-        val earned = logger.events.filterIsInstance<GameLogEvent.CurrencyEarned>().single()
-        assertEquals(config.baseTripReward * 0.5f, earned.amount, 1e-3f)
+        assertEquals(config.baseTripReward * 0.5f, result.arrivals.single().reward, 1e-3f)
     }
 
-    // T-ECO-03: DestinationReached carries the Moving travel-time fields at arrival.
+    // T-ECO-03: the TripArrival carries the Moving travel-time fields at arrival.
     @Test
-    fun economyDestinationReachedCarriesTravelTimes() {
+    fun economyTripArrivalCarriesTravelTimes() {
         val config = BalanceConfig()
         val edgeId = EdgeId("eco")
         val entrance = CellPos(edgeId, 2)
         val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 3, entranceCellIndex = 2, buildingId = BuildingId("dst"))
-        val logger = CapturingLogger()
-        val engine = VehicleMovementEngineImpl(config, logger)
+        val engine = VehicleMovementEngineImpl(config)
 
-        engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 7, elapsed = 13)), config), topology, Random(0))
+        val result = engine.tick(sessionWith(listOf(arrivedVehicle("v1", entrance, edgeId, perfect = 7, elapsed = 13)), config), topology, Random(0))
 
-        val reached = logger.events.filterIsInstance<GameLogEvent.DestinationReached>().single()
-        assertEquals(7, reached.perfectTravelTicks)
-        assertEquals(13, reached.elapsedTicks)
+        val arrival = result.arrivals.single()
+        assertEquals(7, arrival.perfectTravelTicks)
+        assertEquals(13, arrival.elapsedTicks)
+        assertEquals(BuildingId("dst"), arrival.buildingId)
     }
 
     // T-ECO-04: elapsedTicks increments exactly once per NS tick.
@@ -1387,7 +1383,7 @@ class VehicleMovementEngineTest {
         val config = BalanceConfig(dawdlingProbability = 0f, vMax = 5f)
         val edgeId = EdgeId("long")
         val topology = singleEdgeTopology(edgeId, cellCount = 120)
-        val engine = VehicleMovementEngineImpl(config, NoOpGameLogger)
+        val engine = VehicleMovementEngineImpl(config)
         val vehicle = Vehicle(
             id = VehicleId("v1"),
             homeBuilding = BuildingId("home"),
@@ -1405,7 +1401,7 @@ class VehicleMovementEngineTest {
 
         var state = sessionWith(listOf(vehicle), config)
         val n = 5
-        repeat(n) { state = engine.tick(state, topology, Random(0)) }
+        repeat(n) { state = engine.tick(state, topology, Random(0)).state }
 
         val moving = state.vehicles.single().state as VehicleState.Moving
         assertEquals(n, moving.elapsedTicks)
@@ -1418,8 +1414,7 @@ class VehicleMovementEngineTest {
         val edgeId = EdgeId("eco5")
         val entrance = CellPos(edgeId, 10)
         val topology = singleEdgeTopologyWithEntrance(edgeId, cellCount = 11, entranceCellIndex = 10, buildingId = BuildingId("dst"))
-        val logger = CapturingLogger()
-        val engine = VehicleMovementEngineImpl(config, logger)
+        val engine = VehicleMovementEngineImpl(config)
         val vehicle = Vehicle(
             id = VehicleId("v1"),
             homeBuilding = BuildingId("home"),
@@ -1435,16 +1430,19 @@ class VehicleMovementEngineTest {
             ),
         )
 
-        var state = engine.tick(sessionWith(listOf(vehicle), config), topology, Random(0))
+        var result = engine.tick(sessionWith(listOf(vehicle), config), topology, Random(0))
+        var state = result.state
         assertEquals(42, (state.vehicles.single().state as VehicleState.Moving).scheduledPerfectTravelTicks)
 
+        val arrivals = result.arrivals.toMutableList()
         var ticks = 1
         while (state.vehicles.single().state is VehicleState.Moving && ticks < 100) {
-            state = engine.tick(state, topology, Random(0))
+            result = engine.tick(state, topology, Random(0))
+            state = result.state
+            arrivals += result.arrivals
             ticks++
         }
-        val reached = logger.events.filterIsInstance<GameLogEvent.DestinationReached>().single()
-        assertEquals(42, reached.perfectTravelTicks)
+        assertEquals(42, arrivals.single().perfectTravelTicks)
     }
 
     // T-ECO-08: two vehicles arriving in the same tick each earn, wallet accumulates both.
@@ -1458,8 +1456,7 @@ class VehicleMovementEngineTest {
             entranceMap = mapOf(e1 to BuildingId("b1"), e2 to BuildingId("b2")),
             buildingEntrancesMap = mapOf(BuildingId("b1") to listOf(e1), BuildingId("b2") to listOf(e2)),
         )
-        val logger = CapturingLogger()
-        val engine = VehicleMovementEngineImpl(config, logger)
+        val engine = VehicleMovementEngineImpl(config)
         val vehicles = listOf(
             arrivedVehicle("v1", e1, edgeId, perfect = 10, elapsed = 10),
             arrivedVehicle("v2", e2, edgeId, perfect = 10, elapsed = 10),
@@ -1467,14 +1464,9 @@ class VehicleMovementEngineTest {
 
         val result = engine.tick(sessionWith(vehicles, config), topology, Random(0))
 
-        val earned = logger.events.filterIsInstance<GameLogEvent.CurrencyEarned>()
-        assertEquals(2, earned.size)
-        assertEquals(2f * config.baseTripReward, result.inventory.currency, 1e-3f)
-    }
-
-    private class CapturingLogger : GameLogger {
-        val events = mutableListOf<GameLogEvent>()
-        override fun log(event: GameLogEvent) { events.add(event) }
+        assertEquals(2, result.arrivals.size)
+        assertEquals(setOf(BuildingId("b1"), BuildingId("b2")), result.arrivals.map { it.buildingId }.toSet())
+        assertEquals(2f * config.baseTripReward, result.state.inventory.currency, 1e-3f)
     }
 }
 

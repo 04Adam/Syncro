@@ -17,7 +17,9 @@ import syncro.domain.persistence.SessionState
 import syncro.domain.simulation.BalanceConfig
 import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.GameLogEvent
+import syncro.domain.simulation.GameLogger
 import syncro.domain.simulation.GameTime
+import syncro.domain.simulation.NoOpGameLogger
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.simulation.SimulationEngine
 import syncro.domain.simulation.UpgradeInventory
@@ -31,7 +33,9 @@ class GameViewModel(
     private val cityGenerator: CityGenerator,
     initialSession: SessionState,
     private val scope: CoroutineScope,
-    private val feedbackLogger: FeedbackGameLogger? = null,
+    // Plain diagnostic logger — used only to mirror successful purchases (CurrencySpent). Trip-reward
+    // feedback no longer flows through a logger; the GameLoop emits it from TickResult.arrivals.
+    private val logger: GameLogger = NoOpGameLogger,
 ) {
     // Shared epoch for interpolation: GameLoop records lastTickNs relative to this mark,
     // and GameScreen computes frameNs against the same mark so their difference is always
@@ -59,11 +63,10 @@ class GameViewModel(
     private val _feedback = MutableSharedFlow<UserFeedback>(extraBufferCapacity = 8)
     val feedback: SharedFlow<UserFeedback> = _feedback.asSharedFlow()
 
-    init {
-        // Bridge domain trip-arrival log events onto the transient feedback channel so the UI can
-        // pop a "+§reward" label over the building. log() runs on Dispatchers.Default (engine tick),
-        // matching the feedback emission contract.
-        feedbackLogger?.sink = { _feedback.tryEmit(it) }
+    // Emit a one-shot UI feedback event. Called by the GameLoop (on Dispatchers.Default) to surface
+    // TickResult.arrivals as "+§reward" labels, matching the feedback emission contract.
+    fun emitFeedback(f: UserFeedback) {
+        _feedback.tryEmit(f)
     }
 
     private val actions = Channel<PlayerAction>(Channel.UNLIMITED)
@@ -87,7 +90,7 @@ class GameViewModel(
             // CurrencyEarned for trip rewards. The wallet floor is 0, so state.inventory.currency
             // is the authoritative post-deduction total.
             if (feedback is UserFeedback.UpgradePurchased) {
-                feedbackLogger?.log(
+                logger.log(
                     GameLogEvent.CurrencySpent(
                         reason = feedback.upgradeName,
                         amount = feedback.cost,

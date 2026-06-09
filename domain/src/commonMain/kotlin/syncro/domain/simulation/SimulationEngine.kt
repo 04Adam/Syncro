@@ -7,7 +7,8 @@ interface SimulationEngine {
 
     // Advance the simulation by one discrete Nagel–Schreckenberg tick.
     // Pure function — must complete in ≤ 8 ms on reference hardware.
-    fun tick(current: SessionState): SessionState
+    // Returns a TickResult: the new state plus the trip arrivals to surface as UI feedback.
+    fun tick(current: SessionState): TickResult
 
     fun computeMetrics(state: SessionState): PerformanceSnapshot
 
