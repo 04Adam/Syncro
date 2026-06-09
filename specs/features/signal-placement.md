@@ -52,20 +52,39 @@ Costs: `costFixedTimeSignal` / `costInductiveLoop` / `costTrafficCamera`.
 
 ---
 
-## § 2 — Placement affordance (`composeApp`)
+## § 2 — Evolution marker (`composeApp`)
 
-`SignalPlacementLayer` draws a "+" disc at the top-right corner of every **manual, controllable**
-(X/T) intersection. `signalPlusMarkerCenter()` and `showsSignalPlus()` are shared by the layer and
-the `GameScreen` tap hit-test so both agree on marker geometry.
+`SignalPlacementLayer` draws a disc at the top-right corner of every **controllable** (X/T)
+intersection that still has a higher tier to reach (i.e. tier `< CAMERA`). The disc shows the glyph
+of the **next** tier the player would build — the clock / inductive-loop / camera icons translated
+from the SignalTiers SVG set (`SignalTierIcons.kt`, `drawTierMarker`). So the ladder reads
+Manual → (clock) → (loop) → (camera), and the marker disappears once a `TrafficCamera` is reached.
 
-`GameScreen` tap order:
-1. If the tap lands within `SIGNAL_PLUS_HIT_RADIUS_TILES` of a "+" marker →
-   `dispatch(UpgradeSignalTier(id, FIXED_TIME))` and consume the tap.
-2. Otherwise, the existing manual phase-advance behaviour on the tapped tile (unchanged).
+The marker is **hold-to-upgrade**, not tap:
+- Pressing an affordable marker starts a fill animation (`HOLD_TO_UPGRADE_MS`, bottom-up liquid
+  sweep). Holding until the fill completes → `dispatch(UpgradeSignalTier(id, nextTier))`, which the
+  reducer charges and validates. Releasing early — or dragging past touch slop — cancels with no
+  charge.
+- A marker whose next tier costs more than `inventory.currency` is drawn **greyed and ignores
+  presses** (`signalPlusEnabled()` is false); the press falls through to the city canvas.
 
-After conversion the intersection is no longer `ManualControl`, so its "+" disappears and tapping it
-does nothing (parameter-editing UI is future work). Roundabouts/dead-ends never show a "+"
-(`isControllableIntersection()` is false).
+`SignalPlacementLayer` is **purely visual** (no `pointerInput`): it renders the markers from the
+snapshot plus the `heldMarker` / `holdProgress` it is handed. All gesture handling stays in
+`GameScreen`, which owns the input — overlays must not add competing `pointerInput`s (an earlier
+attempt to put the hold handler in the overlay broke phase-advance taps, because two sibling layout
+nodes then fought over the same press).
+
+`GameScreen` resolves both intersection gestures in **one** `awaitEachGesture` detector (so hold and
+tap never compete for the `down`, which `detectTapGestures` consumes eagerly): on `down` it hit-tests
+the press via `signalMarkerAt()`; a hit on an affordable marker runs the hold-to-upgrade fill
+(consuming the press), and anything else is a `waitForUpOrCancellation()` tap that advances a manual
+intersection's phase. The down is left unconsumed in the tap path so the separate
+`detectTransformGestures` can still take over for pan/zoom on movement. The fill animation and
+`heldMarker`/`holdProgress` state live in the `GameScreen` composable; on completion it dispatches
+`UpgradeSignalTier(id, nextTier)`.
+
+`nextSignalTier()` mirrors the reducer's private ladder so the UI knows the target tier and cost.
+Roundabouts/dead-ends never show a marker (`isControllableIntersection()` is false).
 
 ---
 
