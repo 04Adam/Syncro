@@ -17,4 +17,6 @@ object CityPalette {
     // "+" affordance for placing an automatic signal on a manual intersection.
     val SignalPlusBg     = Color(0xF24A6B57)  // deep sage disc
     val SignalPlusFg     = Color(0xFFF5F2EB)  // cream plus glyph
+    // Building entrance marker: a small white notch recessed into the building edge facing the road.
+    val EntranceNotch     = Color(0xFFFAF8F2)  // soft white
 }

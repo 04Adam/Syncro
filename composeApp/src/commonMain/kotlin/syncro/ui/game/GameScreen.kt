@@ -189,6 +189,7 @@ fun GameScreen(viewModel: GameViewModel) {
                 for (building in city.buildings.values) {
                     val rect = buildingRects[building.id] ?: continue
                     drawBuilding(rect, building.type, alpha = 1f)
+                    drawBuildingEntrances(building, tileSizePx)
                 }
             }
         }
@@ -215,6 +216,14 @@ fun GameScreen(viewModel: GameViewModel) {
         // "+" affordance for placing automatic signals, above vehicles so it is never hidden.
         if (viewport.scale > 0f) {
             SignalPlacementLayer(
+                viewModel = viewModel,
+                viewport = viewport,
+            )
+        }
+
+        // Floating "+§reward" labels over buildings as vehicles complete their trips.
+        if (viewport.scale > 0f) {
+            MoneyPopupLayer(
                 viewModel = viewModel,
                 viewport = viewport,
             )
