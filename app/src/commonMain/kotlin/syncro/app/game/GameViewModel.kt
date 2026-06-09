@@ -33,8 +33,6 @@ class GameViewModel(
     private val cityGenerator: CityGenerator,
     initialSession: SessionState,
     private val scope: CoroutineScope,
-    // Plain diagnostic logger — used only to mirror successful purchases (CurrencySpent). Trip-reward
-    // feedback no longer flows through a logger; the GameLoop emits it from TickResult.arrivals.
     private val logger: GameLogger = NoOpGameLogger,
 ) {
     // Shared epoch for interpolation: GameLoop records lastTickNs relative to this mark,

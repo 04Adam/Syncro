@@ -46,8 +46,6 @@ class GameLoop(
                 }
                 val result = engine.tick(session)
                 session = result.state
-                // Surface each trip arrival as a one-shot "+§reward" feedback event. This is the
-                // sole feedback path for arrivals — driven by TickResult data, not a logger sink.
                 result.arrivals.forEach {
                     viewModel.emitFeedback(UserFeedback.TripReward(it.buildingId, it.reward))
                 }
