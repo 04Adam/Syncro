@@ -277,6 +277,7 @@ fun GameScreen(viewModel: GameViewModel) {
         // HUD overlay
         HUDLayer(
             viewModel = viewModel,
+            frameNs = frameNs,
             modifier = Modifier.fillMaxSize()
         )
     }

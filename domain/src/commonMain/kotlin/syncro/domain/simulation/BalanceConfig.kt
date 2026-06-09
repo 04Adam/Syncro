@@ -13,7 +13,7 @@ data class BalanceConfig(
     val ticksPerInGameDay: Int = 480,
     // Rolling-window cap on SessionState.performanceHistory. One in-game day of samples;
     // bounds memory and serialised-save size over a long session.
-    val performanceHistorySize: Int = 480,
+    val performanceHistorySize: Int = ticksPerInGameDay,
 
     // ── Traffic physics ──────────────────────────────────────────────────────
 
