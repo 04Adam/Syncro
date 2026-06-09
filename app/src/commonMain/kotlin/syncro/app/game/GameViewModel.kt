@@ -69,7 +69,11 @@ class GameViewModel(
         }
         // Apply eagerly to the optimistic mirror so the UI responds before the next game-loop tick.
         // Timing fields are preserved — only nextSnapshot is replaced (RenderFrame contract).
-        val updated = applyPlayerAction(action, _currentSession)
+        // Feedback is emitted here (and only here): the GameLoop applies the same action to its
+        // authoritative session but ignores feedback, so each action yields exactly one event.
+        val outcome = applyPlayerAction(action, _currentSession)
+        outcome.feedback?.let { _feedback.tryEmit(it) }
+        val updated = outcome.state
         if (updated !== _currentSession) {
             _currentSession = updated
             val derived = toGameState(updated, _appControl.value)

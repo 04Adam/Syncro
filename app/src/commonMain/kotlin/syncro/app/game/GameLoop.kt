@@ -40,7 +40,9 @@ class GameLoop(
                 val tickStart = TimeSource.Monotonic.markNow()
                 while (true) {
                     val action = viewModel.tryReceiveAction() ?: break
-                    session = applyPlayerAction(action, session)
+                    // Authoritative apply; feedback was already emitted by the optimistic path in
+                    // GameViewModel.dispatch(), so only the resulting state is taken here.
+                    session = applyPlayerAction(action, session).state
                 }
                 session = engine.tick(session)
                 val currentTickNs = epoch.elapsedNow().inWholeNanoseconds

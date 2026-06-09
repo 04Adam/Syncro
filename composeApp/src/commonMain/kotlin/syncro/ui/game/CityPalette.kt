@@ -14,4 +14,7 @@ object CityPalette {
     val CarDealership    = Color(0xFFB8A8C8)
     // Signal-phase overlay: muted sage green matching the warm palette, 80% alpha.
     val SignalGreen      = Color(0xCC84B096)
+    // "+" affordance for placing an automatic signal on a manual intersection.
+    val SignalPlusBg     = Color(0xF24A6B57)  // deep sage disc
+    val SignalPlusFg     = Color(0xFFF5F2EB)  // cream plus glyph
 }

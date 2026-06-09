@@ -34,6 +34,7 @@ import syncro.domain.city.TileType
 import syncro.domain.city.isControllableIntersection
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.traffic.SignalTier
+import syncro.domain.traffic.SignalTierType
 import syncro.ui.hud.HUDLayer
 
 private const val SCROLL_ZOOM_SPEED = 0.1f
@@ -129,13 +130,33 @@ fun GameScreen(viewModel: GameViewModel) {
                         if (vp.scale <= 0f) return@detectTapGestures
                         val worldX = (screenPos.x - vp.offsetX) / vp.scale
                         val worldY = (screenPos.y - vp.offsetY) / vp.scale
+                        val snapshot = viewModel.renderFrame.value.nextSnapshot
+
+                        // 1. "+" placement marker: convert a manual intersection to an automatic
+                        //    (FixedTime) signal that cycles phases via cycleLength + split.
+                        val hitRadius = SIGNAL_PLUS_HIT_RADIUS_TILES * tileSizePx
+                        val plusTarget = snapshot.intersectionControl.keys.firstOrNull { id ->
+                            if (!showsSignalPlus(id, snapshot)) return@firstOrNull false
+                            val c = signalPlusMarkerCenter(id.tilePos, tileSizePx)
+                            val dx = worldX - c.x
+                            val dy = worldY - c.y
+                            dx * dx + dy * dy <= hitRadius * hitRadius
+                        }
+                        if (plusTarget != null) {
+                            viewModel.dispatch(
+                                PlayerAction.UpgradeSignalTier(plusTarget, SignalTierType.FIXED_TIME)
+                            )
+                            return@detectTapGestures
+                        }
+
+                        // 2. Otherwise, manual phase advance on the tapped intersection tile.
                         val tilePos = TilePos(
                             col = floor(worldX / tileSizePx).toInt(),
                             row = floor(worldY / tileSizePx).toInt(),
                         )
                         val intersectionId = IntersectionId(tilePos)
                         val isControllable = city.tiles[tilePos]?.isControllableIntersection() == true
-                        val isManual = viewModel.renderFrame.value.nextSnapshot
+                        val isManual = snapshot
                             .intersectionControl[intersectionId]?.signalTier is SignalTier.ManualControl
                         if (isControllable && isManual) {
                             viewModel.dispatch(PlayerAction.AdvancePhase(intersectionId))
@@ -188,6 +209,14 @@ fun GameScreen(viewModel: GameViewModel) {
                 viewport = viewport,
                 frameNs = frameNs,
                 geometry = geometry,
+            )
+        }
+
+        // "+" affordance for placing automatic signals, above vehicles so it is never hidden.
+        if (viewport.scale > 0f) {
+            SignalPlacementLayer(
+                viewModel = viewModel,
+                viewport = viewport,
             )
         }
 
