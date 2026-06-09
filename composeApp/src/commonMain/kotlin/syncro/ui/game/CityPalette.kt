@@ -14,9 +14,12 @@ object CityPalette {
     val CarDealership    = Color(0xFFB8A8C8)
     // Signal-phase overlay: muted sage green matching the warm palette, 80% alpha.
     val SignalGreen      = Color(0xCC84B096)
-    // "+" affordance for placing an automatic signal on a manual intersection.
-    val SignalPlusBg     = Color(0xF24A6B57)  // deep sage disc
-    val SignalPlusFg     = Color(0xFFF5F2EB)  // cream plus glyph
+    // Signal-tier evolution marker (hold-to-upgrade disc showing the next tier's icon).
+    val TierIconBg        = Color(0xF22A2F36)  // dark rim disc (ClockRim)
+    val TierIconFg        = Color(0xFFF5F2EB)  // cream glyph strokes
+    val TierIconFill      = Color(0xFF84B096)  // sage "filling" sweep during a hold
+    val TierIconDisabled  = Color(0xCC8B8478)  // greyed disc when the next tier is unaffordable
+    val TierIconDisabledFg = Color(0xFFC4BFB6) // muted glyph on a disabled disc
     // Building entrance marker: a small white notch recessed into the building edge facing the road.
     val EntranceNotch     = Color(0xFFFAF8F2)  // soft white
 }
