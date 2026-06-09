@@ -48,6 +48,10 @@ fun HUDLayer (
                 viewModel = viewModel,
                 modifier = Modifier.padding(vertical = heightPadding),
             )
+            Wallet(
+                viewModel = viewModel,
+                modifier = Modifier.padding(vertical = heightPadding),
+            )
             if (gameState.time.phase == DayPhase.NIGHT) {
                 SkipToMorningButton(
                     isActive = gameState.phase == GamePhase.SkippingToMorning,
