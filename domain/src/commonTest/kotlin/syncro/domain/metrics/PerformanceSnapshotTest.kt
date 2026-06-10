@@ -16,12 +16,13 @@ import syncro.domain.simulation.GameTime
 import syncro.domain.simulation.UpgradeInventory
 import syncro.domain.vehicle.Vehicle
 import syncro.domain.vehicle.VehicleState
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class PerformanceSnapshotTest {
 
-    private val city: City = HardCodedCityGenerator().generate()
+    private val city: City = HardCodedCityGenerator().generate(Random(0))
     private val edge = EdgeId("e0")
 
     private fun moving(id: String, velocity: Int): Vehicle {
@@ -36,6 +37,7 @@ class PerformanceSnapshotTest {
                 stationaryTicks = 0,
                 remainingRoute = route,
                 wholeRoute = route,
+                scheduledPerfectTravelTicks = 1,
             ),
         )
     }
@@ -60,6 +62,7 @@ class PerformanceSnapshotTest {
                 stationaryTicks = 0,
                 remainingRoute = route,
                 wholeRoute = route,
+                scheduledPerfectTravelTicks = 1,
             ),
         )
     }
