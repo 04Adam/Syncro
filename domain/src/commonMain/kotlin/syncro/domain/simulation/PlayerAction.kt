@@ -29,6 +29,14 @@ sealed interface PlayerAction {
         val newDurationTicks: Int,
     ) : PlayerAction
 
+    // Standalone (non-greenway) cycle-length adjustment for one intersection. The reducer clamps
+    // newCycleLengthTicks to [BalanceConfig.minCycleLengthTicks, maxCycleLengthTicks] and ignores
+    // greenway members, whose cycleLength is owned by Greenway.cycleLength.
+    data class SetCycleLength(
+        val intersectionId: IntersectionId,
+        val newCycleLengthTicks: Int,
+    ) : PlayerAction
+
     // Player draws a greenway through a sequence of intersection tiles in order.
     // Which internal paths to coordinate is resolved by the greenway algorithm.
     data class DrawGreenway(

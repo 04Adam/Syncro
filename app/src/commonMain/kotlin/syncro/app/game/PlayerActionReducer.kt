@@ -18,6 +18,7 @@ internal fun applyPlayerAction(action: PlayerAction, state: SessionState): Sessi
     is PlayerAction.UpgradeSignalTier -> throw NotImplementedError("UpgradeSignalTier")
     is PlayerAction.AddAutomation -> throw NotImplementedError("AddAutomation")
     is PlayerAction.SetPhaseDuration -> throw NotImplementedError("SetPhaseDuration")
+    is PlayerAction.SetCycleLength -> applySetCycleLength(action.intersectionId, action.newCycleLengthTicks, state)
     is PlayerAction.DrawGreenway -> throw NotImplementedError("DrawGreenway")
     is PlayerAction.DeleteGreenway -> throw NotImplementedError("DeleteGreenway")
     is PlayerAction.PurchaseGlobalUpgrade -> throw NotImplementedError("PurchaseGlobalUpgrade")
@@ -43,5 +44,30 @@ private fun applyAdvancePhase(intersectionId: IntersectionId, state: SessionStat
             signalTier = tier.copy(activePhaseIndex = nextIdx),
         )),
         signalOutput = state.signalOutput + (intersectionId to newOutput),
+    )
+}
+
+// Sets the standalone cycle length for one intersection, clamped to the configured bounds.
+// Greenway members are skipped: their cycleLength is owned by Greenway.cycleLength and must only
+// change via the (future) SetGreenwayCycleLength action. cyclePhase is scale-independent, so no
+// PhaseSchedulerState remapping is required (see signal-control.md).
+private fun applySetCycleLength(
+    intersectionId: IntersectionId,
+    newCycleLengthTicks: Int,
+    state: SessionState,
+): SessionState {
+    val control = state.intersectionControl[intersectionId] ?: return state
+    val isGreenwayMember = state.greenways.any { greenway ->
+        greenway.edges.any { it.from == intersectionId || it.to == intersectionId }
+    }
+    if (isGreenwayMember) return state
+    val clamped = newCycleLengthTicks.coerceIn(
+        state.config.minCycleLengthTicks,
+        state.config.maxCycleLengthTicks,
+    )
+    if (clamped == control.cycleLength) return state
+    return state.copy(
+        intersectionControl = state.intersectionControl +
+            (intersectionId to control.copy(cycleLength = clamped)),
     )
 }
