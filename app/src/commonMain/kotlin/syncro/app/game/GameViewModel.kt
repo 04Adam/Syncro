@@ -182,7 +182,7 @@ fun initialSessionState(cityGenerator: CityGenerator, config: BalanceConfig = Ba
         hourOfDay = 8f,
         phase = DayPhase.MORNING_RUSH,
     )
-    val randomSeed = 43L
+    val randomSeed = System.currentTimeMillis()
     val city = cityGenerator.generate(Random(randomSeed))
     // Dead-end intersections have no phases and no signal control concepts.
     // Exclude them from all three signal maps so the phase scheduler never tries
