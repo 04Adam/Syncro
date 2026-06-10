@@ -19,7 +19,6 @@ kotlin {
             implementation(compose.ui)
             implementation(compose.components.resources)
             implementation(libs.kotlinx.coroutines.core)
-            implementation(libs.compose.charts)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

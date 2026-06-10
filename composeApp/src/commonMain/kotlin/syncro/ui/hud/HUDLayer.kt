@@ -27,10 +27,11 @@ import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.PlayerAction
 
 @Composable
-fun HUDLayer (
-    viewModel : GameViewModel,
-    modifier : Modifier = Modifier
-    ){
+fun HUDLayer(
+    viewModel: GameViewModel,
+    frameNs: Long,
+    modifier: Modifier = Modifier,
+) {
 
     // HUD statistics overlay —  each Box placed on top of the other in each of two columns
 
@@ -82,6 +83,7 @@ fun HUDLayer (
             if (showStats) {
                 StatisticsGraph(
                     viewModel = viewModel,
+                    frameNs = frameNs,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
