@@ -15,6 +15,7 @@
 | 4 | `StatisticsGraph` composable using `compose-charts` `LineChart` | ✅ Done |
 | 5a | Infra: fix `BalanceConfig`, remove `compose-charts`, thread `frameNs`, Canvas scaffold | ✅ Done |
 | 5b | Renderer: SMA + Catmull-Rom + rolling window + right-alignment + autoscaling + scroll | ✅ Done |
+| 5c | Dot cap: clip right edge at `clipX`, draw per-series dot that tracks curve at clip boundary | ✅ Done |
 
 **Notes on §4**: the compose-charts implementation renders a static chart that visually jumps on every new `RenderFrame`. §5 replaces it entirely with a native-refresh-rate rolling chart. The `Animatable(1f)` workaround and the progress-pinning logic added in §4 are not carried forward.
 
@@ -311,6 +312,46 @@ private val AXIS = listOf(
 **Minimum data guard**: `metricsHistory.size < 3` → skip canvas draw, show "Collecting data…" text (unchanged threshold).
 
 **Deliverable**: full rolling chart matching the spec. Legend continues to show raw `metricsHistory.last()` values, unchanged from §4.
+
+---
+
+### §5c — Dot cap (`composeApp` only)
+
+**Problem**: when a new tick fires and `scrollT` resets to 0, the full segment P[N-2]→P[N-1] snaps into existence at once. This is visible as a brief pop at the right edge of each series.
+
+**Solution**: clip each curve at a fixed vertical boundary `clipX = w - tickWidthPx` and draw a filled circle ("dot") at `(clipX, y_dot)`. The dot stays at the same x coordinate at all times; its y tracks the curve continuously.
+
+**Why this is seamless**: because x-spacing is uniform, the Catmull-Rom Bezier's x-component is exactly linear, so the parametric position `s` within the last segment P[N-2]→P[N-1] where `x = clipX` is `s = scrollT` exactly. Therefore:
+
+- At `scrollT = 0` (tick just fired): the new segment is entirely hidden to the right of `clipX`; dot is at `y[N-2]`.
+- As `scrollT → 1`: the segment scrolls into view from the right; dot follows the Bezier curve.
+- At the tick boundary (`scrollT` 1 → 0): new P[N-2] is the old P[N-1], so dot y = `y[old P[N-1]]` before and after — no jump.
+
+**Dot y calculation** (O(1) per series per frame):
+
+```kotlin
+val k  = smoothedFull.size - 2   // absolute index of last-segment start
+val k1 = smoothedFull.size - 1   // absolute index of head
+
+val p0y  = yOf(normFull[k])
+val p1y  = yOf(normFull[k1])
+val cp1y = p0y + tangentY(k)  / 3f
+val cp2y = p1y - tangentY(k1) / 3f
+val s = scrollT
+val ms = 1f - s
+dotY = ms*ms*ms*p0y + 3f*ms*ms*s*cp1y + 3f*ms*s*s*cp2y + s*s*s*p1y
+```
+
+**Draw calls** (per series):
+
+```kotlin
+clipRect(right = clipX) {
+    drawPath(path, color = series.color, style = Stroke(width = strokeWidthPx))
+}
+drawCircle(color = series.color, radius = dotRadiusPx, center = Offset(clipX, dotY))
+```
+
+**New constant**: `STATS_DOT_RADIUS_DP = 3.5f` (composeApp-local).
 
 ---
 

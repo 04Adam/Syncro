@@ -20,8 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -32,6 +34,8 @@ private const val STATS_VISIBLE_FRACTION = 0.25f
 private const val METRICS_SMOOTHING_WINDOW = 10
 private const val VELOCITY_DOMAIN_MAX = 5f
 private const val DEFAULT_VISIBLE_SAMPLES = 120  // (ticksPerInGameDay * STATS_VISIBLE_FRACTION).toInt()
+private const val STATS_DOT_RADIUS_DP = 3.5f
+private const val STATS_Y_MARGIN_FRACTION = 0.08f
 
 private data class MetricAxisConfig(val domainFrom: Float, val domainTo: Float? = null)
 
@@ -136,6 +140,10 @@ fun StatisticsGraph(
                     val curveRaw = metricsHistory.dropLast(1)
                     val lookaheadSnap = metricsHistory.last()
 
+                    val clipX = w - tickWidthPx
+                    val strokeWidthPx = 2.dp.toPx()
+                    val dotRadiusPx = STATS_DOT_RADIUS_DP.dp.toPx()
+
                     SERIES.indices.forEach { idx ->
                         val series = SERIES[idx]
                         val axis = AXIS[idx]
@@ -176,9 +184,13 @@ fun StatisticsGraph(
                         // Canvas coordinate helpers.
                         // Right-alignment + scroll: head (absolute index smoothedFull.size-1) is at
                         // x = w when scrollT=0, scrolls left to w-tickWidthPx when scrollT=1.
+                        // yOf maps [0,1] into [yMarginPx, h-yMarginPx] so the curve never touches
+                        // the top or bottom edge.
+                        val yMarginPx = h * STATS_Y_MARGIN_FRACTION
                         fun xOf(absK: Int): Float =
                             w - (smoothedFull.size - 1 - absK + scrollT) * tickWidthPx
-                        fun yOf(norm: Float): Float = h * (1f - norm)
+                        fun yOf(norm: Float): Float =
+                            yMarginPx + (h - 2f * yMarginPx) * (1f - norm)
 
                         // Catmull-Rom tangents in canvas space.
                         // x-component is always tickWidthPx (uniform spacing), half-step for first point.
@@ -216,7 +228,24 @@ fun StatisticsGraph(
                             )
                         }
 
-                        drawPath(path = path, color = series.color, style = Stroke(width = 2.dp.toPx()))
+                        // Clip the curve at clipX so the incoming last segment is hidden until it
+                        // scrolls into view. The dot below covers the clip boundary.
+                        clipRect(right = clipX) {
+                            drawPath(path = path, color = series.color, style = Stroke(width = strokeWidthPx))
+                        }
+
+                        // Dot at clipX: y is the Bezier value of the last segment at s=scrollT.
+                        // Since Bezier x is linear for uniform spacing, s=scrollT corresponds exactly
+                        // to x=clipX, so the dot is always on the curve.
+                        val lastK  = smoothedFull.size - 2
+                        val lastK1 = smoothedFull.size - 1
+                        val p0y  = yOf(normFull[lastK])
+                        val p1y  = yOf(normFull[lastK1])
+                        val cp1y = p0y + tangentY(lastK)  / 3f
+                        val cp2y = p1y - tangentY(lastK1) / 3f
+                        val s = scrollT; val ms = 1f - s
+                        val dotY = ms*ms*ms*p0y + 3f*ms*ms*s*cp1y + 3f*ms*s*s*cp2y + s*s*s*p1y
+                        drawCircle(color = series.color, radius = dotRadiusPx, center = Offset(clipX, dotY))
                     }
                 }
             }
