@@ -2,7 +2,7 @@
 
 **Branch**: `feat/metrics`
 **Created**: 2026-06-07
-**Status**: §1–§4 implemented; §5 (rolling chart redesign) pending
+**Status**: §1–§5b implemented; feature complete
 **Scope**: `domain/` (PerformanceSnapshot, GameLogEvent), `app/` (SimulationEngineImpl), `composeApp/` (StatisticsGraph, HUDLayer, GameScreen)
 
 ## Implementation Progress
@@ -13,8 +13,8 @@
 | 2 | `computeMetrics()` implementation in `SimulationEngineImpl`; `logger: GameLogger` constructor param | ✅ Done |
 | 3 | `GameLogEvent.MetricsRecorded` emission; domain + app tests | ✅ Done |
 | 4 | `StatisticsGraph` composable using `compose-charts` `LineChart` | ✅ Done |
-| 5a | Infra: fix `BalanceConfig`, remove `compose-charts`, thread `frameNs`, Canvas scaffold | ⬜ Pending |
-| 5b | Renderer: SMA + Catmull-Rom + rolling window + right-alignment + autoscaling + scroll | ⬜ Pending |
+| 5a | Infra: fix `BalanceConfig`, remove `compose-charts`, thread `frameNs`, Canvas scaffold | ✅ Done |
+| 5b | Renderer: SMA + Catmull-Rom + rolling window + right-alignment + autoscaling + scroll | ✅ Done |
 
 **Notes on §4**: the compose-charts implementation renders a static chart that visually jumps on every new `RenderFrame`. §5 replaces it entirely with a native-refresh-rate rolling chart. The `Animatable(1f)` workaround and the progress-pinning logic added in §4 are not carried forward.
 
