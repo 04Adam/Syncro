@@ -36,10 +36,10 @@ data class BalanceConfig(
 
     // ── Signal timing ────────────────────────────────────────────────────────
 
-    val defaultCycleLengthTicks: Int = 60,
+    val defaultCycleLengthTicks: Int = 30,
     // Player-adjustable cycle-length bounds for the FixedTime cycle-length slider; the reducer clamps
     // PlayerAction.SetCycleLength into [min, max].
-    val minCycleLengthTicks: Int = 20,
+    val minCycleLengthTicks: Int = 5,
     val maxCycleLengthTicks: Int = 120,
     val goOnRedVelocityThreshold: Int = 7,  // TODO: bring it down to 2 when we implement vehicle lookahead slowdown
     val trafficCameraUpdateIntervalTicks: Int = 5,
