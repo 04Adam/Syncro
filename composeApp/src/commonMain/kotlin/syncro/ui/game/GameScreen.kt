@@ -65,6 +65,12 @@ fun GameScreen(viewModel: GameViewModel) {
     val viewportState = remember(city) { mutableStateOf(ViewportTransform(0f, 0f, 0f)) }
     var viewport by viewportState
 
+    // Intersection whose cycle-length slider is open (FixedTime only). Opened from the tap handler
+    // below — same architecture as manual phase-advance: a tap on the tile drives a per-intersection
+    // action/selection. Held as a MutableState so the pointerInput lambda reads the live value.
+    val cycleTargetState = remember(city) { mutableStateOf<IntersectionId?>(null) }
+    var cycleTarget by cycleTargetState
+
     // T023: frame-rate loop — drives recomposition at display refresh rate instead of game-tick rate.
     var frameNs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -135,10 +141,17 @@ fun GameScreen(viewModel: GameViewModel) {
                         )
                         val intersectionId = IntersectionId(tilePos)
                         val isControllable = city.tiles[tilePos]?.isControllableIntersection() == true
-                        val isManual = viewModel.renderFrame.value.nextSnapshot
-                            .intersectionControl[intersectionId]?.signalTier is SignalTier.ManualControl
-                        if (isControllable && isManual) {
-                            viewModel.dispatch(PlayerAction.AdvancePhase(intersectionId))
+                        val tier = viewModel.renderFrame.value.nextSnapshot
+                            .intersectionControl[intersectionId]?.signalTier
+                        when {
+                            isControllable && tier is SignalTier.ManualControl ->
+                                viewModel.dispatch(PlayerAction.AdvancePhase(intersectionId))
+                            // Tapping a FixedTime intersection toggles its cycle-length slider.
+                            tier is SignalTier.FixedTime ->
+                                cycleTargetState.value =
+                                    if (cycleTargetState.value == intersectionId) null else intersectionId
+                            // A tap anywhere else dismisses an open slider.
+                            else -> cycleTargetState.value = null
                         }
                     }
                 },
@@ -169,6 +182,13 @@ fun GameScreen(viewModel: GameViewModel) {
                     val rect = buildingRects[building.id] ?: continue
                     drawBuilding(rect, building.type, alpha = 1f)
                 }
+
+                // Clock affordance for every FixedTime intersection, drawn in the lower half of the
+                // tile so the junction graphic (the intersection type) stays visible above it.
+                for ((id, control) in renderFrame.nextSnapshot.intersectionControl) {
+                    if (control.signalTier !is SignalTier.FixedTime) continue
+                    drawCycleClock(id.tilePos.col, id.tilePos.row, tileSizePx)
+                }
             }
         }
 
@@ -189,6 +209,19 @@ fun GameScreen(viewModel: GameViewModel) {
                 frameNs = frameNs,
                 geometry = geometry,
             )
+        }
+
+        // Cycle-length slider bubble for the tapped FixedTime intersection (clock affordances are
+        // drawn on the world canvas above; the tap handler opens/closes this). Above vehicles,
+        // below the vignette/HUD.
+        cycleTarget?.let { target ->
+            if (viewport.scale > 0f) {
+                CycleLengthBubble(
+                    viewModel = viewModel,
+                    viewport = viewport,
+                    intersectionId = target,
+                )
+            }
         }
 
         VignetteLayer()

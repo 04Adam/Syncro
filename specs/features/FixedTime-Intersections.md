@@ -41,20 +41,32 @@ non-greenway intersections (see `core_architecture.md` → Signal Control).
 
 ### ui (composeApp)
 
-- **`CycleLengthControlLayer`** — new overlay, placed in `GameScreen` above the vehicle layer and
-  below the vignette/HUD. For every intersection whose `signalTier is SignalTier.FixedTime` it draws
-  a clock affordance at the tile centre (world→screen via `ViewportTransform`). Tapping toggles a
-  floating slider bubble anchored beside the clock. Only the affordances and the bubble consume
-  pointer input, so taps elsewhere still reach the `GameScreen` canvas (pan/zoom/manual phase-advance
-  are unaffected). The slider's `onValueChange` dispatches `SetCycleLength`; a local thumb value keeps
-  the drag smooth while the optimistic snapshot catches up.
+The interaction mirrors the manual phase-advance architecture: the clock is a **world-canvas
+rendering** and the tap is handled by `GameScreen`'s existing `detectTapGestures`, not a separate
+overlay of clickable widgets.
+
+- **`drawCycleClock` (DrawScope helper)** — `GameScreen` draws a clock for every
+  `signalTier is SignalTier.FixedTime` intersection inside the same `withTransform` used for the city
+  tiles, in the **lower half of the tile** (`CLOCK_CENTER_Y_TILES`). It sits under the junction
+  graphic so the intersection *type* (`drawIntersectionX/T`) stays fully visible.
+- **`GameScreen` tap handler** — extends the manual-phase branch: a tap on a `ManualControl` tile
+  dispatches `AdvancePhase` (unchanged); a tap on a `FixedTime` tile toggles a `cycleTarget:
+  IntersectionId?` state; a tap elsewhere clears it. This is the same coordinate→tile→per-intersection
+  pattern as the manual phase change.
+- **`CycleLengthBubble`** — shown only when `cycleTarget != null`, anchored beside that intersection's
+  clock (world→screen via `ViewportTransform`), above the vehicle layer and below the vignette/HUD.
+  The slider's `onValueChange` dispatches `SetCycleLength`; a local thumb value keeps the drag smooth
+  while the optimistic snapshot catches up. The bubble (Material `Slider`) consumes its own drag, so
+  pan/zoom elsewhere is unaffected.
 
 ## Decisions
 
 1. **Editable, not read-only** — the slider writes `cycleLength` via `SetCycleLength`.
 2. **FixedTime only** — the affordance appears only for `SignalTier.FixedTime`. `InductiveLoop` and
    `TrafficCamera` also use `cycleLength` but are out of scope for this branch.
-3. **Floating bubble anchored to the tile** — not a fixed HUD panel.
+3. **Floating bubble anchored to the tile** — not a fixed HUD panel. The clock is rendered on the
+   world canvas under the junction graphic; the tap is handled in `GameScreen` like manual
+   phase-advance (no per-intersection clickable overlay).
 4. **Slider range 20–120 ticks, label in seconds** — `seconds = ticks / NORMAL_TICKS_PER_SEC`.
 
 ## Constitution Check

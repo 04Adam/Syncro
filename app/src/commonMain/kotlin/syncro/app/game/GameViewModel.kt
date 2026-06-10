@@ -36,6 +36,11 @@ class GameViewModel(
     // a proper sub-tick duration rather than an arbitrary offset between two different clocks.
     val epochMark: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow()
 
+    // Real-world tick cadence at normal speed, surfaced through the ViewModel bridge so the UI can
+    // render tick-based durations (e.g. cycle length) in seconds without importing app-layer
+    // orchestration (GameLoop). Layer boundary: ui consumes app only via GameViewModel.
+    val normalTicksPerSecond: Int = NORMAL_TICKS_PER_SEC
+
     // App-layer flow-control state (pause). GameViewModel-private; never exposed to composeApp.
     private val _appControl = MutableStateFlow(AppControlState())
 

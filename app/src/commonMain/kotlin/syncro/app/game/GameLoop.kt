@@ -55,8 +55,10 @@ class GameLoop(
         }
     }
 
-    private companion object {
-        const val NORMAL_TICKS_PER_SEC = 2
-    }
 }
+
+// Real-world ticks per second at normal speed. App-layer cadence: the domain never knows it
+// (GameClock is wall-clock-agnostic) and the UI consumes it only through GameViewModel, never by
+// importing GameLoop. `internal` keeps it confined to the app module.
+internal const val NORMAL_TICKS_PER_SEC = 2
 
