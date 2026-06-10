@@ -29,6 +29,14 @@ sealed interface PlayerAction {
         val newDurationTicks: Int,
     ) : PlayerAction
 
+    // Sets the automatic cycle length (in ticks) of an automatic-tier intersection. The reducer
+    // clamps newCycleLengthTicks into [config.minCycleLengthTicks, config.maxCycleLengthTicks].
+    // UI MUST only dispatch this for an intersection whose tier is FixedTime or higher.
+    data class SetCycleLength(
+        val intersectionId: IntersectionId,
+        val newCycleLengthTicks: Int,
+    ) : PlayerAction
+
     // Player draws a greenway through a sequence of intersection tiles in order.
     // Which internal paths to coordinate is resolved by the greenway algorithm.
     data class DrawGreenway(

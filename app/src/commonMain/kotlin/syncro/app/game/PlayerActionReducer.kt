@@ -27,6 +27,8 @@ internal fun applyPlayerAction(action: PlayerAction, state: SessionState): Actio
     PlayerAction.SkipToMorning -> ActionOutcome(state)
     is PlayerAction.UpgradeSignalTier ->
         applyUpgradeSignalTier(action.intersectionId, action.targetTier, state)
+    is PlayerAction.SetCycleLength ->
+        ActionOutcome(applySetCycleLength(action.intersectionId, action.newCycleLengthTicks, state))
     is PlayerAction.AddAutomation -> throw NotImplementedError("AddAutomation")
     is PlayerAction.SetPhaseDuration -> throw NotImplementedError("SetPhaseDuration")
     is PlayerAction.DrawGreenway -> throw NotImplementedError("DrawGreenway")
@@ -54,6 +56,27 @@ private fun applyAdvancePhase(intersectionId: IntersectionId, state: SessionStat
             signalTier = tier.copy(activePhaseIndex = nextIdx),
         )),
         signalOutput = state.signalOutput + (intersectionId to newOutput),
+    )
+}
+
+// Sets the automatic cycle length of an intersection running on an automatic tier (FixedTime or
+// higher), clamped into the configured bounds. ManualControl intersections have no cycle to drive, so
+// the action is a no-op there. Like AdvancePhase this is a direct configuration change: it never
+// produces feedback. The scale-independent cyclePhase model means PhaseScheduler picks up the new
+// length on its next tick with no remapping, so PhaseSchedulerState is left untouched.
+private fun applySetCycleLength(
+    intersectionId: IntersectionId,
+    newCycleLengthTicks: Int,
+    state: SessionState,
+): SessionState {
+    val control = state.intersectionControl[intersectionId] ?: return state
+    if (control.signalTier is SignalTier.ManualControl) return state
+    val clamped = newCycleLengthTicks
+        .coerceIn(state.config.minCycleLengthTicks, state.config.maxCycleLengthTicks)
+    if (clamped == control.cycleLength) return state
+    return state.copy(
+        intersectionControl = state.intersectionControl +
+            (intersectionId to control.copy(cycleLength = clamped)),
     )
 }
 

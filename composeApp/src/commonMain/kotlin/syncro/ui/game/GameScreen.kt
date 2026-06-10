@@ -65,6 +65,10 @@ fun GameScreen(viewModel: GameViewModel) {
     // owns them. heldMarker == null means no active hold.
     var heldMarker by remember(city) { mutableStateOf<IntersectionId?>(null) }
     var holdProgress by remember(city) { mutableFloatStateOf(0f) }
+
+    // The intersection whose cycle-length slider editor is open, or null when none is. Tapping a
+    // FixedTime intersection's cycle clock opens it; tapping the editor's scrim closes it.
+    var cycleEditorTarget by remember(city) { mutableStateOf<IntersectionId?>(null) }
     LaunchedEffect(heldMarker) {
         val id = heldMarker
         if (id == null) {
@@ -176,8 +180,17 @@ fun GameScreen(viewModel: GameViewModel) {
                             // If the fill already completed it cleared heldMarker itself.
                             if (cancelled || heldMarker == marker) heldMarker = null
                         } else {
-                            // Tap → advance a manual intersection's phase (null = a pan/zoom took over).
+                            // Tap (null = a pan/zoom took over).
                             waitForUpOrCancellation() ?: return@awaitEachGesture
+                            // A tap on a FixedTime intersection's cycle clock opens its slider editor.
+                            // Checked first via the precise circular hit-test, since the clock sits at a
+                            // sub-tile offset that tile-flooring would misattribute.
+                            val cycleClock = cycleClockMarkerAt(snapshot, world, tileSizePx)
+                            if (cycleClock != null) {
+                                cycleEditorTarget = cycleClock
+                                return@awaitEachGesture
+                            }
+                            // Otherwise → advance a manual intersection's phase.
                             val tilePos = TilePos(
                                 col = floor(world.x / tileSizePx).toInt(),
                                 row = floor(world.y / tileSizePx).toInt(),
@@ -264,6 +277,15 @@ fun GameScreen(viewModel: GameViewModel) {
             )
         }
 
+        // Cycle-length clock affordance beside every automatic-tier intersection.
+        if (viewport.scale > 0f) {
+            CycleLengthLayer(
+                viewModel = viewModel,
+                viewport = viewport,
+                editorTarget = cycleEditorTarget,
+            )
+        }
+
         // Floating "+§reward" labels over buildings as vehicles complete their trips.
         if (viewport.scale > 0f) {
             MoneyPopupLayer(
@@ -280,6 +302,15 @@ fun GameScreen(viewModel: GameViewModel) {
             frameNs = frameNs,
             modifier = Modifier.fillMaxSize()
         )
+
+        // Cycle-length slider editor, modal above everything while a cycle clock is selected.
+        cycleEditorTarget?.let { target ->
+            CycleLengthEditor(
+                viewModel = viewModel,
+                target = target,
+                onDismiss = { cycleEditorTarget = null },
+            )
+        }
     }
 }
 

@@ -1021,6 +1021,9 @@ sealed interface PlayerAction {
     data class UpgradeSignalTier(val intersectionId: IntersectionId, val targetTier: SignalTierType) : PlayerAction
     data class AddAutomation(val intersectionId: IntersectionId, val automation: IntersectionAutomationRequest) : PlayerAction
     data class SetPhaseDuration(val intersectionId: IntersectionId, val phaseId: String, val newDurationTicks: Int) : PlayerAction
+    // Sets an automatic-tier intersection's cycle length. Reducer clamps into
+    // [config.minCycleLengthTicks, config.maxCycleLengthTicks]; no-op on ManualControl. No feedback.
+    data class SetCycleLength(val intersectionId: IntersectionId, val newCycleLengthTicks: Int) : PlayerAction
 
     data class DrawGreenway(val intersections: List<IntersectionId>) : PlayerAction
     data class DeleteGreenway(val greenwayId: GreenwayId) : PlayerAction
@@ -1046,6 +1049,7 @@ Business-rule violations (currency, tier order, ownership) are enforced in the a
 |---|---|
 | `UpgradeSignalTier` | `inventory.currency >= cost`; target tier is exactly one step above current (`ManualControl → FixedTime → InductiveLoop → TrafficCamera`) |
 | `AddAutomation` | Intersection already has `FixedTime` or higher tier |
+| `SetCycleLength` | No business-rule failure: no-op on `ManualControl`; value clamped into `[minCycleLengthTicks, maxCycleLengthTicks]`. Direct config change, emits no feedback (like `AdvancePhase`) |
 | `DrawGreenway` | All listed intersections are `FixedTime` or higher; they form a connected path |
 | `SkipToMorning` | `time.phase == DayPhase.NIGHT` |
 | `PurchaseGlobalUpgrade` | Upgrade not already owned; `inventory.currency >= cost` |

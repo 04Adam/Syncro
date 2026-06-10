@@ -126,6 +126,17 @@ internal fun DrawScope.drawTierMarker(
     }
 }
 
+// Draws the small cycle-length affordance: a teal disc carrying the clock glyph, shown beside a
+// FixedTime intersection's tier badge. `active` brightens the disc while its slider editor is open.
+internal fun DrawScope.drawCycleClockMarker(
+    center: Offset,
+    discRadius: Float,
+    active: Boolean,
+) {
+    drawCircle(if (active) CityPalette.CycleClockBgActive else CityPalette.CycleClockBg, discRadius, center)
+    TierGlyph(this, center, discRadius / 32f, CityPalette.CycleClockFg).drawClock()
+}
+
 private fun TierGlyph.drawTap() {
     fingerOutline(2.5f)                      // tapping fingertip
     line(26f, 27f, 38f, 27f, 1.5f)           // knuckle crease

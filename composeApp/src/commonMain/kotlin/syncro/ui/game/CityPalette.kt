@@ -20,6 +20,10 @@ object CityPalette {
     val TierIconFill      = Color(0xFF84B096)  // sage "filling" sweep during a hold
     val TierIconDisabled  = Color(0xCC8B8478)  // greyed disc when the next tier is unaffordable
     val TierIconDisabledFg = Color(0xFFC4BFB6) // muted glyph on a disabled disc
+    // Cycle-length clock affordance beside a FixedTime intersection marker.
+    val CycleClockBg      = Color(0xF23A6B5C)  // teal disc, distinct from the dark tier badge
+    val CycleClockBgActive = Color(0xFF84B096) // brighter sage while its slider editor is open
+    val CycleClockFg      = Color(0xFFF5F2EB)  // cream clock glyph
     // Building entrance marker: a small white notch recessed into the building edge facing the road.
     val EntranceNotch     = Color(0xFFFAF8F2)  // soft white
 }
