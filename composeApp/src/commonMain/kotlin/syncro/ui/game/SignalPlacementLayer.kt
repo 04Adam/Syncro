@@ -106,6 +106,7 @@ fun SignalPlacementLayer(
 
     Canvas(modifier = modifier.fillMaxSize()) {
         if (viewport.scale <= 0f) return@Canvas
+        if (snapshot.time.phase != DayPhase.NIGHT) return@Canvas
         withTransform({
             translate(viewport.offsetX, viewport.offsetY)
             scale(viewport.scale, viewport.scale, pivot = Offset.Zero)

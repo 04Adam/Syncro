@@ -31,6 +31,7 @@ import syncro.app.game.GameViewModel
 import syncro.domain.city.IntersectionId
 import syncro.domain.city.TilePos
 import syncro.domain.city.isControllableIntersection
+import syncro.domain.simulation.DayPhase
 import syncro.domain.simulation.PlayerAction
 import syncro.domain.traffic.SignalTier
 
@@ -38,23 +39,17 @@ import syncro.domain.traffic.SignalTier
 private const val CYCLE_CLOCK_RADIUS_TILES = 0.16f
 // Press hit radius — a little larger than the visible disc for easier targeting.
 private const val CYCLE_CLOCK_HIT_RADIUS_TILES = 0.24f
-// Vertical drop (in tile units) of the clock centre below the tile's top-right corner, so the small
-// clock sits just under the tier badge rather than overlapping it.
-private const val CYCLE_CLOCK_DROP_TILES = 0.46f
 
-// World-space centre of the cycle-length clock for an intersection: just below the tier badge at the
-// tile's top-right corner. Shared by the drawing layer and GameScreen's tap hit-test.
+// Same position as signalPlusMarkerCenter: top-right corner of the intersection tile. The two markers
+// are never on screen simultaneously (clock = day, plus = night), so they share the slot without overlap.
 internal fun cycleClockMarkerCenter(tilePos: TilePos, tileSizePx: Float): Offset =
-    Offset(
-        x = (tilePos.col + 1f) * tileSizePx,
-        y = (tilePos.row + CYCLE_CLOCK_DROP_TILES) * tileSizePx,
-    )
+    Offset(x = (tilePos.col + 1f) * tileSizePx, y = tilePos.row * tileSizePx)
 
-// True when an intersection should show the cycle-length clock: a controllable X/T intersection whose
-// signal tier is automatic (FixedTime or higher). ManualControl has no cycle to configure, and
-// roundabouts/dead-ends are never controllable. All automatic tiers drive PhaseScheduler from
-// IntersectionControl.cycleLength, so the clock applies to each of them.
+// True when an intersection should show the cycle-length clock: during the day, at a controllable X/T
+// intersection whose tier is automatic (FixedTime or higher). Not shown at night — SignalPlacementLayer
+// owns that slot then.
 internal fun showsCycleClock(id: IntersectionId, snapshot: GameState): Boolean {
+    if (snapshot.time.phase == DayPhase.NIGHT) return false
     val tier = snapshot.intersectionControl[id]?.signalTier ?: return false
     if (tier is SignalTier.ManualControl) return false
     return snapshot.city.tiles[id.tilePos]?.isControllableIntersection() == true
