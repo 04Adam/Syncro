@@ -1425,8 +1425,8 @@ fun TopologyGraph.perfectTravelTime(
 ```kotlin
 @Serializable
 data class BalanceConfig(
-    // Timing: one in-game day = ticksPerInGameDay NS ticks (480 ticks ÷ 2 ticks/sec = 240 real seconds = 4 minutes)
-    val ticksPerInGameDay: Int = 480,
+    // Timing: one in-game day = ticksPerInGameDay NS ticks (240 ticks ÷ 2 ticks/sec = 120 real seconds = 2 minutes)
+    val ticksPerInGameDay: Int = 240,
     val performanceHistorySize: Int = ticksPerInGameDay,   // rolling cap on SessionState.performanceHistory; one in-game day
 
     // Signal timing

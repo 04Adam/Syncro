@@ -10,7 +10,7 @@ data class BalanceConfig(
     // ── Simulation ───────────────────────────────────────────────────────────
 
     // 480 = 2 ticks/sec × 240 sec = 4 real minutes per game day
-    val ticksPerInGameDay: Int = 480,
+    val ticksPerInGameDay: Int = 240,
     // Rolling-window cap on SessionState.performanceHistory. One in-game day of samples;
     // bounds memory and serialised-save size over a long session.
     val performanceHistorySize: Int = ticksPerInGameDay,

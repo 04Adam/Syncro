@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
 import syncro.app.game.GameViewModel
 import syncro.domain.metrics.PerformanceSnapshot
 
-private const val STATS_VISIBLE_FRACTION = 0.25f
+private const val STATS_VISIBLE_FRACTION = 0.50f
 private const val METRICS_SMOOTHING_WINDOW = 10
 private const val VELOCITY_DOMAIN_MAX = 5f
 private const val DEFAULT_VISIBLE_SAMPLES = 120  // (ticksPerInGameDay * STATS_VISIBLE_FRACTION).toInt()
