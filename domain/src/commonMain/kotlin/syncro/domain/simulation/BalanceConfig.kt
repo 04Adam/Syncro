@@ -52,7 +52,7 @@ data class BalanceConfig(
     val rerouteThresholdTicks: Int = 150,
     // Vehicle count grows unboundedly; density must increase over time.
     val vehicleCountBase: Float = 15f,
-    val vehicleCountGrowthPerDay: Float = 5f,
+    val vehicleCountGrowthPerDay: Float = 2.5f,
     val vehicleCountRngVariance: Float = 0.15f,
 
     // ── Spatial / departure ──────────────────────────────────────────────────
