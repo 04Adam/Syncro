@@ -587,17 +587,16 @@ sealed interface TrafficEvent {
 
 ## Metrics and Scoring
 
-**What**: `PerformanceSnapshot` is a timestamped record of four traffic performance indicators computed from the live simulation state each tick. `ScoreSummary` is the end-of-session summary shown on the game-over screen. **Why**: Keeping metrics as immutable snapshots in a time-series list allows the HUD to graph any window of history without re-querying the simulation. The four indicators were chosen to give the player orthogonal feedback: delay and queue length measure congestion; throughput and occupancy ratio measure capacity utilisation.
+**What**: `PerformanceSnapshot` is a timestamped record of three live traffic metrics computed from the simulation state each tick. `ScoreSummary` is the end-of-session summary shown on the game-over screen. **Why**: Keeping metrics as immutable snapshots in a time-series list allows the HUD to graph any window of history without re-querying the simulation.
 
 > **Deep dive**: `specs/components/metrics.md` — computation formula for each metric, sampling frequency, grade thresholds, extensibility contract for alternative scoring modes.
 
 ```kotlin
 data class PerformanceSnapshot(
     val time: GameTime,
-    val controlDelayTicks: Float,       // average ticks lost per vehicle blocked at intersections
-    val avgQueueLength: Float,          // average vehicles unable to advance across all intersections
-    val throughputPerHour: Float,       // trips completed per in-game hour
-    val avgCellOccupancyRatio: Float,   // average (occupied cells / total cells) across all edges
+    val carCount: Int,          // vehicles currently in VehicleState.Moving
+    val avgVelocity: Float,     // mean NS velocity of moving vehicles; 0f when none moving
+    val avgQueueLength: Float,  // total queued vehicles / number of input nodes; 0f when no input nodes
 )
 
 data class ScoreSummary(
@@ -985,6 +984,9 @@ sealed class GameLogEvent {
     // GameViewModel.dispatch(): emitted when a successful UpgradePurchased outcome is observed;
     //   mirrors CurrencyEarned symmetrically for the spend direction.
     data class CurrencySpent(val reason: String, val amount: Int, val newTotal: Float) : GameLogEvent()
+
+    // SimulationEngineImpl: emitted once per tick after performanceHistory is updated
+    data class MetricsRecorded(val snapshot: PerformanceSnapshot) : GameLogEvent()
 
     // SimulationEngineImpl: emitted once at midnight force-park, only when totalPenalty > 0
     data class ForceParkPenaltyApplied(val vehicleCount: Int, val totalPenalty: Float, val actualDeducted: Float, val newTotal: Float) : GameLogEvent()
@@ -1425,7 +1427,7 @@ fun TopologyGraph.perfectTravelTime(
 data class BalanceConfig(
     // Timing: one in-game day = ticksPerInGameDay NS ticks (480 ticks ÷ 2 ticks/sec = 240 real seconds = 4 minutes)
     val ticksPerInGameDay: Int = 480,
-    val performanceHistorySize: Int = 480,   // rolling cap on SessionState.performanceHistory; ~one in-game day
+    val performanceHistorySize: Int = ticksPerInGameDay,   // rolling cap on SessionState.performanceHistory; one in-game day
 
     // Signal timing
     val defaultCycleLengthTicks: Int = 60,
