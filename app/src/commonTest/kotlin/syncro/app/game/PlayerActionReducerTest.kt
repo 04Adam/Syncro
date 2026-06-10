@@ -70,6 +70,46 @@ class PlayerActionReducerTest {
         assertIs<UserFeedback.ValidationError>(outcome.feedback)
     }
 
+    // Promotes the manual fixture intersection to FixedTime so cycle-length edits are valid.
+    private fun sessionWithFixedTime() = baseSession.copy(
+        intersectionControl = baseSession.intersectionControl + (manualId to
+            baseSession.intersectionControl[manualId]!!.copy(signalTier = SignalTier.FixedTime())),
+    )
+
+    @Test
+    fun setCycleLengthUpdatesAutomaticIntersectionWithoutFeedback() {
+        val session = sessionWithFixedTime()
+        val target = session.config.minCycleLengthTicks + 5
+
+        val outcome = applyPlayerAction(PlayerAction.SetCycleLength(manualId, target), session)
+
+        assertEquals(target, outcome.state.intersectionControl[manualId]!!.cycleLength)
+        assertNull(outcome.feedback)
+    }
+
+    @Test
+    fun setCycleLengthClampsToConfiguredBounds() {
+        val session = sessionWithFixedTime()
+
+        val outcome = applyPlayerAction(
+            PlayerAction.SetCycleLength(manualId, session.config.maxCycleLengthTicks + 1000),
+            session,
+        )
+
+        assertEquals(
+            session.config.maxCycleLengthTicks,
+            outcome.state.intersectionControl[manualId]!!.cycleLength,
+        )
+    }
+
+    @Test
+    fun setCycleLengthOnManualIntersectionIsIgnored() {
+        // manualId is ManualControl in baseSession — no cycle to set.
+        val outcome = applyPlayerAction(PlayerAction.SetCycleLength(manualId, 30), baseSession)
+        assertSame(baseSession, outcome.state)
+        assertNull(outcome.feedback)
+    }
+
     @Test
     fun advancePhaseProducesNoFeedback() {
         val multiPhaseId = baseSession.intersectionControl.keys.first { id ->

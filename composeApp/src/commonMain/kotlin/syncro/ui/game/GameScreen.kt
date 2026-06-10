@@ -65,6 +65,10 @@ fun GameScreen(viewModel: GameViewModel) {
     // owns them. heldMarker == null means no active hold.
     var heldMarker by remember(city) { mutableStateOf<IntersectionId?>(null) }
     var holdProgress by remember(city) { mutableFloatStateOf(0f) }
+
+    // Which intersection's cycle-length slider popup is open, if any. Toggled by tapping the
+    // cycle-length clock; the popup itself owns its dismiss (outside tap / intersection going manual).
+    var cyclePanelFor by remember(city) { mutableStateOf<IntersectionId?>(null) }
     LaunchedEffect(heldMarker) {
         val id = heldMarker
         if (id == null) {
@@ -158,8 +162,14 @@ fun GameScreen(viewModel: GameViewModel) {
                             (down.position.y - vp.offsetY) / vp.scale,
                         )
                         val snapshot = viewModel.renderFrame.value.nextSnapshot
+                        val cycleIcon = cycleMarkerAt(snapshot, world, tileSizePx)
                         val marker = signalMarkerAt(snapshot, world, tileSizePx)
-                        if (marker != null) {
+                        if (cycleIcon != null) {
+                            // Tap the cycle-length clock → toggle its slider popup. The down is left
+                            // unconsumed so a drag still pans (waitForUpOrCancellation returns null).
+                            waitForUpOrCancellation() ?: return@awaitEachGesture
+                            cyclePanelFor = if (cyclePanelFor == cycleIcon) null else cycleIcon
+                        } else if (marker != null) {
                             // Hold-to-upgrade: fill while pressed, cancel on release or drag past slop.
                             down.consume()
                             heldMarker = marker
@@ -264,6 +274,14 @@ fun GameScreen(viewModel: GameViewModel) {
             )
         }
 
+        // Cycle-length clock beside every automatic intersection; tapping it opens the slider popup.
+        if (viewport.scale > 0f) {
+            CycleLengthLayer(
+                viewModel = viewModel,
+                viewport = viewport,
+            )
+        }
+
         // Floating "+§reward" labels over buildings as vehicles complete their trips.
         if (viewport.scale > 0f) {
             MoneyPopupLayer(
@@ -279,6 +297,16 @@ fun GameScreen(viewModel: GameViewModel) {
             viewModel = viewModel,
             modifier = Modifier.fillMaxSize()
         )
+
+        // Cycle-length slider popup — modal, above everything, while an intersection is selected.
+        cyclePanelFor?.let { id ->
+            CycleLengthPanel(
+                viewModel = viewModel,
+                intersectionId = id,
+                viewport = viewport,
+                onDismiss = { cyclePanelFor = null },
+            )
+        }
     }
 }
 

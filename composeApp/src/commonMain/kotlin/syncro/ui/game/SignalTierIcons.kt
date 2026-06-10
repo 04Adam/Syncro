@@ -126,6 +126,21 @@ internal fun DrawScope.drawTierMarker(
     }
 }
 
+// Draws the standalone cycle-length affordance: the same dark disc as the tier marker with a clock
+// glyph, used beside automatic intersections. Tapping it opens the cycle-length slider (gesture lives
+// in GameScreen). `enabled` is reserved for parity with drawTierMarker; the cycle control is always
+// usable, so callers pass true.
+internal fun DrawScope.drawCycleLengthMarker(
+    center: Offset,
+    discRadius: Float,
+    enabled: Boolean = true,
+) {
+    val bg = if (enabled) CityPalette.TierIconBg else CityPalette.TierIconDisabled
+    val fg = if (enabled) CityPalette.TierIconFg else CityPalette.TierIconDisabledFg
+    drawCircle(bg, discRadius, center)
+    TierGlyph(this, center, discRadius / 32f, fg).drawClock()
+}
+
 private fun TierGlyph.drawTap() {
     fingerOutline(2.5f)                      // tapping fingertip
     line(26f, 27f, 38f, 27f, 1.5f)           // knuckle crease

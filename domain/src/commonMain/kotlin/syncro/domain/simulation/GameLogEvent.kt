@@ -3,6 +3,7 @@ package syncro.domain.simulation
 import syncro.domain.city.BuildingId
 import syncro.domain.city.CellPos
 import syncro.domain.city.VehicleId
+import syncro.domain.metrics.PerformanceSnapshot
 
 sealed class GameLogEvent {
     data class DestinationSelected(
@@ -71,6 +72,8 @@ sealed class GameLogEvent {
         val oldDayPhase: DayPhase,
         val newDayPhase: DayPhase,
     ) : GameLogEvent()
+
+    data class MetricsRecorded(val snapshot: PerformanceSnapshot) : GameLogEvent()
 
     data class Message(val message: String) : GameLogEvent()
 }

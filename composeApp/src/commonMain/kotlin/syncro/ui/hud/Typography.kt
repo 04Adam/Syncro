@@ -25,5 +25,13 @@ fun rememberHudTypography(): Typography {
             lineHeight = 16.sp,
             letterSpacing = 0.1.sp,
         ),
+        // Compact chrome (statistics legend, graph toggle): smaller DM Mono.
+        labelMedium = TextStyle(
+            fontFamily = dmMono,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            letterSpacing = 0.1.sp,
+        ),
     )
 }
